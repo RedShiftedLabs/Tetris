@@ -1,5 +1,6 @@
 // Application.cpp
 #include "Application.h"
+#include "glm/fwd.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -162,8 +163,7 @@ void Application::Render() {
     m_renderer->BeginFrame(projection);
 
     // Example rendering - draw a simple quad
-    m_renderer->DrawQuad(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec2(0.5f, 0.5f),
-                         glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+    m_renderer->DrawQuad(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec2(0.1f, 0.1f));
 
     m_renderer->EndFrame();
   }
@@ -174,7 +174,7 @@ void Application::Render() {
 
 void Application::Shutdown() {
   if (m_window) {
-    m_window.reset(); // This will call the deleter
+    m_window.reset();
   }
   glfwTerminate();
   m_isRunning = false;
