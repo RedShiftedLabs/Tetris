@@ -72,10 +72,10 @@ private:
   std::unique_ptr<Renderer> m_renderer;
 
   // Window settings
-  static constexpr int DEFAULT_WIDTH = 1350;
-  static constexpr int DEFAULT_HEIGHT = 720;
-  static constexpr int MIN_WIDTH = 800;
-  static constexpr int MIN_HEIGHT = 600;
+  static constexpr int DEFAULT_WIDTH = 400;
+  static constexpr int DEFAULT_HEIGHT = 600;
+  static constexpr int MIN_WIDTH = 300;
+  static constexpr int MIN_HEIGHT = 450;
 
   // Private methods
   void InitializeGLFW();

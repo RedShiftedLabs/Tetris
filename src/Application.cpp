@@ -137,7 +137,8 @@ void Application::UpdateWindowSize() {
 
 void Application::Render() {
   // Update framebuffer size if changed
-  int newFbWidth, newFbHeight;
+  int newFbWidth;
+  int newFbHeight;
   glfwGetFramebufferSize(m_window.get(), &newFbWidth, &newFbHeight);
 
   if (newFbWidth != m_framebufferWidth || newFbHeight != m_framebufferHeight) {
