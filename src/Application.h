@@ -1,18 +1,14 @@
 #pragma once
 
+#include "Renderer.h"
 #include <glad/glad.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <functional>
-#include <glm.hpp>
-#include <gtc/matrix_transform.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <memory>
 #include <string>
-
-using vec2 = glm::vec2;
-using vec3 = glm::vec3;
-using vec4 = glm::vec4;
-using mat4 = glm::mat4;
 
 class Application {
 public:
@@ -29,11 +25,11 @@ public:
 
   // Getters
   GLFWwindow *GetWindow() const { return m_window.get(); }
-  vec2 GetWindowDimensions() const;
+  glm::vec2 GetWindowDimensions() const;
   bool IsRunning() const { return m_isRunning; }
 
   // Setters
-  void SetBackgroundColor(const vec4 &color);
+  void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
 
   // Event callbacks
@@ -58,7 +54,7 @@ private:
   bool m_vsyncEnabled;
 
   // Rendering state
-  vec4 m_backgroundColor;
+  glm::vec4 m_backgroundColor;
   int m_windowWidth, m_windowHeight;
   int m_framebufferWidth, m_framebufferHeight;
 
@@ -71,6 +67,9 @@ private:
   std::function<void(int, int, int)> m_mouseButtonCallback;
   std::function<void(double, double)> m_cursorPosCallback;
   std::function<void(int, int)> m_framebufferSizeCallback;
+
+  // Renderer
+  std::unique_ptr<Renderer> m_renderer;
 
   // Window settings
   static constexpr int DEFAULT_WIDTH = 1350;

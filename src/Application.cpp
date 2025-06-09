@@ -26,6 +26,11 @@ bool Application::Initialize() {
     std::cout << "GLSL Version: " << glGetString(GL_SHADING_LANGUAGE_VERSION)
               << std::endl;
 
+    m_renderer = std::make_unique<Renderer>();
+    if (!m_renderer->Initialize()) {
+      throw std::runtime_error("Failed to initialize renderer");
+    }
+
     return true;
   } catch (const std::exception &e) {
     std::cerr << "Initialization failed: " << e.what() << std::endl;
@@ -132,8 +137,7 @@ void Application::UpdateWindowSize() {
 
 void Application::Render() {
   // Update framebuffer size if changed
-  int newFbWidth;
-  int newFbHeight;
+  int newFbWidth, newFbHeight;
   glfwGetFramebufferSize(m_window.get(), &newFbWidth, &newFbHeight);
 
   if (newFbWidth != m_framebufferWidth || newFbHeight != m_framebufferHeight) {
@@ -147,7 +151,21 @@ void Application::Render() {
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  // Your rendering code would go here
+  // Create projection matrix
+  float aspect = static_cast<float>(m_framebufferWidth) /
+                 static_cast<float>(m_framebufferHeight);
+  glm::mat4 projection = glm::ortho(-aspect, aspect, -1.0f, 1.0f, -1.0f, 1.0f);
+
+  // Begin rendering
+  if (m_renderer) {
+    m_renderer->BeginFrame(projection);
+
+    // Example rendering - draw a simple quad
+    m_renderer->DrawQuad(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec2(0.5f, 0.5f),
+                         glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+
+    m_renderer->EndFrame();
+  }
 
   // Swap buffers
   glfwSwapBuffers(m_window.get());
@@ -161,12 +179,12 @@ void Application::Shutdown() {
   m_isRunning = false;
 }
 
-vec2 Application::GetWindowDimensions() const {
-  return vec2(static_cast<float>(m_windowWidth),
-              static_cast<float>(m_windowHeight));
+glm::vec2 Application::GetWindowDimensions() const {
+  return glm::vec2(static_cast<float>(m_windowWidth),
+                   static_cast<float>(m_windowHeight));
 }
 
-void Application::SetBackgroundColor(const vec4 &color) {
+void Application::SetBackgroundColor(const glm::vec4 &color) {
   m_backgroundColor = color;
 }
 

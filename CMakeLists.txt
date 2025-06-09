@@ -12,47 +12,42 @@ add_subdirectory(deps/glfw)
 
 find_package(OpenGL REQUIRED)
 
-set(IMGUI_SOURCES
-    deps/imgui/imgui.cpp
-    deps/imgui/imgui_draw.cpp
-    deps/imgui/imgui_tables.cpp
-    deps/imgui/imgui_widgets.cpp
-    deps/imgui/backends/imgui_impl_glfw.cpp
-    deps/imgui/backends/imgui_impl_opengl3.cpp
-)
-
 set(GLAD_SOURCES
     deps/glad/src/glad.c
 )
 
-set(APP_SOURCES
-    src/main.cpp
-    src/Application.cpp
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS 
+    src/*.cpp
+    src/*.cxx
+    src/*.cc
 )
 
-add_executable(App
-    ${APP_SOURCES}
-    ${IMGUI_SOURCES}
+file(GLOB_RECURSE HEADERS CONFIGURE_DEPENDS 
+    src/*.hpp 
+    src/*.h
+    src/*.hxx
+)
+
+add_executable(
+    ${PROJECT_NAME} 
+    ${SOURCES} 
+    ${HEADERS} 
     ${GLAD_SOURCES}
 )
 
-target_include_directories(App PRIVATE
-    src
-    deps/glfw/include
-    deps/glm
-    deps/imgui
-    deps/imgui/backends
-    deps/glad/include
-    deps/nlohmann_json
+target_include_directories(${PROJECT_NAME} PRIVATE 
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/deps
+    ${CMAKE_CURRENT_SOURCE_DIR}/deps/glad/include
 )
 
-target_link_libraries(App PRIVATE
+target_link_libraries(${PROJECT_NAME} PRIVATE
     glfw
     OpenGL::GL
 )
 
 if(APPLE)
-    target_link_libraries(App PRIVATE
+    target_link_libraries(${PROJECT_NAME} PRIVATE
         "-framework Cocoa"
         "-framework IOKit"
         "-framework CoreFoundation"
