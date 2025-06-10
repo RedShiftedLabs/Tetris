@@ -1,170 +1,74 @@
 // Tetromino.cpp
 #include "Tetromino.h"
-
-// Define all tetromino shapes and their rotations
-// Each shape has 4 rotations, each rotation has 4 block positions
-const std::array<std::array<std::array<Position, Tetromino::BLOCKS_PER_PIECE>,
-                            Tetromino::MAX_ROTATIONS>,
-                 8>
-    Tetromino::s_shapeData = {
-        {// Empty (index 0, unused)
-         {{{{Position(0, 0), Position(0, 0), Position(0, 0), Position(0, 0)}},
-           {{Position(0, 0), Position(0, 0), Position(0, 0), Position(0, 0)}},
-           {{Position(0, 0), Position(0, 0), Position(0, 0), Position(0, 0)}},
-           {{Position(0, 0), Position(0, 0), Position(0, 0), Position(0, 0)}}}},
-
-         // I-piece (index 1)
-         {{
-             {{Position(-1, 0), Position(0, 0), Position(1, 0),
-               Position(2, 0)}}, // Horizontal
-             {{Position(0, -1), Position(0, 0), Position(0, 1),
-               Position(0, 2)}}, // Vertical
-             {{Position(-1, 0), Position(0, 0), Position(1, 0),
-               Position(2, 0)}}, // Horizontal
-             {{Position(0, -1), Position(0, 0), Position(0, 1),
-               Position(0, 2)}} // Vertical
-         }},
-
-         // O-piece (index 2)
-         {{{{Position(0, 0), Position(1, 0), Position(0, 1), Position(1, 1)}},
-           {{Position(0, 0), Position(1, 0), Position(0, 1), Position(1, 1)}},
-           {{Position(0, 0), Position(1, 0), Position(0, 1), Position(1, 1)}},
-           {{Position(0, 0), Position(1, 0), Position(0, 1), Position(1, 1)}}}},
-
-         // T-piece (index 3)
-         {{
-             {{Position(-1, 0), Position(0, 0), Position(1, 0),
-               Position(0, 1)}}, // T pointing up
-             {{Position(0, -1), Position(0, 0), Position(0, 1),
-               Position(-1, 0)}}, // T pointing right
-             {{Position(-1, 0), Position(0, 0), Position(1, 0),
-               Position(0, -1)}}, // T pointing down
-             {{Position(0, -1), Position(0, 0), Position(0, 1),
-               Position(1, 0)}} // T pointing left
-         }},
-
-         // S-piece (index 4)
-         {{{{Position(-1, 0), Position(0, 0), Position(0, 1), Position(1, 1)}},
-           {{Position(0, -1), Position(0, 0), Position(-1, 0),
-             Position(-1, 1)}},
-           {{Position(-1, -1), Position(0, -1), Position(0, 0),
-             Position(1, 0)}},
-           {{Position(1, -1), Position(1, 0), Position(0, 0),
-             Position(0, 1)}}}},
-
-         // Z-piece (index 5)
-         {{{{Position(-1, 1), Position(0, 1), Position(0, 0), Position(1, 0)}},
-           {{Position(-1, -1), Position(-1, 0), Position(0, 0),
-             Position(0, 1)}},
-           {{Position(-1, 0), Position(0, 0), Position(0, -1),
-             Position(1, -1)}},
-           {{Position(0, -1), Position(0, 0), Position(1, 0),
-             Position(1, 1)}}}},
-
-         // J-piece (index 6)
-         {{{{Position(-1, 0), Position(0, 0), Position(1, 0), Position(-1, 1)}},
-           {{Position(0, -1), Position(0, 0), Position(0, 1),
-             Position(-1, -1)}},
-           {{Position(-1, 0), Position(0, 0), Position(1, 0), Position(1, -1)}},
-           {{Position(0, -1), Position(0, 0), Position(0, 1),
-             Position(1, 1)}}}},
-
-         // L-piece (index 7)
-         {{{{Position(-1, 0), Position(0, 0), Position(1, 0), Position(1, 1)}},
-           {{Position(0, -1), Position(0, 0), Position(0, 1), Position(-1, 1)}},
-           {{Position(-1, -1), Position(-1, 0), Position(0, 0),
-             Position(1, 0)}},
-           {{Position(0, -1), Position(0, 0), Position(0, 1),
-             Position(1, -1)}}}}}};
-
-Tetromino::Tetromino(TetrominoType type, int startX, int startY)
-    : m_type(type), m_position(startX, startY), m_rotation(0) {}
+#include <algorithm>
+#include <random>
 
 void Tetromino::Draw(Renderer *renderer, const TetrisCell &cell) const {
   if (renderer == nullptr) {
-    return;
+    [[unlikely]] return;
   }
 
-  glm::vec4 color = TetrisCell::GetColor(GetColor());
-  auto blockPositions = GetBlockPositions();
+  const glm::vec4 color = TetrisCell::GetColor(GetColor());
+  const auto &shapeData = s_shapeData[static_cast<uint8_t>(m_type)][m_rotation];
 
-  for (const auto &pos : blockPositions) {
-    cell.DrawAt(renderer, pos.x, pos.y, color);
-  }
+  // Unroll loop for better performance (only 4 iterations)
+  cell.DrawAt(renderer, m_position.x + shapeData[0].x,
+              m_position.y + shapeData[0].y, color);
+  cell.DrawAt(renderer, m_position.x + shapeData[1].x,
+              m_position.y + shapeData[1].y, color);
+  cell.DrawAt(renderer, m_position.x + shapeData[2].x,
+              m_position.y + shapeData[2].y, color);
+  cell.DrawAt(renderer, m_position.x + shapeData[3].x,
+              m_position.y + shapeData[3].y, color);
 }
 
-void Tetromino::Move(int deltaX, int deltaY) {
-  m_position.x += deltaX;
-  m_position.y += deltaY;
-}
+std::array<Position, Tetromino::BLOCKS_PER_PIECE>
+Tetromino::GetBlockPositions() const {
+  std::array<Position, BLOCKS_PER_PIECE> positions;
+  const auto &shapeData = s_shapeData[static_cast<uint8_t>(m_type)][m_rotation];
 
-void Tetromino::SetPosition(int x, int y) {
-  m_position.x = x;
-  m_position.y = y;
-}
-
-bool Tetromino::Rotate(bool clockwise) {
-  int newRotation = m_rotation;
-  if (clockwise) {
-    newRotation = (m_rotation + 1) % MAX_ROTATIONS;
-  } else {
-    newRotation = (m_rotation - 1 + MAX_ROTATIONS) % MAX_ROTATIONS;
-  }
-
-  // You would typically check for collision here before applying rotation
-  // For now, we'll just apply it directly
-  m_rotation = newRotation;
-  return true;
-}
-
-std::vector<Position> Tetromino::GetBlockPositions() const {
-  std::vector<Position> positions;
-  positions.reserve(BLOCKS_PER_PIECE);
-
-  const auto &shapeRotation = s_shapeData[static_cast<int>(m_type)][m_rotation];
-
-  for (const auto &relativePos : shapeRotation) {
-    positions.emplace_back(m_position.x + relativePos.x,
-                           m_position.y + relativePos.y);
-  }
+  // Transform using constexpr operator+ for efficiency
+  std::transform(
+      shapeData.begin(), shapeData.end(), positions.begin(),
+      [this](const Position &relativePos) { return m_position + relativePos; });
 
   return positions;
 }
 
-std::vector<Position>
-Tetromino::GetBlockPositionsForRotation(int rotation) const {
-  std::vector<Position> positions;
-  positions.reserve(BLOCKS_PER_PIECE);
+std::array<Position, Tetromino::BLOCKS_PER_PIECE>
+Tetromino::GetBlockPositionsForRotation(uint8_t rotation) const {
+  std::array<Position, BLOCKS_PER_PIECE> positions;
+  const auto &shapeData =
+      s_shapeData[static_cast<uint8_t>(m_type)][rotation & 3];
 
-  int clampedRotation = rotation % MAX_ROTATIONS;
-  const auto &shapeRotation =
-      s_shapeData[static_cast<int>(m_type)][clampedRotation];
-
-  for (const auto &relativePos : shapeRotation) {
-    positions.emplace_back(m_position.x + relativePos.x,
-                           m_position.y + relativePos.y);
-  }
+  std::transform(
+      shapeData.begin(), shapeData.end(), positions.begin(),
+      [this](const Position &relativePos) { return m_position + relativePos; });
 
   return positions;
 }
 
-TetrisCell::Color Tetromino::GetTetrominoColor(TetrominoType type) {
-  switch (type) {
-  case TetrominoType::I:
-    return TetrisCell::Color::Blue;
-  case TetrominoType::O:
-    return TetrisCell::Color::Red;
-  case TetrominoType::T:
-    return TetrisCell::Color::Pink;
-  case TetrominoType::S:
-    return TetrisCell::Color::Green;
-  case TetrominoType::Z:
-    return TetrisCell::Color::Cherry;
-  case TetrominoType::J:
-    return TetrisCell::Color::DarkGreen;
-  case TetrominoType::L:
-    return TetrisCell::Color::DarkPink;
-  default:
-    return TetrisCell::Color::Blue;
+// Wall kick implementation for SRS (Super Rotation System)
+constexpr std::array<Position, 5>
+Tetromino::GetWallKickData(TetrominoType type, uint8_t fromRotation,
+                           uint8_t toRotation) {
+  // Simplified wall kick data - you can expand this for full SRS compliance
+  if (type == TetrominoType::I) {
+    // I-piece has special wall kick rules
+    return {{Position(0, 0), Position(-2, 0), Position(1, 0), Position(-2, -1),
+             Position(1, 2)}};
   }
+  // Standard pieces
+  return {{Position(0, 0), Position(-1, 0), Position(-1, 1), Position(0, -2),
+           Position(-1, -2)}};
+}
+
+// Factory function for random piece generation
+inline Tetromino CreateRandomTetromino(int8_t x, int8_t y) {
+  static thread_local std::random_device rd;
+  static thread_local std::mt19937 gen(rd());
+  static thread_local std::uniform_int_distribution<int> dis(
+      0, static_cast<int>(TetrominoType::COUNT) - 1);
+
+  return Tetromino(static_cast<TetrominoType>(dis(gen)), x, y);
 }
