@@ -1,5 +1,6 @@
 // Application.cpp
 #include "Application.h"
+#include "Grid.h"
 #include "TetrisCell.h"
 #include "Tetromino.h"
 #include "glm/fwd.hpp"
@@ -161,16 +162,35 @@ void Application::Render() {
       glm::ortho(0.0f, static_cast<float>(m_framebufferWidth),
                  static_cast<float>(m_framebufferHeight), 0.0f, -1.0f, 1.0f);
 
+  // Calculate centered position for the game area
+  const float cellSize = 40.0f;
+  const float gameAreaWidth = Grid::WIDTH * cellSize;
+  const float gameAreaHeight = Grid::HEIGHT * cellSize;
+
+  // Center the game area in the window
+  const float centerX =
+      (static_cast<float>(m_framebufferWidth) - gameAreaWidth) * 0.5f;
+  const float centerY =
+      (static_cast<float>(m_framebufferHeight) - gameAreaHeight) * 0.5f;
+
+  // Create centered tetromino and cell
   Tetromino tPiece(TetrominoType::O, 5, 2);
-  TetrisCell cell(30.0f);
+  TetrisCell cell(cellSize);
+  Grid grid;
+
+  // Set the grid offset to center the game area
+  cell.SetGridOffset(centerX, centerY);
 
   // Begin rendering
   if (m_renderer) {
     m_renderer->BeginFrame(projection);
 
+    // Draw the tetromino (it will use the cell's grid offset)
     tPiece.Draw(m_renderer.get(), cell);
 
-    // Renderer::EnableWireframe(true);
+    // Draw the grid with centered offset
+    Grid::RenderGrid(m_renderer.get(), cell.GetSize(),
+                     glm::vec4(0.3f, 0.3f, 0.3f, 1.0f), cell.GetGridOffsets());
 
     m_renderer->EndFrame();
   }

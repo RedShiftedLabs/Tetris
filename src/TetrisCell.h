@@ -45,6 +45,10 @@ public:
 
   static constexpr glm::vec4 DefaultColor() { return GetColor(Color::Blue); }
 
+  glm::vec2 GetGridOffsets() const {
+    return glm::vec2(m_gridOffsetX, m_gridOffsetY);
+  }
+
 private:
   float m_cellSize = 30.0f;
   float m_gridOffsetX = 0.0f;
