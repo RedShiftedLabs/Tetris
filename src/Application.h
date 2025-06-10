@@ -1,8 +1,7 @@
+// Application.h - Updated
 #pragma once
-
 #include "Renderer.h"
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
+#include "TetrisGame.h"
 #include <GLFW/glfw3.h>
 #include <functional>
 #include <glm/glm.hpp>
@@ -12,55 +11,63 @@
 
 class Application {
 public:
+  static constexpr int DEFAULT_WIDTH = 400;
+  static constexpr int DEFAULT_HEIGHT = 600;
+  static constexpr int MIN_WIDTH = 300;
+  static constexpr int MIN_HEIGHT = 450;
+
   Application();
   ~Application();
 
-  // Prevent copying
-  Application(const Application &) = delete;
-  Application &operator=(const Application &) = delete;
-
+  // Core lifecycle
   bool Initialize();
   void Run();
   void Shutdown();
 
   // Getters
+  bool IsRunning() const { return m_isRunning; }
   GLFWwindow *GetWindow() const { return m_window.get(); }
   glm::vec2 GetWindowDimensions() const;
-  bool IsRunning() const { return m_isRunning; }
+  double GetDeltaTime() const { return m_deltaTime; }
 
-  // Setters
+  // Configuration
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
 
-  // Event callbacks
+  // Callback setters
   void SetKeyCallback(std::function<void(int, int, int, int)> callback);
   void SetMouseButtonCallback(std::function<void(int, int, int)> callback);
   void SetCursorPosCallback(std::function<void(double, double)> callback);
   void SetFramebufferSizeCallback(std::function<void(int, int)> callback);
 
 private:
-  // GLFW window deleter
-  struct GLFWwindowDeleter {
-    void operator()(GLFWwindow *window) {
-      if (window != nullptr) {
-        glfwDestroyWindow(window);
-      }
-    }
-  };
+  // Core components
+  std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> m_window;
+  std::unique_ptr<Renderer> m_renderer;
+  std::unique_ptr<TetrisGame> m_tetrisGame;
 
-  std::unique_ptr<GLFWwindow, GLFWwindowDeleter> m_window;
+  // Window properties
   std::string m_windowTitle;
   bool m_isRunning;
   bool m_vsyncEnabled;
-
-  // Rendering state
   glm::vec4 m_backgroundColor;
-  int m_windowWidth, m_windowHeight;
-  int m_framebufferWidth, m_framebufferHeight;
+
+  // Window dimensions
+  int m_windowWidth;
+  int m_windowHeight;
+  int m_framebufferWidth;
+  int m_framebufferHeight;
 
   // Timing
   double m_lastFrameTime;
   double m_deltaTime;
+
+  // Input tracking
+  bool m_keysPressed[GLFW_KEY_LAST + 1] = {};
+  bool m_keysJustPressed[GLFW_KEY_LAST + 1] = {};
+  double m_lastMoveTime = 0.0;
+  double m_moveRepeatDelay = 0.15; // Initial delay
+  double m_moveRepeatRate = 0.05;  // Repeat rate
 
   // User callbacks
   std::function<void(int, int, int, int)> m_keyCallback;
@@ -68,24 +75,23 @@ private:
   std::function<void(double, double)> m_cursorPosCallback;
   std::function<void(int, int)> m_framebufferSizeCallback;
 
-  // Renderer
-  std::unique_ptr<Renderer> m_renderer;
-
-  // Window settings
-  static constexpr int DEFAULT_WIDTH = 400;
-  static constexpr int DEFAULT_HEIGHT = 600;
-  static constexpr int MIN_WIDTH = 300;
-  static constexpr int MIN_HEIGHT = 450;
-
-  // Private methods
+  // Initialization
   void InitializeGLFW();
   void InitializeOpenGL();
-  void Update();
-  void Render();
-  void UpdateTiming();
-  void UpdateWindowSize();
 
-  // Static callback functions
+  // Main loop
+  void UpdateTiming();
+  void Update();
+  void HandleInput();
+  void Render();
+  void RenderUI();
+
+  // Utilities
+  void UpdateWindowSize();
+  bool IsKeyJustPressed(int key) const;
+  void UpdateInputState();
+
+  // Static callbacks
   static void ErrorCallback(int error, const char *description);
   static void KeyCallback(GLFWwindow *window, int key, int scancode, int action,
                           int mods);

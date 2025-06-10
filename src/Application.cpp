@@ -1,15 +1,12 @@
-// Application.cpp
+// Application.cpp - Updated
 #include "Application.h"
-#include "Grid.h"
-#include "TetrisCell.h"
-#include "Tetromino.h"
-#include "glm/fwd.hpp"
 #include <iostream>
 #include <stdexcept>
 
 Application::Application()
-    : m_window(nullptr), m_windowTitle("Tetris"), m_isRunning(false),
-      m_vsyncEnabled(true), m_backgroundColor(0.1f, 0.1f, 0.1f, 1.0f),
+    : m_window(nullptr, glfwDestroyWindow), m_windowTitle("Tetris Game"),
+      m_isRunning(false), m_vsyncEnabled(true),
+      m_backgroundColor(0.05f, 0.05f, 0.08f, 1.0f),
       m_windowWidth(DEFAULT_WIDTH), m_windowHeight(DEFAULT_HEIGHT),
       m_framebufferWidth(DEFAULT_WIDTH), m_framebufferHeight(DEFAULT_HEIGHT),
       m_lastFrameTime(0.0), m_deltaTime(0.0) {}
@@ -24,16 +21,32 @@ bool Application::Initialize() {
     // Set up timing
     m_lastFrameTime = glfwGetTime();
 
-    m_isRunning = true;
-    std::cout << "Application initialized successfully" << std::endl;
-    std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
-    std::cout << "GLSL Version: " << glGetString(GL_SHADING_LANGUAGE_VERSION)
-              << std::endl;
-
+    // Initialize renderer
     m_renderer = std::make_unique<Renderer>();
     if (!m_renderer->Initialize()) {
       throw std::runtime_error("Failed to initialize renderer");
     }
+
+    // Initialize Tetris game
+    m_tetrisGame = std::make_unique<TetrisGame>();
+
+    // Center the game on the screen
+    m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
+                                    static_cast<float>(m_framebufferHeight));
+
+    m_isRunning = true;
+    std::cout << "Tetris Game initialized successfully" << std::endl;
+    std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
+
+    // Print controls
+    std::cout << "\n=== TETRIS CONTROLS ===" << std::endl;
+    std::cout << "A/D or Arrow Keys: Move left/right" << std::endl;
+    std::cout << "S or Down Arrow: Soft drop" << std::endl;
+    std::cout << "W or Up Arrow: Rotate" << std::endl;
+    std::cout << "Space: Hard drop" << std::endl;
+    std::cout << "R: Reset game" << std::endl;
+    std::cout << "ESC: Quit" << std::endl;
+    std::cout << "====================" << std::endl;
 
     return true;
   } catch (const std::exception &e) {
@@ -125,7 +138,80 @@ void Application::UpdateTiming() {
 
 void Application::Update() {
   glfwPollEvents();
+  UpdateInputState();
   UpdateWindowSize();
+  HandleInput();
+
+  // Update Tetris game
+  if (m_tetrisGame) {
+    m_tetrisGame->Update(static_cast<float>(m_deltaTime));
+  }
+}
+
+void Application::UpdateInputState() {
+  // Update key state for input handling
+  for (int key = 0; key <= GLFW_KEY_LAST; ++key) {
+    bool currentPressed = glfwGetKey(m_window.get(), key) == GLFW_PRESS;
+    m_keysJustPressed[key] = currentPressed && !m_keysPressed[key];
+    m_keysPressed[key] = currentPressed;
+  }
+}
+
+void Application::HandleInput() {
+  if (!m_tetrisGame) {
+    return;
+  }
+
+  double currentTime = glfwGetTime();
+
+  // Handle one-time key presses
+  if (IsKeyJustPressed(GLFW_KEY_W) || IsKeyJustPressed(GLFW_KEY_UP)) {
+    m_tetrisGame->Rotate();
+  }
+
+  if (IsKeyJustPressed(GLFW_KEY_SPACE)) {
+    m_tetrisGame->Drop();
+  }
+
+  if (IsKeyJustPressed(GLFW_KEY_R)) {
+    m_tetrisGame->Reset();
+    std::cout << "Game Reset!" << std::endl;
+  }
+
+  // Handle repeating movement keys
+  bool leftPressed = m_keysPressed[GLFW_KEY_A] || m_keysPressed[GLFW_KEY_LEFT];
+  bool rightPressed =
+      m_keysPressed[GLFW_KEY_D] || m_keysPressed[GLFW_KEY_RIGHT];
+  bool downPressed = m_keysPressed[GLFW_KEY_S] || m_keysPressed[GLFW_KEY_DOWN];
+
+  // Initial press - immediate response
+  if (IsKeyJustPressed(GLFW_KEY_A) || IsKeyJustPressed(GLFW_KEY_LEFT)) {
+    m_tetrisGame->MoveLeft();
+    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+  } else if (IsKeyJustPressed(GLFW_KEY_D) || IsKeyJustPressed(GLFW_KEY_RIGHT)) {
+    m_tetrisGame->MoveRight();
+    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+  } else if (IsKeyJustPressed(GLFW_KEY_S) || IsKeyJustPressed(GLFW_KEY_DOWN)) {
+    m_tetrisGame->MoveDown();
+    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+  }
+  // Repeat movement if key is held
+  else if (currentTime > m_lastMoveTime) {
+    if (leftPressed) {
+      m_tetrisGame->MoveLeft();
+      m_lastMoveTime = currentTime + m_moveRepeatRate;
+    } else if (rightPressed) {
+      m_tetrisGame->MoveRight();
+      m_lastMoveTime = currentTime + m_moveRepeatRate;
+    } else if (downPressed) {
+      m_tetrisGame->MoveDown();
+      m_lastMoveTime = currentTime + m_moveRepeatRate;
+    }
+  }
+}
+
+bool Application::IsKeyJustPressed(int key) const {
+  return key >= 0 && key <= GLFW_KEY_LAST && m_keysJustPressed[key];
 }
 
 void Application::UpdateWindowSize() {
@@ -149,6 +235,12 @@ void Application::Render() {
     m_framebufferWidth = newFbWidth;
     m_framebufferHeight = newFbHeight;
     glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
+
+    // Re-center the game when window is resized
+    if (m_tetrisGame) {
+      m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
+                                      static_cast<float>(m_framebufferHeight));
+    }
   }
 
   // Clear screen
@@ -157,40 +249,21 @@ void Application::Render() {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   // Create pixel-perfect projection matrix
-  // (0,0) at top-left, (width, height) at bottom-right
   glm::mat4 projection =
       glm::ortho(0.0f, static_cast<float>(m_framebufferWidth),
                  static_cast<float>(m_framebufferHeight), 0.0f, -1.0f, 1.0f);
-
-  // Calculate centered position for the game area
-  const float cellSize = 40.0f;
-  const float gameAreaWidth = Grid::WIDTH * cellSize;
-  const float gameAreaHeight = Grid::HEIGHT * cellSize;
-
-  // Center the game area in the window
-  const float centerX =
-      (static_cast<float>(m_framebufferWidth) - gameAreaWidth) * 0.5f;
-  const float centerY =
-      (static_cast<float>(m_framebufferHeight) - gameAreaHeight) * 0.5f;
-
-  // Create centered tetromino and cell
-  Tetromino tPiece(TetrominoType::O, 5, 2);
-  TetrisCell cell(cellSize);
-  Grid grid;
-
-  // Set the grid offset to center the game area
-  cell.SetGridOffset(centerX, centerY);
 
   // Begin rendering
   if (m_renderer) {
     m_renderer->BeginFrame(projection);
 
-    // Draw the tetromino (it will use the cell's grid offset)
-    tPiece.Draw(m_renderer.get(), cell);
+    // Render Tetris game
+    if (m_tetrisGame) {
+      m_tetrisGame->Render(m_renderer.get());
+    }
 
-    // Draw the grid with centered offset
-    Grid::RenderGrid(m_renderer.get(), cell.GetSize(),
-                     glm::vec4(0.3f, 0.3f, 0.3f, 1.0f), cell.GetGridOffsets());
+    // Render UI
+    RenderUI();
 
     m_renderer->EndFrame();
   }
@@ -199,7 +272,34 @@ void Application::Render() {
   glfwSwapBuffers(m_window.get());
 }
 
+void Application::RenderUI() {
+  if (!m_tetrisGame || !m_renderer) {
+    return;
+  }
+
+  // Calculate positions for UI elements
+  const float margin = 20.0f;
+  const float rightPanelX = static_cast<float>(m_framebufferWidth) * 0.75f;
+
+  // You can expand this to render score, level, next piece, etc.
+  // For now, we'll keep it simple since we'd need text rendering
+
+  if (m_tetrisGame->IsGameOver()) {
+    // Could render "GAME OVER" text here
+    // For now, just change the window title
+    static bool titleUpdated = false;
+    if (!titleUpdated) {
+      glfwSetWindowTitle(m_window.get(),
+                         "Tetris Game - GAME OVER! Press R to restart");
+      titleUpdated = true;
+    }
+  }
+}
+
 void Application::Shutdown() {
+  m_tetrisGame.reset();
+  m_renderer.reset();
+
   if (m_window) {
     m_window.reset();
   }

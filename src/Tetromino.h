@@ -78,7 +78,7 @@ public:
   }
 
   // Wall kick data for SRS (Super Rotation System) - optional advanced feature
-  static constexpr std::array<Position, 5>
+  static std::array<Position, 5>
   GetWallKickData(TetrominoType type, uint8_t fromRotation, uint8_t toRotation);
 
 private:

@@ -1,72 +1,68 @@
 // TetrisGame.h
 #pragma once
-#include "GameState.h"
-#include "PieceGenerator.h"
-#include "Renderer.h"
+#include "Grid.h"
 #include "TetrisCell.h"
 #include "Tetromino.h"
-#include <array>
-#include <cstdint>
+#include <random>
 
 class TetrisGame {
 public:
-  static constexpr int BOARD_WIDTH = 10;
-  static constexpr int BOARD_HEIGHT = 20;
-  static constexpr int SPAWN_X = 3; // this should be random
-  static constexpr int SPAWN_Y = 0;
-
-  // Constructor
   TetrisGame();
 
-  // Core game functions
+  // Core game operations
   void Update(float deltaTime);
   void Render(Renderer *renderer);
 
   // Input handling
-  void HandleInput(int key, int action);
+  void MoveLeft();
+  void MoveRight();
+  void MoveDown();
+  void Rotate(bool clockwise = true);
+  void Drop(); // Hard drop
 
-  // Game control
+  // Game state
   void Reset();
-  void Pause();
-  void Resume();
-  void SetGridOffset(float offsetX, float offsetY);
-
-  // Getters
-  bool IsGameOver() const { return m_gameState.IsGameOver(); }
-  bool IsPaused() const { return m_gameState.IsPaused(); }
+  bool IsGameOver() const { return m_gameOver; }
+  int GetScore() const { return m_score; }
+  int GetLevel() const { return m_level; }
+  int GetLinesCleared() const { return m_totalLinesCleared; }
+  void SetCenterPosition(float windowWidth, float windowHeight);
 
 private:
-  // Game state
-  TetrisGameState m_gameState;
-  PieceGenerator m_pieceGenerator;
-
-  // Board and pieces
-  std::array<std::array<TetrisCell::Color, BOARD_WIDTH>, BOARD_HEIGHT> m_board;
-  Tetromino m_currentPiece;
-  bool m_hasPiece;
-
-  // Rendering
+  // Core components
+  Grid m_grid;
   TetrisCell m_cell;
+  Tetromino m_currentPiece;
+  Tetromino m_nextPiece;
 
-  // Game timing
-  float m_dropTimer;
-  float m_dropSpeed;
+  // Game state
+  bool m_gameOver;
+  int m_score;
+  int m_level;
+  int m_totalLinesCleared;
 
-  // Game logic
+  // Timing
+  float m_fallTimer;
+  float m_fallSpeed; // Time between automatic falls
+
+  // Piece generation
+  std::mt19937 m_rng;
+  std::uniform_int_distribution<int> m_pieceDistribution;
+
+  // Helper methods
+  bool CanPlacePiece(const Tetromino &piece) const;
+  bool CanPlacePieceAt(const Tetromino &piece, int8_t x, int8_t y,
+                       uint8_t rotation) const;
+  void PlacePiece(const Tetromino &piece);
   void SpawnNewPiece();
-  bool CanMovePiece(int deltaX, int deltaY, uint8_t rotation) const;
-  void MovePiece(int deltaX, int deltaY);
-  void RotatePiece();
-  void DropPiece();
-  void StoppedPieceCollided();
+  Tetromino CreateRandomPiece();
+  void CalculateScore(int linesCleared);
+  void UpdateLevel();
+  float GetFallSpeedForLevel(int level) const;
 
-  // Rendering helpers
-  void RenderBoard(Renderer *renderer);
-  void RenderCurrentPiece(Renderer *renderer);
+  // Wall kick system
+  bool TryRotateWithWallKick(bool clockwise);
 
-  // Board utilities
-  static bool IsValidPosition(int x, int y);
-  bool IsCellOccupied(int x, int y) const;
-  //   void SetCell(int x, int y, TetrisCell::Color color);
-  //   void ClearCell(int x, int y);
+  // Ghost piece (preview where piece will land)
+  Tetromino GetGhostPiece() const;
 };

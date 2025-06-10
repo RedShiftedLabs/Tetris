@@ -49,9 +49,9 @@ Tetromino::GetBlockPositionsForRotation(uint8_t rotation) const {
 }
 
 // Wall kick implementation for SRS (Super Rotation System)
-constexpr std::array<Position, 5>
-Tetromino::GetWallKickData(TetrominoType type, uint8_t fromRotation,
-                           uint8_t toRotation) {
+std::array<Position, 5> Tetromino::GetWallKickData(TetrominoType type,
+                                                   uint8_t fromRotation,
+                                                   uint8_t toRotation) {
   // Simplified wall kick data - you can expand this for full SRS compliance
   if (type == TetrominoType::I) {
     // I-piece has special wall kick rules
