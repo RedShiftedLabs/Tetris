@@ -177,11 +177,22 @@ void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color) {
     return;
   }
 
+  // Create quad vertices with the specified color
+  float quadVertices[] = {
+      // positions        // colors    // texture coords
+      -0.5f, -0.5f, 0.0f, color.r, color.g, color.b, color.a, 0.0f, 0.0f,
+      0.5f,  -0.5f, 0.0f, color.r, color.g, color.b, color.a, 1.0f, 0.0f,
+      0.5f,  0.5f,  0.0f, color.r, color.g, color.b, color.a, 1.0f, 1.0f,
+      -0.5f, 0.5f,  0.0f, color.r, color.g, color.b, color.a, 0.0f, 1.0f};
+
+  // Update the vertex buffer with new color data
+  glBindVertexArray(m_data->quadVAO);
+  glBindBuffer(GL_ARRAY_BUFFER, m_data->quadVBO);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), quadVertices,
+               GL_DYNAMIC_DRAW);
+
   m_data->basicShader->SetMat4("uModel", transform);
 
-  // Override vertex color with uniform color (you could modify shader to use
-  // uniform color instead)
-  glBindVertexArray(m_data->quadVAO);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   glBindVertexArray(0);
 }

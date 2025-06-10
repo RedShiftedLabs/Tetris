@@ -1,5 +1,7 @@
 // Application.cpp
 #include "Application.h"
+#include "TetrisCell.h"
+#include "Tetromino.h"
 #include "glm/fwd.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -153,17 +155,22 @@ void Application::Render() {
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  // Create projection matrix
-  float aspect = static_cast<float>(m_framebufferWidth) /
-                 static_cast<float>(m_framebufferHeight);
-  glm::mat4 projection = glm::ortho(-aspect, aspect, -1.0f, 1.0f, -1.0f, 1.0f);
+  // Create pixel-perfect projection matrix
+  // (0,0) at top-left, (width, height) at bottom-right
+  glm::mat4 projection =
+      glm::ortho(0.0f, static_cast<float>(m_framebufferWidth),
+                 static_cast<float>(m_framebufferHeight), 0.0f, -1.0f, 1.0f);
+
+  Tetromino tPiece(TetrominoType::O, 5, 2);
+  TetrisCell cell(30.0f);
 
   // Begin rendering
   if (m_renderer) {
     m_renderer->BeginFrame(projection);
 
-    // Example rendering - draw a simple quad
-    m_renderer->DrawQuad(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec2(0.1f, 0.1f));
+    tPiece.Draw(m_renderer.get(), cell);
+
+    // Renderer::EnableWireframe(true);
 
     m_renderer->EndFrame();
   }
