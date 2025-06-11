@@ -3,6 +3,60 @@
 #include <algorithm>
 #include <random>
 
+namespace {
+constexpr std::array<WallKickTests, 8> JLSTZ_KICKS = {{
+    {{{0, 0}, {-1, 0}, {-1, -1}, {0, 2}, {-1, 2}}},
+    {{{0, 0}, {+1, 0}, {+1, 1}, {0, -2}, {+1, -2}}},
+    {{{0, 0}, {+1, 0}, {+1, 1}, {0, -2}, {+1, -2}}},
+    {{{0, 0}, {-1, 0}, {-1, -1}, {0, 2}, {-1, 2}}},
+    {{{0, 0}, {+1, 0}, {+1, -1}, {0, 2}, {+1, 2}}},
+    {{{0, 0}, {-1, 0}, {-1, 1}, {0, -2}, {-1, -2}}},
+    {{{0, 0}, {-1, 0}, {-1, 1}, {0, -2}, {-1, -2}}},
+    {{{0, 0}, {+1, 0}, {+1, -1}, {0, 2}, {+1, 2}}},
+}};
+
+constexpr std::array<WallKickTests, 8> I_KICKS = {{
+    {{{0, 0}, {-2, 0}, {+1, 0}, {-2, 1}, {+1, -2}}},
+    {{{0, 0}, {+2, 0}, {-1, 0}, {+2, -1}, {-1, 2}}},
+    {{{0, 0}, {-1, 0}, {+2, 0}, {-1, -2}, {+2, 1}}},
+    {{{0, 0}, {+1, 0}, {-2, 0}, {+1, 2}, {-2, -1}}},
+    {{{0, 0}, {+2, 0}, {-1, 0}, {+2, -1}, {-1, 2}}},
+    {{{0, 0}, {-2, 0}, {+1, 0}, {-2, 1}, {+1, -2}}},
+    {{{0, 0}, {+1, 0}, {-2, 0}, {+1, 2}, {-2, -1}}},
+    {{{0, 0}, {-1, 0}, {+2, 0}, {-1, -2}, {+2, 1}}},
+}};
+constexpr WallKickTests O_KICKS_SINGLE_TEST = {
+    {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}}};
+
+RotationTransition GetTransitionType(uint8_t fromRotation, uint8_t toRotation) {
+  if (fromRotation == 0 && toRotation == 1) {
+    return RotationTransition::R01;
+  }
+  if (fromRotation == 1 && toRotation == 0) {
+    return RotationTransition::R10;
+  }
+  if (fromRotation == 1 && toRotation == 2) {
+    return RotationTransition::R12;
+  }
+  if (fromRotation == 2 && toRotation == 1) {
+    return RotationTransition::R21;
+  }
+  if (fromRotation == 2 && toRotation == 3) {
+    return RotationTransition::R23;
+  }
+  if (fromRotation == 3 && toRotation == 2) {
+    return RotationTransition::R32;
+  }
+  if (fromRotation == 3 && toRotation == 0) {
+    return RotationTransition::R30;
+  }
+  if (fromRotation == 0 && toRotation == 3) {
+    return RotationTransition::R03;
+  }
+  return RotationTransition::R01;
+}
+} // namespace
+
 void Tetromino::Draw(Renderer *renderer, const TetrisCell &cell) const {
   if (renderer == nullptr) {
     [[unlikely]] return;
@@ -22,45 +76,41 @@ void Tetromino::Draw(Renderer *renderer, const TetrisCell &cell) const {
               m_position.y + shapeData[3].y, color);
 }
 
-std::array<Position, Tetromino::BLOCKS_PER_PIECE>
-Tetromino::GetBlockPositions() const {
-  std::array<Position, BLOCKS_PER_PIECE> positions;
+void Tetromino::FillBlockPositions(
+    std::array<Position, Tetromino::BLOCKS_PER_PIECE> &positions) const {
   const auto &shapeData = s_shapeData[static_cast<uint8_t>(m_type)][m_rotation];
 
-  // Transform using constexpr operator+ for efficiency
+  // Transform local shape data to world positions based on the piece's pivot
   std::transform(
       shapeData.begin(), shapeData.end(), positions.begin(),
       [this](const Position &relativePos) { return m_position + relativePos; });
-
-  return positions;
 }
 
-std::array<Position, Tetromino::BLOCKS_PER_PIECE>
-Tetromino::GetBlockPositionsForRotation(uint8_t rotation) const {
-  std::array<Position, BLOCKS_PER_PIECE> positions;
+void Tetromino::FillBlockPositionsForRotation(
+    uint8_t rotation,
+    std::array<Position, Tetromino::BLOCKS_PER_PIECE> &positions) const {
   const auto &shapeData =
       s_shapeData[static_cast<uint8_t>(m_type)][rotation & 3];
 
   std::transform(
       shapeData.begin(), shapeData.end(), positions.begin(),
       [this](const Position &relativePos) { return m_position + relativePos; });
-
-  return positions;
 }
 
-// Wall kick implementation for SRS (Super Rotation System)
 std::array<Position, 5> Tetromino::GetWallKickData(TetrominoType type,
                                                    uint8_t fromRotation,
                                                    uint8_t toRotation) {
-  // Simplified wall kick data - you can expand this for full SRS compliance
-  if (type == TetrominoType::I) {
-    // I-piece has special wall kick rules
-    return {{Position(0, 0), Position(-2, 0), Position(1, 0), Position(-2, -1),
-             Position(1, 2)}};
+  // O-piece does not kick (or only uses (0,0) test)
+  if (type == TetrominoType::O) {
+    return O_KICKS_SINGLE_TEST;
   }
-  // Standard pieces
-  return {{Position(0, 0), Position(-1, 0), Position(-1, 1), Position(0, -2),
-           Position(-1, -2)}};
+
+  RotationTransition transition = GetTransitionType(fromRotation, toRotation);
+
+  if (type == TetrominoType::I) {
+    return I_KICKS[static_cast<uint8_t>(transition)];
+  } // J, L, S, Z, T pieces
+  return JLSTZ_KICKS[static_cast<uint8_t>(transition)];
 }
 
 // Factory function for random piece generation

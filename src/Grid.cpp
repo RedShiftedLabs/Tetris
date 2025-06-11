@@ -1,8 +1,7 @@
-// Grid.cpp
 #include "Grid.h"
 #include <algorithm>
 
-Grid::Grid() { clear(); }
+Grid::Grid() : m_staticGridId(0), m_hasStaticGrid(false) { clear(); }
 
 void Grid::clear() {
   for (auto &row : m_grid) {
@@ -28,13 +27,13 @@ void Grid::setCell(int x, int y, int value) {
 }
 
 bool Grid::isValidPosition(int x, int y) {
-  return x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT;
+  return x >= 0 && x < WIDTH && y >= 0 && y < ACTUAL_HEIGHT;
 }
 
 std::vector<int> Grid::findCompleteLines() const {
   std::vector<int> completeLines;
 
-  for (int y = 0; y < HEIGHT; y++) {
+  for (int y = 0; y < ACTUAL_HEIGHT; y++) {
     bool isComplete = true;
     for (int x = 0; x < WIDTH; x++) {
       if (m_grid[y][x] == CELL_EMPTY) {
@@ -82,66 +81,28 @@ void Grid::dropLinesAbove(int clearedLine) {
   }
 }
 
-void Grid::DrawGridLines(Renderer *renderer, float cellSize,
-                         const glm::vec4 &lineColor, glm::vec2 gridOffsets,
-                         int gridWidth, int gridHeight) {
-
-  // Draw horizontal lines
-  for (int i = 0; i <= gridHeight; ++i) {
-    float yPos = gridOffsets.y + (static_cast<float>(i) * cellSize);
-    glm::vec3 startPoint(gridOffsets.x, yPos, 0.0f);
-    glm::vec3 endPoint(
-        gridOffsets.x + (static_cast<float>(gridWidth) * cellSize), yPos, 0.0f);
-    renderer->DrawLine(startPoint, endPoint, lineColor);
+void Grid::InitializeStaticGrid(Renderer *renderer, float cellSize,
+                                const glm::vec2 &gridOffsets) {
+  if (m_hasStaticGrid) {
+    DestroyStaticGrid(renderer);
   }
 
-  // Draw vertical lines
-  for (int i = 0; i <= gridWidth; ++i) {
-    float xPos = gridOffsets.x + (static_cast<float>(i) * cellSize);
-    glm::vec3 startPoint(xPos, gridOffsets.y, 0.0f);
-    glm::vec3 endPoint(
-        xPos, gridOffsets.y + (static_cast<float>(gridHeight) * cellSize),
-        0.0f);
-    renderer->DrawLine(startPoint, endPoint, lineColor);
+  m_staticGridId =
+      renderer->CreateStaticGrid(WIDTH, VISIBLE_HEIGHT, cellSize, gridOffsets);
+  m_hasStaticGrid = true;
+}
+
+void Grid::RenderStaticGrid(Renderer *renderer,
+                            const glm::vec4 &lineColor) const {
+  if (m_hasStaticGrid) {
+    renderer->DrawStaticGrid(m_staticGridId, lineColor);
   }
 }
 
-void Grid::RenderGridWithStyles(Renderer *renderer, float cellSize,
-                                const glm::vec4 &primaryLineColor,
-                                const glm::vec4 &secondaryLineColor,
-                                glm::vec2 gridOffsets, float primaryLineWidth,
-                                float secondaryLineWidth) {
-
-  float secondaryCellSize = cellSize / 2.0f;
-
-  // Draw secondary grid first (so primary lines appear on top)
-  Renderer::SetLineWidth(secondaryLineWidth);
-  DrawGridLines(renderer, secondaryCellSize, secondaryLineColor, gridOffsets,
-                WIDTH * 2, HEIGHT * 2);
-
-  // Draw primary grid
-  Renderer::SetLineWidth(primaryLineWidth);
-  DrawGridLines(renderer, cellSize, primaryLineColor, gridOffsets, WIDTH,
-                HEIGHT);
-
-  // Reset line width
-  Renderer::SetLineWidth(1.0f);
-}
-
-void Grid::RenderGrid(Renderer *renderer, float cellSize,
-                      const glm::vec4 &lineColor, glm::vec2 gridOffsets) {
-  for (int i = 0; i <= HEIGHT; ++i) {
-    float yPos = gridOffsets.y + (static_cast<float>(i) * cellSize);
-    glm::vec3 startPoint(gridOffsets.x, yPos, 0.0f);
-    glm::vec3 endPoint(gridOffsets.x + (static_cast<float>(WIDTH) * cellSize),
-                       yPos, 0.0f);
-    renderer->DrawLine(startPoint, endPoint, lineColor);
-  }
-  for (int i = 0; i <= WIDTH; ++i) {
-    float xPos = gridOffsets.x + (static_cast<float>(i) * cellSize);
-    glm::vec3 startPoint(xPos, gridOffsets.y, 0.0f);
-    glm::vec3 endPoint(
-        xPos, gridOffsets.y + (static_cast<float>(HEIGHT) * cellSize), 0.0f);
-    renderer->DrawLine(startPoint, endPoint, lineColor);
+void Grid::DestroyStaticGrid(Renderer *renderer) {
+  if (m_hasStaticGrid) {
+    renderer->DestroyStaticGrid(m_staticGridId);
+    m_hasStaticGrid = false;
+    m_staticGridId = 0;
   }
 }

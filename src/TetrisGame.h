@@ -1,9 +1,9 @@
 // TetrisGame.h
 #pragma once
 #include "Grid.h"
+#include "PieceGenerator.h"
 #include "TetrisCell.h"
 #include "Tetromino.h"
-#include <random>
 
 class TetrisGame {
 public:
@@ -26,7 +26,8 @@ public:
   int GetScore() const { return m_score; }
   int GetLevel() const { return m_level; }
   int GetLinesCleared() const { return m_totalLinesCleared; }
-  void SetCenterPosition(float windowWidth, float windowHeight);
+  void SetCenterPosition(float windowWidth, float windowHeight,
+                         Renderer *renderer);
 
 private:
   // Core components
@@ -46,8 +47,7 @@ private:
   float m_fallSpeed; // Time between automatic falls
 
   // Piece generation
-  std::mt19937 m_rng;
-  std::uniform_int_distribution<int> m_pieceDistribution;
+  PieceGenerator m_pieceGenerator;
 
   // Helper methods
   bool CanPlacePiece(const Tetromino &piece) const;
@@ -58,7 +58,7 @@ private:
   Tetromino CreateRandomPiece();
   void CalculateScore(int linesCleared);
   void UpdateLevel();
-  float GetFallSpeedForLevel(int level) const;
+  static float GetFallSpeedForLevel(int level);
 
   // Wall kick system
   bool TryRotateWithWallKick(bool clockwise);

@@ -8,12 +8,26 @@
 enum class TetrominoType : uint8_t { I = 0, O, T, S, Z, J, L, COUNT };
 
 struct Position {
-  int8_t x, y; // int8_t is sufficient for Tetris coordinates
+  int8_t x, y;
   constexpr Position(int8_t x = 0, int8_t y = 0) : x(x), y(y) {}
 
   constexpr Position operator+(const Position &other) const {
     return Position(x + other.x, y + other.y);
   }
+};
+
+using WallKickTests = std::array<Position, 5>;
+
+enum class RotationTransition : uint8_t {
+  R01 = 0,
+  R10,
+  R12,
+  R21,
+  R23,
+  R32,
+  R30,
+  R03,
+  COUNT
 };
 
 class Tetromino {
@@ -34,9 +48,7 @@ public:
   constexpr void SetPosition(int8_t x, int8_t y) {
     m_position = Position(x, y);
   }
-  constexpr void SetRotation(uint8_t rotation) {
-    m_rotation = rotation & 3; // Fast modulo 4 using bitwise AND
-  }
+  constexpr void SetRotation(uint8_t rotation) { m_rotation = rotation & 3; }
   constexpr void Rotate(bool clockwise = true) {
     m_rotation = clockwise ? ((m_rotation + 1) & 3) : ((m_rotation + 3) & 3);
   }
@@ -49,12 +61,11 @@ public:
     return GetTetrominoColor(m_type);
   }
 
-  // Get current block positions (returns span of 4 positions)
-  std::array<Position, BLOCKS_PER_PIECE> GetBlockPositions() const;
-
-  // Get block positions for a specific rotation
-  std::array<Position, BLOCKS_PER_PIECE>
-  GetBlockPositionsForRotation(uint8_t rotation) const;
+  void
+  FillBlockPositions(std::array<Position, BLOCKS_PER_PIECE> &positions) const;
+  void FillBlockPositionsForRotation(
+      uint8_t rotation,
+      std::array<Position, BLOCKS_PER_PIECE> &positions) const;
 
   // Static utility functions
   static constexpr TetrisCell::Color GetTetrominoColor(TetrominoType type) {
@@ -77,7 +88,7 @@ public:
     return s_shapeData[static_cast<uint8_t>(type)][rotation & 3];
   }
 
-  // Wall kick data for SRS (Super Rotation System) - optional advanced feature
+  // Wall kick data for SRS (Super Rotation System) - advanced feature
   static std::array<Position, 5>
   GetWallKickData(TetrominoType type, uint8_t fromRotation, uint8_t toRotation);
 
@@ -86,8 +97,6 @@ private:
   uint8_t m_rotation : 2;   // Only need 2 bits for 4 rotations
   Position m_position;
 
-  // Compact shape data - using bit-packed representation would be even more
-  // efficient
   static constexpr std::array<
       std::array<std::array<Position, BLOCKS_PER_PIECE>, MAX_ROTATIONS>,
       static_cast<uint8_t>(TetrominoType::COUNT)>

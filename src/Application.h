@@ -1,4 +1,4 @@
-// Application.h - Updated
+// Application.h
 #pragma once
 #include "Renderer.h"
 #include "TetrisGame.h"
@@ -75,6 +75,9 @@ private:
   std::function<void(double, double)> m_cursorPosCallback;
   std::function<void(int, int)> m_framebufferSizeCallback;
 
+  // Game
+  bool m_isGameInOverState;
+
   // Initialization
   void InitializeGLFW();
   void InitializeOpenGL();
@@ -90,6 +93,7 @@ private:
   void UpdateWindowSize();
   bool IsKeyJustPressed(int key) const;
   void UpdateInputState();
+  void ResetInputFrameState();
 
   // Static callbacks
   static void ErrorCallback(int error, const char *description);

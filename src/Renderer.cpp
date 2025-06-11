@@ -1,44 +1,38 @@
 #include "Renderer.h"
 #include <iostream>
 
-// Basic vertex shader source
+// Optimized vertex shader - only position attribute, color as uniform
 static const char *basicVertexShader = R"(
 #version 410 core
 
 layout (location = 0) in vec3 aPosition;
-layout (location = 1) in vec4 aColor;
-layout (location = 2) in vec2 aTexCoord;
 
 uniform mat4 uProjection;
 uniform mat4 uView;
 uniform mat4 uModel;
 
-out vec4 FragColor;
-out vec2 TexCoord;
-
 void main() {
-    FragColor = aColor;
-    TexCoord = aTexCoord;
     gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
 }
 )";
 
-// Basic fragment shader source
+// Optimized fragment shader - color from uniform
 static const char *basicFragmentShader = R"(
 #version 410 core
 
-in vec4 FragColor;
-in vec2 TexCoord;
+uniform vec4 uObjectColor;
 
 out vec4 color;
 
 void main() {
-    color = FragColor;
+    color = uObjectColor;
 }
 )";
 
 Renderer::Renderer() : m_data(std::make_unique<RenderData>()) {
   m_data->isFrameActive = false;
+  m_data->batchActive = false;
+  m_data->nextGridId = 1;
 }
 
 Renderer::~Renderer() { Shutdown(); }
@@ -51,6 +45,7 @@ bool Renderer::Initialize() {
 
     CreateQuadMesh();
     CreateLineMesh();
+    CreateBatchMesh();
 
     std::cout << "Renderer initialized successfully" << std::endl;
     return true;
@@ -62,6 +57,15 @@ bool Renderer::Initialize() {
 
 void Renderer::Shutdown() {
   if (m_data) {
+    for (const auto &pair : m_data->staticGrids) {
+      const StaticGrid &grid = pair.second;
+      if (grid.VAO != 0) {
+        glDeleteVertexArrays(1, &grid.VAO);
+        glDeleteBuffers(1, &grid.VBO);
+      }
+    }
+    m_data->staticGrids.clear();
+
     if (m_data->quadVAO != 0u) {
       glDeleteVertexArrays(1, &m_data->quadVAO);
       glDeleteBuffers(1, &m_data->quadVBO);
@@ -70,6 +74,10 @@ void Renderer::Shutdown() {
     if (m_data->lineVAO != 0u) {
       glDeleteVertexArrays(1, &m_data->lineVAO);
       glDeleteBuffers(1, &m_data->lineVBO);
+    }
+    if (m_data->batchVAO != 0u) {
+      glDeleteVertexArrays(1, &m_data->batchVAO);
+      glDeleteBuffers(1, &m_data->batchVBO);
     }
   }
 }
@@ -81,13 +89,14 @@ bool Renderer::CreateBasicShader() {
 }
 
 void Renderer::CreateQuadMesh() {
-  // Quad vertices (position, color, texcoord)
+  // Static quad vertices - only positions, unit quad from -0.5 to 0.5
   float quadVertices[] = {
-      // positions        // colors           // texture coords
-      -0.5f, -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f,
-      0.5f,  -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f,
-      0.5f,  0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
-      -0.5f, 0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+      // positions
+      -0.5f, -0.5f, 0.0f, // bottom-left
+      0.5f,  -0.5f, 0.0f, // bottom-right
+      0.5f,  0.5f,  0.0f, // top-right
+      -0.5f, 0.5f,  0.0f  // top-left
+  };
 
   uint32_t quadIndices[] = {0, 1, 2, 2, 3, 0};
 
@@ -105,19 +114,9 @@ void Renderer::CreateQuadMesh() {
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(quadIndices), quadIndices,
                GL_STATIC_DRAW);
 
-  // Position attribute
-  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void *)0);
+  // Position attribute only
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(0);
-
-  // Color attribute
-  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 9 * sizeof(float),
-                        (void *)(3 * sizeof(float)));
-  glEnableVertexAttribArray(1);
-
-  // Texture coordinate attribute
-  glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 9 * sizeof(float),
-                        (void *)(7 * sizeof(float)));
-  glEnableVertexAttribArray(2);
 
   glBindVertexArray(0);
 }
@@ -129,17 +128,23 @@ void Renderer::CreateLineMesh() {
   glBindVertexArray(m_data->lineVAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_data->lineVBO);
 
-  // We'll upload line data dynamically, so just set up the vertex attributes
-  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void *)0);
+  // Position attribute only for lines too
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(0);
 
-  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 9 * sizeof(float),
-                        (void *)(3 * sizeof(float)));
-  glEnableVertexAttribArray(1);
+  glBindVertexArray(0);
+}
 
-  glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 9 * sizeof(float),
-                        (void *)(7 * sizeof(float)));
-  glEnableVertexAttribArray(2);
+void Renderer::CreateBatchMesh() {
+  glGenVertexArrays(1, &m_data->batchVAO);
+  glGenBuffers(1, &m_data->batchVBO);
+
+  glBindVertexArray(m_data->batchVAO);
+  glBindBuffer(GL_ARRAY_BUFFER, m_data->batchVBO);
+
+  // Position attribute
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+  glEnableVertexAttribArray(0);
 
   glBindVertexArray(0);
 }
@@ -177,22 +182,12 @@ void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color) {
     return;
   }
 
-  // Create quad vertices with the specified color
-  float quadVertices[] = {
-      // positions        // colors    // texture coords
-      -0.5f, -0.5f, 0.0f, color.r, color.g, color.b, color.a, 0.0f, 0.0f,
-      0.5f,  -0.5f, 0.0f, color.r, color.g, color.b, color.a, 1.0f, 0.0f,
-      0.5f,  0.5f,  0.0f, color.r, color.g, color.b, color.a, 1.0f, 1.0f,
-      -0.5f, 0.5f,  0.0f, color.r, color.g, color.b, color.a, 0.0f, 1.0f};
-
-  // Update the vertex buffer with new color data
-  glBindVertexArray(m_data->quadVAO);
-  glBindBuffer(GL_ARRAY_BUFFER, m_data->quadVBO);
-  glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), quadVertices,
-               GL_DYNAMIC_DRAW);
-
+  // Set uniforms - no vertex data recreation needed!
   m_data->basicShader->SetMat4("uModel", transform);
+  m_data->basicShader->SetVec4("uObjectColor", color);
 
+  // Draw using pre-created static geometry
+  glBindVertexArray(m_data->quadVAO);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   glBindVertexArray(0);
 }
@@ -203,9 +198,8 @@ void Renderer::DrawLine(const glm::vec3 &start, const glm::vec3 &end,
     return;
   }
 
-  float lineVertices[] = {start.x, start.y, start.z, color.r, color.g, color.b,
-                          color.a, 0.0f,    0.0f,    end.x,   end.y,   end.z,
-                          color.r, color.g, color.b, color.a, 0.0f,    0.0f};
+  // Lines still need dynamic data, but only positions
+  float lineVertices[] = {start.x, start.y, start.z, end.x, end.y, end.z};
 
   glBindVertexArray(m_data->lineVAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_data->lineVBO);
@@ -214,32 +208,122 @@ void Renderer::DrawLine(const glm::vec3 &start, const glm::vec3 &end,
 
   glm::mat4 model = glm::mat4(1.0f);
   m_data->basicShader->SetMat4("uModel", model);
+  m_data->basicShader->SetVec4("uObjectColor", color);
 
   glDrawArrays(GL_LINES, 0, 2);
   glBindVertexArray(0);
 }
 
-void Renderer::DrawTriangle(const glm::vec3 &p1, const glm::vec3 &p2,
-                            const glm::vec3 &p3, const glm::vec4 &color) {
+void Renderer::BeginBatchLines() {
+  if (!m_data->isFrameActive) {
+    return;
+  }
+
+  m_data->batchVertices.clear();
+  m_data->batchActive = true;
+}
+
+void Renderer::AddBatchLine(const glm::vec3 &start, const glm::vec3 &end) {
+  if (!m_data->batchActive) {
+    return;
+  }
+
+  m_data->batchVertices.push_back(start);
+  m_data->batchVertices.push_back(end);
+}
+
+void Renderer::EndBatchLines(const glm::vec4 &color) {
+  if (!m_data->batchActive || !m_data->basicShader ||
+      m_data->batchVertices.empty()) {
+    m_data->batchActive = false;
+    return;
+  }
+
+  glBindVertexArray(m_data->batchVAO);
+  glBindBuffer(GL_ARRAY_BUFFER, m_data->batchVBO);
+  glBufferData(GL_ARRAY_BUFFER,
+               m_data->batchVertices.size() * sizeof(glm::vec3),
+               m_data->batchVertices.data(), GL_DYNAMIC_DRAW);
+
+  glm::mat4 model = glm::mat4(1.0f);
+  m_data->basicShader->SetMat4("uModel", model);
+  m_data->basicShader->SetVec4("uObjectColor", color);
+
+  glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(m_data->batchVertices.size()));
+  glBindVertexArray(0);
+
+  m_data->batchActive = false;
+}
+
+uint32_t Renderer::CreateStaticGrid(int width, int height, float cellSize,
+                                    const glm::vec2 &offset) {
+  std::vector<glm::vec3> vertices;
+
+  // Generate horizontal lines
+  for (int i = 0; i <= height; ++i) {
+    float yPos = offset.y + (static_cast<float>(i) * cellSize);
+    vertices.emplace_back(offset.x, yPos, 0.0f);
+    vertices.emplace_back(offset.x + (static_cast<float>(width) * cellSize),
+                          yPos, 0.0f);
+  }
+
+  // Generate vertical lines
+  for (int i = 0; i <= width; ++i) {
+    float xPos = offset.x + (static_cast<float>(i) * cellSize);
+    vertices.emplace_back(xPos, offset.y, 0.0f);
+    vertices.emplace_back(
+        xPos, offset.y + (static_cast<float>(height) * cellSize), 0.0f);
+  }
+
+  StaticGrid grid;
+  glGenVertexArrays(1, &grid.VAO);
+  glGenBuffers(1, &grid.VBO);
+  grid.vertexCount = static_cast<uint32_t>(vertices.size());
+
+  glBindVertexArray(grid.VAO);
+  glBindBuffer(GL_ARRAY_BUFFER, grid.VBO);
+  glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(glm::vec3),
+               vertices.data(), GL_STATIC_DRAW);
+
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+  glEnableVertexAttribArray(0);
+
+  glBindVertexArray(0);
+
+  uint32_t gridId = m_data->nextGridId++;
+  m_data->staticGrids[gridId] = grid;
+  return gridId;
+}
+
+void Renderer::DrawStaticGrid(uint32_t gridId, const glm::vec4 &color) {
   if (!m_data->isFrameActive || !m_data->basicShader) {
     return;
   }
 
-  float triangleVertices[] = {
-      p1.x, p1.y, p1.z, color.r, color.g, color.b, color.a, 0.0f, 0.0f,
-      p2.x, p2.y, p2.z, color.r, color.g, color.b, color.a, 0.0f, 0.0f,
-      p3.x, p3.y, p3.z, color.r, color.g, color.b, color.a, 0.0f, 0.0f};
+  auto it = m_data->staticGrids.find(gridId);
+  if (it == m_data->staticGrids.end() || it->second.VAO == 0) {
+    return;
+  }
 
-  glBindVertexArray(m_data->lineVAO); // Reuse line VAO for dynamic geometry
-  glBindBuffer(GL_ARRAY_BUFFER, m_data->lineVBO);
-  glBufferData(GL_ARRAY_BUFFER, sizeof(triangleVertices), triangleVertices,
-               GL_DYNAMIC_DRAW);
-
+  const StaticGrid *grid = &it->second;
   glm::mat4 model = glm::mat4(1.0f);
   m_data->basicShader->SetMat4("uModel", model);
+  m_data->basicShader->SetVec4("uObjectColor", color);
 
-  glDrawArrays(GL_TRIANGLES, 0, 3);
-  glBindVertexArray(0);
+  glBindVertexArray(grid->VAO);
+  glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(grid->vertexCount));
+  glBindVertexArray(0); // Unbind VAO
+}
+
+void Renderer::DestroyStaticGrid(uint32_t gridId) {
+  auto it = m_data->staticGrids.find(gridId);
+  if (it != m_data->staticGrids.end()) {
+    if (it->second.VAO != 0) {
+      glDeleteVertexArrays(1, &it->second.VAO);
+      glDeleteBuffers(1, &it->second.VBO);
+    }
+    m_data->staticGrids.erase(it);
+  }
 }
 
 void Renderer::SetLineWidth(float width) { glLineWidth(width); }

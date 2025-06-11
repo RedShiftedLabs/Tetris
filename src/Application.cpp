@@ -1,4 +1,4 @@
-// Application.cpp - Updated
+// Application.cpp
 #include "Application.h"
 #include <iostream>
 #include <stdexcept>
@@ -9,7 +9,11 @@ Application::Application()
       m_backgroundColor(0.05f, 0.05f, 0.08f, 1.0f),
       m_windowWidth(DEFAULT_WIDTH), m_windowHeight(DEFAULT_HEIGHT),
       m_framebufferWidth(DEFAULT_WIDTH), m_framebufferHeight(DEFAULT_HEIGHT),
-      m_lastFrameTime(0.0), m_deltaTime(0.0) {}
+      m_lastFrameTime(0.0), m_deltaTime(0.0) {
+  std::fill(std::begin(m_keysPressed), std::end(m_keysPressed), false);
+  std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
+  m_isGameInOverState = false;
+}
 
 Application::~Application() { Shutdown(); }
 
@@ -32,7 +36,8 @@ bool Application::Initialize() {
 
     // Center the game on the screen
     m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
-                                    static_cast<float>(m_framebufferHeight));
+                                    static_cast<float>(m_framebufferHeight),
+                                    m_renderer.get());
 
     m_isRunning = true;
     std::cout << "Tetris Game initialized successfully" << std::endl;
@@ -138,14 +143,14 @@ void Application::UpdateTiming() {
 
 void Application::Update() {
   glfwPollEvents();
-  UpdateInputState();
   UpdateWindowSize();
   HandleInput();
 
-  // Update Tetris game
-  if (m_tetrisGame) {
+  if (m_tetrisGame && !m_tetrisGame->IsGameOver()) {
     m_tetrisGame->Update(static_cast<float>(m_deltaTime));
   }
+
+  ResetInputFrameState();
 }
 
 void Application::UpdateInputState() {
@@ -162,9 +167,18 @@ void Application::HandleInput() {
     return;
   }
 
+  if (IsKeyJustPressed(GLFW_KEY_R)) {
+    m_tetrisGame->Reset();
+    std::cout << "Game Reset!" << std::endl;
+    return;
+  }
+
+  if (m_tetrisGame->IsGameOver()) {
+    return;
+  }
+
   double currentTime = glfwGetTime();
 
-  // Handle one-time key presses
   if (IsKeyJustPressed(GLFW_KEY_W) || IsKeyJustPressed(GLFW_KEY_UP)) {
     m_tetrisGame->Rotate();
   }
@@ -211,7 +225,10 @@ void Application::HandleInput() {
 }
 
 bool Application::IsKeyJustPressed(int key) const {
-  return key >= 0 && key <= GLFW_KEY_LAST && m_keysJustPressed[key];
+  if (key >= 0 && key <= GLFW_KEY_LAST) {
+    return m_keysJustPressed[key];
+  }
+  return false;
 }
 
 void Application::UpdateWindowSize() {
@@ -239,7 +256,8 @@ void Application::Render() {
     // Re-center the game when window is resized
     if (m_tetrisGame) {
       m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
-                                      static_cast<float>(m_framebufferHeight));
+                                      static_cast<float>(m_framebufferHeight),
+                                      m_renderer.get());
     }
   }
 
@@ -273,27 +291,8 @@ void Application::Render() {
 }
 
 void Application::RenderUI() {
-  if (!m_tetrisGame || !m_renderer) {
-    return;
-  }
-
-  // Calculate positions for UI elements
-  const float margin = 20.0f;
-  const float rightPanelX = static_cast<float>(m_framebufferWidth) * 0.75f;
-
-  // You can expand this to render score, level, next piece, etc.
-  // For now, we'll keep it simple since we'd need text rendering
-
-  if (m_tetrisGame->IsGameOver()) {
-    // Could render "GAME OVER" text here
-    // For now, just change the window title
-    static bool titleUpdated = false;
-    if (!titleUpdated) {
-      glfwSetWindowTitle(m_window.get(),
-                         "Tetris Game - GAME OVER! Press R to restart");
-      titleUpdated = true;
-    }
-  }
+  // This function is now empty until you want to draw text for score, etc.
+  // No title logic here.
 }
 
 void Application::Shutdown() {
@@ -348,17 +347,49 @@ void Application::ErrorCallback(int error, const char *description) {
   std::cerr << "GLFW Error (" << error << "): " << description << std::endl;
 }
 
+// Application.cpp
 void Application::KeyCallback(GLFWwindow *window, int key, int scancode,
                               int action, int mods) {
   Application *app =
       static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if ((app != nullptr) && app->m_keyCallback) {
+  if (app == nullptr) {
+    return;
+  }
+
+  // Ensure key is within the bounds of our arrays
+  if (key >= 0 && key <= GLFW_KEY_LAST) {
+    if (action == GLFW_PRESS) {
+      // If the key was not pressed in the previous frame, then it's "just
+      // pressed" now.
+      if (!app->m_keysPressed[key]) {
+        app->m_keysJustPressed[key] = true;
+      }
+      app->m_keysPressed[key] = true; // Mark as currently pressed
+    } else if (action == GLFW_RELEASE) {
+      app->m_keysPressed[key] = false; // Mark as no longer pressed
+      // Optional: You could track m_keysJustReleased[key] = true; here if
+      // needed.
+    }
+  }
+
+  // Call any user-defined key callback
+  if (app->m_keyCallback) {
     app->m_keyCallback(key, scancode, action, mods);
   }
 
-  // Built-in escape key handling
+  // Built-in escape key handling (can remain here or be moved to HandleInput if
+  // preferred)
   if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+    // It's generally better to set a flag and check it in the main loop
+    // rather than directly manipulating m_isRunning from a callback,
+    // but for simple escape, this is common.
     app->m_isRunning = false;
+  }
+}
+
+void Application::ResetInputFrameState() {
+  for (int i = 0; i <= GLFW_KEY_LAST; ++i) {
+    m_keysJustPressed[i] = false;
   }
 }
 
