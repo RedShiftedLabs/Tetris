@@ -2,6 +2,7 @@
 #pragma once
 #include "Renderer.h"
 #include "TetrisGame.h"
+#include "UI.h"
 #include <GLFW/glfw3.h>
 #include <functional>
 #include <glm/glm.hpp>
@@ -46,6 +47,9 @@ private:
   std::unique_ptr<Renderer> m_renderer;
   std::unique_ptr<TetrisGame> m_tetrisGame;
 
+  // ---Two Text Renderers ---
+  std::unique_ptr<UI> m_ui;
+
   // Window properties
   std::string m_windowTitle;
   bool m_isRunning;
@@ -87,7 +91,6 @@ private:
   void Update();
   void HandleInput();
   void Render();
-  void RenderUI();
 
   // Utilities
   void UpdateWindowSize();

@@ -31,6 +31,11 @@ bool Application::Initialize() {
       throw std::runtime_error("Failed to initialize renderer");
     }
 
+    m_ui = std::make_unique<UI>();
+    if (!m_ui->Initialize()) {
+      throw std::runtime_error("Failed to initialize UI system");
+    }
+
     // Initialize Tetris game
     m_tetrisGame = std::make_unique<TetrisGame>();
 
@@ -266,33 +271,29 @@ void Application::Render() {
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  // Create pixel-perfect projection matrix
-  glm::mat4 projection =
+  glm::mat4 gameProjection =
       glm::ortho(0.0f, static_cast<float>(m_framebufferWidth),
                  static_cast<float>(m_framebufferHeight), 0.0f, -1.0f, 1.0f);
+  glm::mat4 uiProjection =
+      glm::ortho(0.0f, static_cast<float>(m_framebufferWidth), 0.0f,
+                 static_cast<float>(m_framebufferHeight));
 
-  // Begin rendering
-  if (m_renderer) {
-    m_renderer->BeginFrame(projection);
-
-    // Render Tetris game
-    if (m_tetrisGame) {
-      m_tetrisGame->Render(m_renderer.get());
-    }
-
-    // Render UI
-    RenderUI();
-
+  // Render Game
+  if (m_renderer && m_tetrisGame) {
+    m_renderer->BeginFrame(gameProjection);
+    m_tetrisGame->Render(m_renderer.get());
     m_renderer->EndFrame();
+  }
+
+  // Render UI
+  if (m_ui && m_tetrisGame) {
+    m_ui->Render(m_renderer.get(), *m_tetrisGame, uiProjection,
+                 static_cast<float>(m_framebufferWidth),
+                 static_cast<float>(m_framebufferHeight));
   }
 
   // Swap buffers
   glfwSwapBuffers(m_window.get());
-}
-
-void Application::RenderUI() {
-  // This function is now empty until you want to draw text for score, etc.
-  // No title logic here.
 }
 
 void Application::Shutdown() {

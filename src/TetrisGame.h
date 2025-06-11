@@ -29,6 +29,9 @@ public:
   void SetCenterPosition(float windowWidth, float windowHeight,
                          Renderer *renderer);
 
+  Tetromino GetNextPiece() const { return m_nextPiece; }
+  const TetrisCell &GetCell() const { return m_cell; }
+
 private:
   // Core components
   Grid m_grid;
