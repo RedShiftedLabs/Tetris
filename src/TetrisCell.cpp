@@ -29,17 +29,22 @@ void TetrisCell::DrawAtPixel(Renderer *renderer, float pixelX, float pixelY,
                      glm::vec2(mainSize, mainSize), color);
 
   float highlightSize = mainSize / 7.0f;
+  float alpha = color.a * 2;
 
   renderer->DrawQuad(glm::vec3(pixelX - (highlightSize * 3),
                                pixelY - (highlightSize * 3), 0.0f),
-                     glm::vec2(highlightSize, highlightSize));
+                     glm::vec2(highlightSize, highlightSize),
+                     glm::vec4(1.0f) * alpha);
   renderer->DrawQuad(glm::vec3(pixelX - (highlightSize * 2),
                                pixelY - (highlightSize * 2), 0.0f),
-                     glm::vec2(highlightSize, highlightSize));
+                     glm::vec2(highlightSize, highlightSize),
+                     glm::vec4(1.0f) * alpha);
   renderer->DrawQuad(glm::vec3(pixelX - (highlightSize * 2),
                                pixelY - (highlightSize * 1), 0.0f),
-                     glm::vec2(highlightSize, highlightSize));
+                     glm::vec2(highlightSize, highlightSize),
+                     glm::vec4(1.0f) * alpha);
   renderer->DrawQuad(glm::vec3(pixelX - (highlightSize * 1),
                                pixelY - (highlightSize * 2), 0.0f),
-                     glm::vec2(highlightSize, highlightSize));
+                     glm::vec2(highlightSize, highlightSize),
+                     glm::vec4(1.0f) * alpha);
 }
