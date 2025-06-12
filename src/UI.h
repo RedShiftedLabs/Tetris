@@ -1,5 +1,4 @@
-// UI.h
-
+// UI.h - Updated Header
 #pragma once
 
 #include "Renderer.h"
@@ -45,21 +44,29 @@ public:
   UI();
   ~UI();
 
+  // Delete copy operations
+  UI(const UI &) = delete;
+  UI &operator=(const UI &) = delete;
+
   bool Initialize();
   void Update(float deltaTime);
   void Render(Renderer *renderer, const TetrisGame &game,
               const glm::mat4 &projection, float framebufferWidth,
               float framebufferHeight);
 
-  // Animation and effects
+  // Animation triggers
   void TriggerScoreAnimation();
   void TriggerLevelUpAnimation();
   void TriggerLineClearAnimation(int linesCleared);
 
+  // Getters for theme customization
+  UITheme &GetTheme() { return m_theme; }
+  const UITheme &GetTheme() const { return m_theme; }
+
 private:
   std::unique_ptr<TextRenderer> m_textRenderer;
   std::unique_ptr<TextRenderer> m_iconRenderer;
-  std::unique_ptr<TextRenderer> m_titleRenderer; // For larger text
+  std::unique_ptr<TextRenderer> m_titleRenderer;
 
   UITheme m_theme;
 
@@ -100,6 +107,8 @@ private:
   void RenderGameOverPanel(Renderer *renderer, const TetrisGame &game,
                            const glm::mat4 &projection);
   void RenderControlsPanel(Renderer *renderer, const glm::mat4 &projection);
+
+  // Utility rendering
   void RenderProgressBar(Renderer *renderer, const glm::vec2 &pos,
                          const glm::vec2 &size, float progress,
                          const glm::vec4 &color, const glm::mat4 &projection);
@@ -110,8 +119,9 @@ private:
   float EaseInOutCubic(float t);
   glm::vec4 LerpColor(const glm::vec4 &a, const glm::vec4 &b, float t);
 
-  // Utility
-  glm::vec2 MeasureText(const std::string &text, float scale);
+  // Utility methods
+  glm::vec2 MeasureText(TextRenderer *renderer, const std::string &text,
+                        float scale);
   void DrawRoundedRect(Renderer *renderer, const glm::vec2 &pos,
                        const glm::vec2 &size, const glm::vec4 &color,
                        float cornerRadius, const glm::mat4 &projection);

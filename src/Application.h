@@ -77,6 +77,11 @@ private:
   double m_moveRepeatRate = 0.05;  // Repeat rate
   void ProcessGameplayInput(double currentTime);
 
+  // --- Screen Shake State ---
+  float m_screenShakeTimer;
+  float m_screenShakeIntensity;
+  void TriggerTetrisEffect(const PlaceResult &result);
+
   // User callbacks
   std::function<void(int, int, int, int)> m_keyCallback;
   std::function<void(int, int, int)> m_mouseButtonCallback;

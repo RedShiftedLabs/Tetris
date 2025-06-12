@@ -13,6 +13,8 @@ Application::Application()
       m_lastFrameTime(0.0), m_deltaTime(0.0) {
   std::fill(std::begin(m_keysPressed), std::end(m_keysPressed), false);
   std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
+  m_screenShakeTimer = 0.0f;
+  m_screenShakeIntensity = 0.0f;
 }
 
 Application::~Application() { Shutdown(); }
@@ -151,14 +153,26 @@ void Application::UpdateTiming() {
 void Application::Update() {
   glfwPollEvents();
   UpdateWindowSize();
+
   HandleInput();
 
   if (m_tetrisGame && !m_tetrisGame->IsGameOver()) {
-    PlaceResult result = m_tetrisGame->Update(static_cast<float>(
-        m_deltaTime)); // We'll modify TetrisGame::Update to return this
-    if (result.linesCleared > 0) {
-      EmitLineClearParticles(result);
-    }
+    PlaceResult result = m_tetrisGame->Update(static_cast<float>(m_deltaTime));
+    TriggerTetrisEffect(result);
+  }
+
+  if (m_ui) {
+    m_ui->Update(static_cast<float>(m_deltaTime));
+  }
+
+  // Update the screen shake timer
+  if (m_screenShakeTimer > 0.0f) {
+    m_screenShakeTimer -= static_cast<float>(m_deltaTime);
+    m_screenShakeIntensity =
+        std::max(0.0f, 10.0f * (m_screenShakeTimer / 0.3f));
+  } else {
+    m_screenShakeTimer = 0.0f;
+    m_screenShakeIntensity = 0.0f;
   }
 
   m_particleSystem->Update(static_cast<float>(m_deltaTime));
@@ -229,6 +243,16 @@ void Application::Render() {
   glm::mat4 gameProjection =
       glm::ortho(0.0f, static_cast<float>(m_framebufferWidth),
                  static_cast<float>(m_framebufferHeight), 0.0f, -1.0f, 1.0f);
+
+  if (m_screenShakeTimer > 0.0f) {
+    float xOffset =
+        Random::Float(-m_screenShakeIntensity, m_screenShakeIntensity);
+    float yOffset =
+        Random::Float(-m_screenShakeIntensity, m_screenShakeIntensity);
+    gameProjection =
+        glm::translate(gameProjection, glm::vec3(xOffset, yOffset, 0.0f));
+  }
+
   glm::mat4 uiProjection =
       glm::ortho(0.0f, static_cast<float>(m_framebufferWidth), 0.0f,
                  static_cast<float>(m_framebufferHeight));
@@ -253,7 +277,6 @@ void Application::Render() {
     m_ui->Render(m_renderer.get(), *m_tetrisGame, uiProjection,
                  static_cast<float>(m_framebufferWidth),
                  static_cast<float>(m_framebufferHeight));
-    m_ui->Update(m_deltaTime);
   }
 
   // Swap buffers
@@ -444,9 +467,7 @@ void Application::ProcessGameplayInput(double currentTime) {
 
   if (IsKeyJustPressed(GLFW_KEY_SPACE)) {
     PlaceResult result = m_tetrisGame->Drop();
-    if (result.linesCleared > 0) {
-      EmitLineClearParticles(result);
-    }
+    TriggerTetrisEffect(result); // Use the unified function
   }
 
   // Handle repeating movement keys
@@ -463,11 +484,8 @@ void Application::ProcessGameplayInput(double currentTime) {
     m_tetrisGame->MoveRight();
     m_lastMoveTime = currentTime + m_moveRepeatDelay;
   } else if (IsKeyJustPressed(GLFW_KEY_S) || IsKeyJustPressed(GLFW_KEY_DOWN)) {
-    // --- FIX FOR SOFT DROP (initial press) ---
     PlaceResult result = m_tetrisGame->MoveDown();
-    if (result.linesCleared > 0) {
-      EmitLineClearParticles(result);
-    }
+    TriggerTetrisEffect(result); // Use the unified function
     m_lastMoveTime = currentTime + m_moveRepeatDelay;
   }
   // Repeat movement if key is held
@@ -479,12 +497,23 @@ void Application::ProcessGameplayInput(double currentTime) {
       m_tetrisGame->MoveRight();
       m_lastMoveTime = currentTime + m_moveRepeatRate;
     } else if (downPressed) {
-      // --- FIX FOR SOFT DROP (repeat) ---
       PlaceResult result = m_tetrisGame->MoveDown();
-      if (result.linesCleared > 0) {
-        EmitLineClearParticles(result);
-      }
+      // --- FIX IS HERE: Use the unified function ---
+      TriggerTetrisEffect(result);
       m_lastMoveTime = currentTime + m_moveRepeatRate;
     }
+  }
+}
+
+void Application::TriggerTetrisEffect(const PlaceResult &result) {
+  if (result.linesCleared == 0) {
+    return;
+  }
+
+  EmitLineClearParticles(result);
+
+  if (result.linesCleared >= 4) {
+    m_screenShakeTimer = 0.3f;      // Shake for 0.3 seconds
+    m_screenShakeIntensity = 10.0f; // Shake by up to 10 pixels
   }
 }
