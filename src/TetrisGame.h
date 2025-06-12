@@ -5,20 +5,25 @@
 #include "TetrisCell.h"
 #include "Tetromino.h"
 
+struct PlaceResult {
+  int linesCleared = 0;
+  std::vector<int> clearedLineIndices;
+};
+
 class TetrisGame {
 public:
   TetrisGame();
 
   // Core game operations
-  void Update(float deltaTime);
+  PlaceResult Update(float deltaTime);
   void Render(Renderer *renderer);
 
   // Input handling
   void MoveLeft();
   void MoveRight();
-  void MoveDown();
+  PlaceResult MoveDown();
   void Rotate(bool clockwise = true);
-  void Drop(); // Hard drop
+  PlaceResult Drop(); // Hard drop
 
   // Game state
   void Reset();
@@ -56,7 +61,7 @@ private:
   bool CanPlacePiece(const Tetromino &piece) const;
   bool CanPlacePieceAt(const Tetromino &piece, int8_t x, int8_t y,
                        uint8_t rotation) const;
-  void PlacePiece(const Tetromino &piece);
+  PlaceResult PlacePiece(const Tetromino &piece);
   void SpawnNewPiece();
   Tetromino CreateRandomPiece();
   void CalculateScore(int linesCleared);

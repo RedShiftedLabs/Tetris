@@ -1,5 +1,6 @@
 // Application.h
 #pragma once
+#include "ParticleSystem.h"
 #include "Renderer.h"
 #include "TetrisGame.h"
 #include "UI.h"
@@ -47,8 +48,10 @@ private:
   std::unique_ptr<Renderer> m_renderer;
   std::unique_ptr<TetrisGame> m_tetrisGame;
 
-  // ---Two Text Renderers ---
+  // --- UI's ---
   std::unique_ptr<UI> m_ui;
+  std::unique_ptr<ParticleSystem> m_particleSystem;
+  void EmitLineClearParticles(const PlaceResult &result);
 
   // Window properties
   std::string m_windowTitle;
@@ -72,15 +75,13 @@ private:
   double m_lastMoveTime = 0.0;
   double m_moveRepeatDelay = 0.15; // Initial delay
   double m_moveRepeatRate = 0.05;  // Repeat rate
+  void ProcessGameplayInput(double currentTime);
 
   // User callbacks
   std::function<void(int, int, int, int)> m_keyCallback;
   std::function<void(int, int, int)> m_mouseButtonCallback;
   std::function<void(double, double)> m_cursorPosCallback;
   std::function<void(int, int)> m_framebufferSizeCallback;
-
-  // Game
-  bool m_isGameInOverState;
 
   // Initialization
   void InitializeGLFW();
@@ -95,7 +96,6 @@ private:
   // Utilities
   void UpdateWindowSize();
   bool IsKeyJustPressed(int key) const;
-  void UpdateInputState();
   void ResetInputFrameState();
 
   // Static callbacks

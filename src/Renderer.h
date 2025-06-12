@@ -39,9 +39,17 @@ public:
   void DrawQuad(const glm::mat4 &transform,
                 const glm::vec4 &color = glm::vec4(1.0f));
 
+  void DrawQuad(const glm::vec2 &position, const glm::vec2 &size,
+                const glm::vec4 &color, const glm::mat4 &projection);
+
   // Immediate mode style (for simple cases)
   void DrawLine(const glm::vec3 &start, const glm::vec3 &end,
                 const glm::vec4 &color = glm::vec4(1.0f));
+
+  void DrawRoundedPanel(const glm::vec2 &position, const glm::vec2 &size,
+                        const glm::vec4 &color, float cornerRadius,
+                        float borderWidth, const glm::vec4 &borderColor,
+                        const glm::mat4 &projection);
 
   // Batched line rendering - much more efficient for multiple lines
   void BeginBatchLines();
@@ -70,6 +78,7 @@ private:
     GLuint lineVAO, lineVBO;
     GLuint batchVAO, batchVBO;
     std::unique_ptr<Shader> basicShader;
+    std::unique_ptr<Shader> uiShapeShader;
     glm::mat4 projectionMatrix;
     glm::mat4 viewMatrix;
     bool isFrameActive;
@@ -88,5 +97,5 @@ private:
   void CreateQuadMesh();
   void CreateLineMesh();
   void CreateBatchMesh();
-  bool CreateBasicShader();
+  bool CreateShaders();
 };

@@ -41,14 +41,14 @@ bool TextRenderer::LoadFont(const std::string &fontPath, GLuint fontSize) {
   }
 
   FT_Library ft;
-  if (FT_Init_FreeType(&ft)) {
+  if (FT_Init_FreeType(&ft) != 0) {
     std::cerr << "ERROR::FREETYPE: Could not init FreeType Library"
               << std::endl;
     return false;
   }
 
   FT_Face face;
-  if (FT_New_Face(ft, fontPath.c_str(), 0, &face)) {
+  if (FT_New_Face(ft, fontPath.c_str(), 0, &face) != 0) {
     std::cerr << "ERROR::FREETYPE: Failed to load font: " << fontPath
               << std::endl;
     FT_Done_FreeType(ft);
@@ -63,7 +63,7 @@ bool TextRenderer::LoadFont(const std::string &fontPath, GLuint fontSize) {
 
   // Load first 128 characters of ASCII set
   for (unsigned char c = 0; c < 128; c++) {
-    if (FT_Load_Char(face, c, FT_LOAD_RENDER)) {
+    if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
       std::cerr << "ERROR::FREETYTPE: Failed to load Glyph for character: " << c
                 << std::endl;
       continue;

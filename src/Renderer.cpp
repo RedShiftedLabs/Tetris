@@ -1,32 +1,90 @@
 #include "Renderer.h"
 #include <iostream>
 
-// Optimized vertex shader - only position attribute, color as uniform
-static const char *basicVertexShader = R"(
-#version 410 core
+static const char *uiShapeVertexShader = R"(
+    #version 410 core
+    layout (location = 0) in vec3 aPosition;
 
-layout (location = 0) in vec3 aPosition;
+    out vec2 v_localPos; // The vertex position in local space [-0.5, 0.5]
+    out vec2 v_uv;       // The UV coordinates [0, 1]
 
-uniform mat4 uProjection;
-uniform mat4 uView;
-uniform mat4 uModel;
+    uniform mat4 uProjection;
+    uniform mat4 uModel;
 
-void main() {
-    gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
-}
+    void main() {
+        gl_Position = uProjection * uModel * vec4(aPosition, 1.0);
+        v_localPos = aPosition.xy;
+        v_uv = aPosition.xy + 0.5;
+    }
 )";
 
-// Optimized fragment shader - color from uniform
+static const char *uiShapeFragmentShader = R"(
+    #version 410 core
+    in vec2 v_localPos;
+    in vec2 v_uv;
+    out vec4 FragColor;
+
+    uniform vec4 u_color;
+    uniform vec2 u_size;          // The size of the panel in pixels
+    uniform float u_cornerRadius; // The radius of the corners in pixels
+    uniform float u_borderWidth;  // The width of the border in pixels
+    uniform vec4 u_borderColor;  // The color of the border
+
+    // Signed distance function for a rounded rectangle
+    // Returns negative for inside, positive for outside
+    float sdRoundedBox(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + r;
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    }
+
+    void main() {
+        // Convert from [-0.5, 0.5] local space to pixel-like space for distance calc
+        vec2 p = v_localPos * u_size;
+        vec2 halfSize = u_size * 0.5;
+
+        // Calculate signed distance
+        float distance = sdRoundedBox(p, halfSize, u_cornerRadius);
+
+        // Antialiasing feathering (smoothness)
+        float smoothness = 2.0; 
+        float alpha = 1.0 - smoothstep(-smoothness, smoothness, distance);
+
+        // Border logic
+        // Distance to the outer edge of the border
+        float borderDistance = distance + u_borderWidth;
+        float borderAlpha = 1.0 - smoothstep(-smoothness, smoothness, borderDistance);
+
+        // Mix background and border colors
+        vec4 finalColor = mix(u_borderColor, u_color, borderAlpha);
+        
+        FragColor = vec4(finalColor.rgb, finalColor.a * alpha);
+    }
+)";
+
+static const char *basicVertexShader = R"(
+    #version 410 core
+
+    layout (location = 0) in vec3 aPosition;
+
+    uniform mat4 uProjection;
+    uniform mat4 uView;
+    uniform mat4 uModel;
+
+    void main() {
+        gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+    }
+)";
+
 static const char *basicFragmentShader = R"(
-#version 410 core
+    #version 410 core
 
-uniform vec4 uObjectColor;
+    uniform vec4 uObjectColor;
 
-out vec4 color;
+    out vec4 color;
 
-void main() {
-    color = uObjectColor;
-}
+    void main() {
+        color = uObjectColor;
+    }
 )";
 
 Renderer::Renderer() : m_data(std::make_unique<RenderData>()) {
@@ -39,7 +97,7 @@ Renderer::~Renderer() { Shutdown(); }
 
 bool Renderer::Initialize() {
   try {
-    if (!CreateBasicShader()) {
+    if (!CreateShaders()) {
       return false;
     }
 
@@ -82,10 +140,25 @@ void Renderer::Shutdown() {
   }
 }
 
-bool Renderer::CreateBasicShader() {
+bool Renderer::CreateShaders() {
+  // Load the first shader
   m_data->basicShader = std::make_unique<Shader>();
-  return m_data->basicShader->LoadFromSource(basicVertexShader,
-                                             basicFragmentShader);
+  if (!m_data->basicShader->LoadFromSource(basicVertexShader,
+                                           basicFragmentShader)) {
+    std::cerr << "Failed to create Basic shader\n";
+    return false; // Exit if the first one fails
+  }
+
+  // Load the second shader
+  m_data->uiShapeShader = std::make_unique<Shader>();
+  if (!m_data->uiShapeShader->LoadFromSource(uiShapeVertexShader,
+                                             uiShapeFragmentShader)) {
+    std::cerr << "Failed to create UI Shape shader\n";
+    return false; // Exit if the second one fails
+  }
+
+  // If we reach this point, both shaders were loaded successfully.
+  return true;
 }
 
 void Renderer::CreateQuadMesh() {
@@ -187,6 +260,68 @@ void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color) {
   m_data->basicShader->SetVec4("uObjectColor", color);
 
   // Draw using pre-created static geometry
+  glBindVertexArray(m_data->quadVAO);
+  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  glBindVertexArray(0);
+}
+
+void Renderer::DrawQuad(const glm::vec2 &position, const glm::vec2 &size,
+                        const glm::vec4 &color, const glm::mat4 &projection) {
+  if (!m_data->basicShader) {
+    return;
+  }
+
+  m_data->basicShader->Use();
+  m_data->basicShader->SetMat4("uProjection", projection);
+
+  // Calculate center of quad for translation
+  glm::vec3 centerPos = glm::vec3(position.x + (size.x * 0.5f),
+                                  position.y + (size.y * 0.5f), 0.0f);
+
+  // Create model matrix for this specific quad
+  glm::mat4 model = glm::mat4(1.0f);
+  model = glm::translate(model, centerPos);
+  model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
+
+  m_data->basicShader->SetMat4("uModel", model);
+  m_data->basicShader->SetVec4("uObjectColor", color);
+
+  // Draw using the pre-created unit quad geometry
+  glBindVertexArray(m_data->quadVAO);
+  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  glBindVertexArray(0);
+}
+
+void Renderer::DrawRoundedPanel(const glm::vec2 &position,
+                                const glm::vec2 &size, const glm::vec4 &color,
+                                float cornerRadius, float borderWidth,
+                                const glm::vec4 &borderColor,
+                                const glm::mat4 &projection) {
+  if (!m_data->uiShapeShader) {
+    return;
+  }
+
+  m_data->uiShapeShader->Use();
+
+  // Set projection
+  m_data->uiShapeShader->SetMat4("uProjection", projection);
+
+  // Set uniforms for the fragment shader
+  m_data->uiShapeShader->SetVec4("u_color", color);
+  m_data->uiShapeShader->SetVec2("u_size", size);
+  m_data->uiShapeShader->SetFloat("u_cornerRadius", cornerRadius);
+  m_data->uiShapeShader->SetFloat("u_borderWidth", borderWidth);
+  m_data->uiShapeShader->SetVec4("u_borderColor", borderColor);
+
+  // Calculate model matrix (same as before)
+  glm::vec3 centerPos = glm::vec3(position.x + (size.x * 0.5f),
+                                  position.y + (size.y * 0.5f), 0.0f);
+  glm::mat4 model = glm::mat4(1.0f);
+  model = glm::translate(model, centerPos);
+  model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
+  m_data->uiShapeShader->SetMat4("uModel", model);
+
+  // Draw the same unit quad geometry as before
   glBindVertexArray(m_data->quadVAO);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   glBindVertexArray(0);

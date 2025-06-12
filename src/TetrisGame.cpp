@@ -3,24 +3,21 @@
 #include <algorithm>
 
 TetrisGame::TetrisGame()
-    : m_currentPiece(TetrominoType::I, 0, 0), m_nextPiece(CreateRandomPiece()),
-      m_gameOver(false), m_score(0), m_level(1), m_totalLinesCleared(0),
-      m_fallTimer(0.0f), m_fallSpeed(1.0f) {
-
+    : m_currentPiece(TetrominoType::I, 0, 0),
+      m_nextPiece(TetrominoType::I, 0, 0), m_gameOver(false), m_score(0),
+      m_level(1), m_totalLinesCleared(0), m_fallTimer(0.0f), m_fallSpeed(1.0f) {
   const float cellSize = 35.0f;
   m_cell.SetSize(cellSize);
 
   const float gameAreaWidth = Grid::WIDTH * cellSize;
   const float gameAreaHeight = Grid::VISIBLE_HEIGHT * cellSize;
-
   const float defaultWindowWidth = 800.0f;
   const float defaultWindowHeight = 600.0f;
-
   const float offsetX = (defaultWindowWidth - gameAreaWidth) * 0.5f;
   const float offsetY = (defaultWindowHeight - gameAreaHeight) * 0.5f;
-
   m_cell.SetGridOffset(offsetX, offsetY);
 
+  m_nextPiece = CreateRandomPiece();
   SpawnNewPiece();
 
   m_fallSpeed = GetFallSpeedForLevel(m_level);
@@ -55,17 +52,21 @@ void TetrisGame::SetCenterPosition(float windowWidth, float windowHeight,
   }
 }
 
-void TetrisGame::Update(float deltaTime) {
+PlaceResult TetrisGame::Update(float deltaTime) {
+  PlaceResult result; // Default: 0 lines cleared
+
   if (m_gameOver) {
-    return;
+    return result;
   }
 
   m_fallTimer += deltaTime;
-
   if (m_fallTimer >= m_fallSpeed) {
-    MoveDown();
     m_fallTimer = 0.0f;
+    // MoveDown can result in a placement, so it needs to return the result
+    result = MoveDown();
   }
+
+  return result;
 }
 
 void TetrisGame::Render(Renderer *renderer) {
@@ -132,10 +133,9 @@ bool TetrisGame::CanPlacePieceAt(const Tetromino &piece, int8_t x, int8_t y,
   return CanPlacePiece(testPiece);
 }
 
-void TetrisGame::PlacePiece(const Tetromino &piece) {
+PlaceResult TetrisGame::PlacePiece(const Tetromino &piece) {
   std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
   piece.FillBlockPositions(positions);
-
   int colorValue = static_cast<int>(piece.GetColor()) + 1;
 
   for (const auto &pos : positions) {
@@ -147,18 +147,28 @@ void TetrisGame::PlacePiece(const Tetromino &piece) {
     }
   }
 
+  PlaceResult result; // Create our return object
+
   if (m_gameOver) {
-    return;
+    return result; // Return default (0 lines cleared) if game over
   }
 
-  int linesCleared = m_grid.clearCompleteLines();
-  if (linesCleared > 0) {
-    m_totalLinesCleared += linesCleared;
-    CalculateScore(linesCleared);
+  // Find which lines are complete BEFORE clearing them
+  result.clearedLineIndices = m_grid.findCompleteLines();
+  result.linesCleared = static_cast<int>(result.clearedLineIndices.size());
+
+  // Now, clear the lines from the grid
+  if (result.linesCleared > 0) {
+    m_grid.clearLines(
+        result.clearedLineIndices); // Use clearLines, not clearCompleteLines
+
+    m_totalLinesCleared += result.linesCleared;
+    CalculateScore(result.linesCleared);
     UpdateLevel();
   }
 
   SpawnNewPiece();
+  return result;
 }
 
 void TetrisGame::SpawnNewPiece() {
@@ -190,15 +200,15 @@ void TetrisGame::MoveRight() {
   }
 }
 
-void TetrisGame::MoveDown() {
+PlaceResult TetrisGame::MoveDown() {
   Tetromino testPiece = m_currentPiece;
   testPiece.Move(0, 1);
 
   if (CanPlacePiece(testPiece)) {
     m_currentPiece = testPiece;
-  } else {
-    PlacePiece(m_currentPiece);
-  }
+    return {}; // Return empty result, no placement happened
+  } // Piece hit the bottom, place it and return the result
+  return PlacePiece(m_currentPiece);
 }
 
 void TetrisGame::Rotate(bool clockwise) { TryRotateWithWallKick(clockwise); }
@@ -224,19 +234,17 @@ bool TetrisGame::TryRotateWithWallKick(bool clockwise) {
   });
 }
 
-void TetrisGame::Drop() {
+PlaceResult TetrisGame::Drop() {
   for (int i = 0; i < Grid::ACTUAL_HEIGHT; ++i) {
     Tetromino testPiece = m_currentPiece;
     testPiece.Move(0, 1);
-
     if (CanPlacePiece(testPiece)) {
       m_currentPiece = testPiece;
     } else {
-      PlacePiece(m_currentPiece);
-      return;
+      break;
     }
   }
-  PlacePiece(m_currentPiece);
+  return PlacePiece(m_currentPiece);
 }
 
 Tetromino TetrisGame::GetGhostPiece() const {

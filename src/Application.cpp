@@ -1,5 +1,6 @@
 // Application.cpp
 #include "Application.h"
+#include "Random.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -12,7 +13,6 @@ Application::Application()
       m_lastFrameTime(0.0), m_deltaTime(0.0) {
   std::fill(std::begin(m_keysPressed), std::end(m_keysPressed), false);
   std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
-  m_isGameInOverState = false;
 }
 
 Application::~Application() { Shutdown(); }
@@ -35,6 +35,8 @@ bool Application::Initialize() {
     if (!m_ui->Initialize()) {
       throw std::runtime_error("Failed to initialize UI system");
     }
+
+    m_particleSystem = std::make_unique<ParticleSystem>();
 
     // Initialize Tetris game
     m_tetrisGame = std::make_unique<TetrisGame>();
@@ -152,19 +154,16 @@ void Application::Update() {
   HandleInput();
 
   if (m_tetrisGame && !m_tetrisGame->IsGameOver()) {
-    m_tetrisGame->Update(static_cast<float>(m_deltaTime));
+    PlaceResult result = m_tetrisGame->Update(static_cast<float>(
+        m_deltaTime)); // We'll modify TetrisGame::Update to return this
+    if (result.linesCleared > 0) {
+      EmitLineClearParticles(result);
+    }
   }
+
+  m_particleSystem->Update(static_cast<float>(m_deltaTime));
 
   ResetInputFrameState();
-}
-
-void Application::UpdateInputState() {
-  // Update key state for input handling
-  for (int key = 0; key <= GLFW_KEY_LAST; ++key) {
-    bool currentPressed = glfwGetKey(m_window.get(), key) == GLFW_PRESS;
-    m_keysJustPressed[key] = currentPressed && !m_keysPressed[key];
-    m_keysPressed[key] = currentPressed;
-  }
 }
 
 void Application::HandleInput() {
@@ -182,51 +181,7 @@ void Application::HandleInput() {
     return;
   }
 
-  double currentTime = glfwGetTime();
-
-  if (IsKeyJustPressed(GLFW_KEY_W) || IsKeyJustPressed(GLFW_KEY_UP)) {
-    m_tetrisGame->Rotate();
-  }
-
-  if (IsKeyJustPressed(GLFW_KEY_SPACE)) {
-    m_tetrisGame->Drop();
-  }
-
-  if (IsKeyJustPressed(GLFW_KEY_R)) {
-    m_tetrisGame->Reset();
-    std::cout << "Game Reset!" << std::endl;
-  }
-
-  // Handle repeating movement keys
-  bool leftPressed = m_keysPressed[GLFW_KEY_A] || m_keysPressed[GLFW_KEY_LEFT];
-  bool rightPressed =
-      m_keysPressed[GLFW_KEY_D] || m_keysPressed[GLFW_KEY_RIGHT];
-  bool downPressed = m_keysPressed[GLFW_KEY_S] || m_keysPressed[GLFW_KEY_DOWN];
-
-  // Initial press - immediate response
-  if (IsKeyJustPressed(GLFW_KEY_A) || IsKeyJustPressed(GLFW_KEY_LEFT)) {
-    m_tetrisGame->MoveLeft();
-    m_lastMoveTime = currentTime + m_moveRepeatDelay;
-  } else if (IsKeyJustPressed(GLFW_KEY_D) || IsKeyJustPressed(GLFW_KEY_RIGHT)) {
-    m_tetrisGame->MoveRight();
-    m_lastMoveTime = currentTime + m_moveRepeatDelay;
-  } else if (IsKeyJustPressed(GLFW_KEY_S) || IsKeyJustPressed(GLFW_KEY_DOWN)) {
-    m_tetrisGame->MoveDown();
-    m_lastMoveTime = currentTime + m_moveRepeatDelay;
-  }
-  // Repeat movement if key is held
-  else if (currentTime > m_lastMoveTime) {
-    if (leftPressed) {
-      m_tetrisGame->MoveLeft();
-      m_lastMoveTime = currentTime + m_moveRepeatRate;
-    } else if (rightPressed) {
-      m_tetrisGame->MoveRight();
-      m_lastMoveTime = currentTime + m_moveRepeatRate;
-    } else if (downPressed) {
-      m_tetrisGame->MoveDown();
-      m_lastMoveTime = currentTime + m_moveRepeatRate;
-    }
-  }
+  ProcessGameplayInput(glfwGetTime());
 }
 
 bool Application::IsKeyJustPressed(int key) const {
@@ -281,7 +236,15 @@ void Application::Render() {
   // Render Game
   if (m_renderer && m_tetrisGame) {
     m_renderer->BeginFrame(gameProjection);
-    m_tetrisGame->Render(m_renderer.get());
+
+    if (m_tetrisGame) {
+      m_tetrisGame->Render(m_renderer.get());
+    }
+
+    if (m_particleSystem) {
+      m_particleSystem->Render(m_renderer.get());
+    }
+
     m_renderer->EndFrame();
   }
 
@@ -290,6 +253,7 @@ void Application::Render() {
     m_ui->Render(m_renderer.get(), *m_tetrisGame, uiProjection,
                  static_cast<float>(m_framebufferWidth),
                  static_cast<float>(m_framebufferHeight));
+    m_ui->Update(m_deltaTime);
   }
 
   // Swap buffers
@@ -426,5 +390,101 @@ void Application::WindowCloseCallback(GLFWwindow *window) {
       static_cast<Application *>(glfwGetWindowUserPointer(window));
   if (app != nullptr) {
     app->m_isRunning = false;
+  }
+}
+
+void Application::EmitLineClearParticles(const PlaceResult &result) {
+  if (result.linesCleared == 0) {
+    return;
+  }
+
+  const auto &cell = m_tetrisGame->GetCell();
+  const float cellSize = cell.GetSize();
+  const glm::vec2 gridOffset = cell.GetGridOffsets();
+
+  // For each cleared line, emit a burst of particles
+  for (int lineIndex : result.clearedLineIndices) {
+    // Calculate the Y position in screen space
+    // Remember to account for the buffer zone and Y-down coordinates
+    float screenY = gridOffset.y +
+                    ((lineIndex - Grid::BUFFER_ZONE) * cellSize) +
+                    (cellSize / 2.0f);
+
+    int numParticlesPerLine = 40; // Control particle density
+
+    for (int i = 0; i < numParticlesPerLine; ++i) {
+      Particle props;
+
+      // Emit along the whole line
+      float screenX =
+          gridOffset.x + Random::Float(0.0f, Grid::WIDTH * cellSize);
+      props.position = {screenX, screenY};
+
+      // Particles fly up and out
+      props.velocity = {Random::Float(-40.0f, 40.0f),
+                        Random::Float(-80.0f, -20.0f)};
+
+      // You could even use the color of the cleared blocks!
+      // For now, white is fine.
+      props.color = {Random::Float(0.8f, 1.0f), Random::Float(0.8f, 1.0f),
+                     Random::Float(0.8f, 1.0f), 1.0f};
+      props.size = Random::Float(2.0f, 5.0f);
+      props.life = Random::Float(0.5f, 1.2f);
+      props.angularVelocity = Random::Float(-270.0f, 270.0f);
+
+      m_particleSystem->Emit(props);
+    }
+  }
+}
+
+void Application::ProcessGameplayInput(double currentTime) {
+  if (IsKeyJustPressed(GLFW_KEY_W) || IsKeyJustPressed(GLFW_KEY_UP)) {
+    m_tetrisGame->Rotate();
+  }
+
+  if (IsKeyJustPressed(GLFW_KEY_SPACE)) {
+    PlaceResult result = m_tetrisGame->Drop();
+    if (result.linesCleared > 0) {
+      EmitLineClearParticles(result);
+    }
+  }
+
+  // Handle repeating movement keys
+  bool leftPressed = m_keysPressed[GLFW_KEY_A] || m_keysPressed[GLFW_KEY_LEFT];
+  bool rightPressed =
+      m_keysPressed[GLFW_KEY_D] || m_keysPressed[GLFW_KEY_RIGHT];
+  bool downPressed = m_keysPressed[GLFW_KEY_S] || m_keysPressed[GLFW_KEY_DOWN];
+
+  // Initial press - immediate response
+  if (IsKeyJustPressed(GLFW_KEY_A) || IsKeyJustPressed(GLFW_KEY_LEFT)) {
+    m_tetrisGame->MoveLeft();
+    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+  } else if (IsKeyJustPressed(GLFW_KEY_D) || IsKeyJustPressed(GLFW_KEY_RIGHT)) {
+    m_tetrisGame->MoveRight();
+    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+  } else if (IsKeyJustPressed(GLFW_KEY_S) || IsKeyJustPressed(GLFW_KEY_DOWN)) {
+    // --- FIX FOR SOFT DROP (initial press) ---
+    PlaceResult result = m_tetrisGame->MoveDown();
+    if (result.linesCleared > 0) {
+      EmitLineClearParticles(result);
+    }
+    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+  }
+  // Repeat movement if key is held
+  else if (currentTime > m_lastMoveTime) {
+    if (leftPressed) {
+      m_tetrisGame->MoveLeft();
+      m_lastMoveTime = currentTime + m_moveRepeatRate;
+    } else if (rightPressed) {
+      m_tetrisGame->MoveRight();
+      m_lastMoveTime = currentTime + m_moveRepeatRate;
+    } else if (downPressed) {
+      // --- FIX FOR SOFT DROP (repeat) ---
+      PlaceResult result = m_tetrisGame->MoveDown();
+      if (result.linesCleared > 0) {
+        EmitLineClearParticles(result);
+      }
+      m_lastMoveTime = currentTime + m_moveRepeatRate;
+    }
   }
 }
