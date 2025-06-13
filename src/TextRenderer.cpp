@@ -5,11 +5,11 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <vector>
 
-// Shader sources
 static const char *textVertexShaderSrc = R"(
 #version 330 core
-layout (location = 0) in vec4 vertex; // <vec2 pos, vec2 tex>
+layout (location = 0) in vec4 vertex;
 out vec2 TexCoords;
 uniform mat4 projection;
 void main() {
@@ -30,49 +30,46 @@ void main() {
 }
 )";
 
-TextRenderer::TextRenderer() {
-  // Constructor
-}
+TextRenderer::TextRenderer() {}
 
 TextRenderer::~TextRenderer() { Shutdown(); }
 
-bool TextRenderer::Initialize() {
+void TextRenderer::Initialize() {
   if (m_isInitialized) {
-    return true;
+    return;
   }
 
   m_shader = std::make_unique<Shader>();
   if (!m_shader->LoadFromSource(textVertexShaderSrc, textFragmentShaderSrc)) {
     std::cerr << "ERROR::TEXTRENDERER: Failed to load text shader" << std::endl;
-    return false;
+    return;
   }
 
   glGenVertexArrays(1, &m_VAO);
   glGenBuffers(1, &m_VBO);
   glBindVertexArray(m_VAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-  glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6 * 4, NULL, GL_DYNAMIC_DRAW);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * 6 * 4 * 1024, nullptr,
+               GL_DYNAMIC_DRAW);
   glEnableVertexAttribArray(0);
-  glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), nullptr);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   glBindVertexArray(0);
-
-  CheckGLError("TextRenderer initialization");
-
   m_isInitialized = true;
-  return true;
 }
 
 bool TextRenderer::LoadFont(const std::string &fontName,
                             const std::string &fontPath, FontType type,
                             GLuint fontSize) {
-  if (!Initialize()) {
-    return false;
+  if (!m_isInitialized) {
+    Initialize();
   }
-
   if (!std::filesystem::exists(fontPath)) {
     std::cerr << "Font file not found: " << fontPath << std::endl;
     return false;
+  }
+  if (m_fonts.contains(fontName)) {
+    return true;
   }
 
   FontInfo fontInfo;
@@ -80,186 +77,232 @@ bool TextRenderer::LoadFont(const std::string &fontName,
   fontInfo.path = fontPath;
   fontInfo.type = type;
   fontInfo.defaultSize = fontSize;
+  m_fonts[fontName] = std::move(fontInfo);
 
-  if (LoadFontInternal(fontInfo, fontSize)) {
-    m_fonts[fontName] = std::move(fontInfo);
-    return true;
-  }
-
-  return false;
+  m_atlasNeedsRebuild = true;
+  return true;
 }
 
-bool TextRenderer::LoadFontInternal(FontInfo &fontInfo, GLuint fontSize) {
+std::pair<uint32_t, uint32_t> TextRenderer::GetCharacterRange(FontType type) {
+  return (type == FontType::ICON) ? std::make_pair(0xf000u, 0xf8ffu)
+                                  : std::make_pair(32u, 126u);
+}
+
+void TextRenderer::UpdateAtlasLayout(int glyphWidth, int glyphHeight,
+                                     int atlasWidth, int &currentX,
+                                     int &currentY, int &maxRowHeight) {
+  if (currentX + glyphWidth + 1 > atlasWidth) {
+    currentX = 0;
+    currentY += maxRowHeight + 1;
+    maxRowHeight = 0;
+  }
+  currentX += glyphWidth + 1;
+  maxRowHeight = std::max(maxRowHeight, glyphHeight);
+}
+
+int TextRenderer::CalculateAtlasHeight(FT_Library ft, int atlasWidth) {
+  int currentX = 0;
+  int currentY = 0;
+  int maxRowHeight = 0;
+
+  for (auto &[name, fontInfo] : m_fonts) {
+    FT_Face face;
+    if (FT_New_Face(ft, fontInfo.path.c_str(), 0, &face) != 0) {
+      continue;
+    }
+    FT_Set_Pixel_Sizes(face, 0, fontInfo.defaultSize);
+
+    const auto [startChar, endChar] = GetCharacterRange(fontInfo.type);
+    for (uint32_t c = startChar; c <= endChar; ++c) {
+      if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+        continue;
+      }
+      const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
+      const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
+      UpdateAtlasLayout(glyphWidth, glyphHeight, atlasWidth, currentX, currentY,
+                        maxRowHeight);
+    }
+    FT_Done_Face(face);
+  }
+  return currentY + maxRowHeight;
+}
+
+void TextRenderer::CreateAtlasTexture(int atlasWidth, int atlasHeight) {
+  if (m_atlasTextureID != 0) {
+    glDeleteTextures(1, &m_atlasTextureID);
+  }
+
+  glGenTextures(1, &m_atlasTextureID);
+  glBindTexture(GL_TEXTURE_2D, m_atlasTextureID);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, atlasWidth, atlasHeight, 0, GL_RED,
+               GL_UNSIGNED_BYTE, nullptr);
+
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+}
+
+void TextRenderer::PopulateAtlasData(FT_Library ft, int atlasWidth,
+                                     float invAtlasWidth,
+                                     float invAtlasHeight) {
+  int currentX = 0;
+  int currentY = 0;
+  int maxRowHeight = 0;
+
+  for (auto &[name, fontInfo] : m_fonts) {
+    FT_Face face;
+    if (FT_New_Face(ft, fontInfo.path.c_str(), 0, &face) != 0) {
+      continue;
+    }
+    FT_Set_Pixel_Sizes(face, 0, fontInfo.defaultSize);
+    fontInfo.characters.clear();
+
+    const auto [startChar, endChar] = GetCharacterRange(fontInfo.type);
+    for (uint32_t c = startChar; c <= endChar; ++c) {
+      if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+        continue;
+      }
+
+      const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
+      const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
+
+      if (currentX + glyphWidth + 1 > atlasWidth) {
+        currentX = 0;
+        currentY += maxRowHeight + 1;
+        maxRowHeight = 0;
+      }
+
+      if (glyphWidth > 0 && glyphHeight > 0) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, currentX, currentY, glyphWidth,
+                        glyphHeight, GL_RED, GL_UNSIGNED_BYTE,
+                        face->glyph->bitmap.buffer);
+      }
+
+      Character character;
+      character.Size = {glyphWidth, glyphHeight};
+      character.Bearing = {face->glyph->bitmap_left, face->glyph->bitmap_top};
+      character.Advance = static_cast<GLuint>(face->glyph->advance.x);
+      character.AtlasCoords = {
+          currentX * invAtlasWidth, currentY * invAtlasHeight,
+          glyphWidth * invAtlasWidth, glyphHeight * invAtlasHeight};
+      fontInfo.characters[c] = character;
+
+      currentX += glyphWidth + 1;
+      maxRowHeight = std::max(maxRowHeight, glyphHeight);
+    }
+    FT_Done_Face(face);
+  }
+}
+
+void TextRenderer::BuildAtlas() {
+  if (!m_atlasNeedsRebuild) {
+    return;
+  }
+
   FT_Library ft;
   if (FT_Init_FreeType(&ft) != 0) {
     std::cerr << "ERROR::FREETYPE: Could not init FreeType Library"
               << std::endl;
-    return false;
+    return;
   }
 
-  FT_Face face;
-  if (FT_New_Face(ft, fontInfo.path.c_str(), 0, &face) != 0) {
-    std::cerr << "ERROR::FREETYPE: Failed to load font: " << fontInfo.path
-              << std::endl;
-    FT_Done_FreeType(ft);
-    return false;
-  }
+  constexpr int atlasWidth = 1024;
+  const int atlasHeight = CalculateAtlasHeight(ft, atlasWidth);
 
-  FT_Set_Pixel_Sizes(face, 0, fontSize);
+  CreateAtlasTexture(atlasWidth, atlasHeight);
 
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  const float invAtlasWidth = 1.0f / atlasWidth;
+  const float invAtlasHeight = 1.0f / atlasHeight;
 
-  std::vector<uint32_t> charsToLoad;
+  PopulateAtlasData(ft, atlasWidth, invAtlasWidth, invAtlasHeight);
 
-  if (fontInfo.type == FontType::ICON) {
-    for (uint32_t i = 0xf000; i <= 0xf8ff; ++i) {
-      charsToLoad.push_back(i);
-    }
-    charsToLoad.insert(charsToLoad.end(), {0x2022, 0x25B6, 0x25BC, 0x2610,
-                                           0x2611, 0x25CB, 0x25CF});
-  } else {
-    for (uint32_t i = 32; i < 127; ++i) {
-      charsToLoad.push_back(i);
-    }
-    for (uint32_t i = 0xA0; i <= 0xFF; ++i) {
-      charsToLoad.push_back(i);
-    }
-    charsToLoad.insert(charsToLoad.end(), {0x2013, 0x2014, 0x2018, 0x2019,
-                                           0x201C, 0x201D, 0x2026});
-  }
-
-  for (uint32_t c : charsToLoad) {
-    if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
-      continue;
-    }
-
-    if (face->glyph->bitmap.width == 0 || face->glyph->bitmap.rows == 0) {
-      Character character = {
-          0, glm::ivec2(0, 0),
-          glm::ivec2(face->glyph->bitmap_left, face->glyph->bitmap_top),
-          static_cast<GLuint>(face->glyph->advance.x)};
-      fontInfo.characters.insert({c, character});
-
-      continue;
-    }
-
-    GLuint texture;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, face->glyph->bitmap.width,
-                 face->glyph->bitmap.rows, 0, GL_RED, GL_UNSIGNED_BYTE,
-                 face->glyph->bitmap.buffer);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-    Character character = {
-        texture,
-        glm::ivec2(face->glyph->bitmap.width, face->glyph->bitmap.rows),
-        glm::ivec2(face->glyph->bitmap_left, face->glyph->bitmap_top),
-        static_cast<GLuint>(face->glyph->advance.x)};
-
-    fontInfo.characters.insert({c, character});
-    CheckGLError("Loading character " + std::to_string(c));
-  }
-
-  glBindTexture(GL_TEXTURE_2D, 0);
-  FT_Done_Face(face);
   FT_Done_FreeType(ft);
-
-  fontInfo.isLoaded = true;
-  return true;
+  m_atlasNeedsRebuild = false;
+  std::cout << "Font atlas rebuilt successfully." << std::endl;
 }
 
 void TextRenderer::RenderText(const std::string &fontName,
                               const glm::mat4 &projection,
                               const std::string &text, GLfloat x, GLfloat y,
                               GLfloat scale, const glm::vec4 &color) {
+  if (m_atlasNeedsRebuild) {
+    BuildAtlas();
+  }
+  if (m_atlasTextureID == 0 || text.empty()) {
+    return;
+  }
+
   auto it = m_fonts.find(fontName);
-  if (it == m_fonts.end() || !it->second.isLoaded) {
-    it = m_fonts.find("DefaultMono");
-    if (it == m_fonts.end() || !it->second.isLoaded) {
+  if (it == m_fonts.end() || it->second.characters.empty()) {
+    it = m_fonts.find("Default");
+    if (it == m_fonts.end()) {
       return;
     }
-  }
-
-  RenderTextInternal(it->second, projection, text, x, y, scale, color);
-}
-
-void TextRenderer::RenderIcon(const glm::mat4 &projection,
-                              const std::string &iconCode, GLfloat x, GLfloat y,
-                              GLfloat scale, const glm::vec4 &color) {
-  auto it = m_fonts.find("FontAwesome");
-  if (it == m_fonts.end() || !it->second.isLoaded) {
-    return;
-  }
-
-  RenderTextInternal(it->second, projection, iconCode, x, y, scale, color);
-}
-
-void TextRenderer::RenderTextInternal(const FontInfo &font,
-                                      const glm::mat4 &projection,
-                                      const std::string &text, GLfloat x,
-                                      GLfloat y, GLfloat scale,
-                                      const glm::vec4 &color) {
-  if (!m_isInitialized) {
-    return;
   }
 
   m_shader->Use();
   m_shader->SetVec4("textColor", color);
   m_shader->SetMat4("projection", projection);
-  m_shader->SetInt("text", 0);
-
   glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, m_atlasTextureID);
   glBindVertexArray(m_VAO);
 
-  std::string::const_iterator it = text.begin();
-  while (it != text.end()) {
-    uint32_t charCode = DecodeUTF8(it, text.end());
+  std::vector<GLfloat> vertices;
+  vertices.reserve(text.length() * 24);
+  GLfloat currentX = x;
 
-    auto char_it = font.characters.find(charCode);
-    if (char_it == font.characters.end()) {
-      char_it = font.characters.find('?');
-      if (char_it == font.characters.end()) {
-        continue;
-      }
+  std::string::const_iterator text_it = text.begin();
+  while (text_it != text.end()) {
+    const uint32_t charCode = DecodeUTF8(text_it, text.end());
+    const auto char_it = it->second.characters.find(charCode);
+    if (char_it == it->second.characters.end()) {
+      continue;
     }
 
     const Character &ch = char_it->second;
+    const GLfloat xpos = currentX + (ch.Bearing.x * scale);
+    const GLfloat ypos = y - ((ch.Size.y - ch.Bearing.y) * scale);
+    const GLfloat w = ch.Size.x * scale;
+    const GLfloat h = ch.Size.y * scale;
 
-    if (ch.TextureID != 0) {
-      GLfloat xpos = x + (ch.Bearing.x * scale);
-      GLfloat ypos = y - ((ch.Size.y - ch.Bearing.y) * scale);
-      GLfloat w = ch.Size.x * scale;
-      GLfloat h = ch.Size.y * scale;
+    const GLfloat u0 = ch.AtlasCoords.x;
+    const GLfloat v0 = ch.AtlasCoords.y;
+    const GLfloat u1 = ch.AtlasCoords.x + ch.AtlasCoords.z;
+    const GLfloat v1 = ch.AtlasCoords.y + ch.AtlasCoords.w;
 
-      float vertices[6][4] = {
-          {xpos, ypos + h, 0.0f, 0.0f}, {xpos, ypos, 0.0f, 1.0f},
-          {xpos + w, ypos, 1.0f, 1.0f}, {xpos, ypos + h, 0.0f, 0.0f},
-          {xpos + w, ypos, 1.0f, 1.0f}, {xpos + w, ypos + h, 1.0f, 0.0f}};
+    const GLfloat quad[] = {xpos, ypos + h, u0,       v0,       xpos,     ypos,
+                            u0,   v1,       xpos + w, ypos,     u1,       v1,
+                            xpos, ypos + h, u0,       v0,       xpos + w, ypos,
+                            u1,   v1,       xpos + w, ypos + h, u1,       v0};
 
-      glBindTexture(GL_TEXTURE_2D, ch.TextureID);
-      glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-      glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
-      glDrawArrays(GL_TRIANGLES, 0, 6);
-    }
+    vertices.insert(vertices.end(), std::begin(quad), std::end(quad));
+    currentX += (ch.Advance >> 6) * scale;
+  }
 
-    x += (ch.Advance >> 6) * scale;
+  if (!vertices.empty()) {
+    glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(GLfloat) * vertices.size(),
+                    vertices.data());
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size() / 4));
   }
 
   glBindVertexArray(0);
   glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+void TextRenderer::RenderIcon(const glm::mat4 &projection,
+                              const std::string &iconCode, GLfloat x, GLfloat y,
+                              GLfloat scale, const glm::vec4 &color) {
+  RenderText("FontAwesome", projection, iconCode, x, y, scale, color);
+}
+
 glm::vec2 TextRenderer::MeasureText(const std::string &fontName,
                                     const std::string &text,
                                     float scale) const {
-  auto it = m_fonts.find(fontName);
-  if (it == m_fonts.end() || !it->second.isLoaded) {
+  const auto it = m_fonts.find(fontName);
+  if (it == m_fonts.end() || text.empty()) {
     return {0, 0};
   }
 
@@ -268,12 +311,12 @@ glm::vec2 TextRenderer::MeasureText(const std::string &fontName,
 
   std::string::const_iterator str_it = text.begin();
   while (str_it != text.end()) {
-    uint32_t charCode = DecodeUTF8(str_it, text.end());
-    auto char_it = it->second.characters.find(charCode);
+    const uint32_t charCode = DecodeUTF8(str_it, text.end());
+    const auto char_it = it->second.characters.find(charCode);
     if (char_it != it->second.characters.end()) {
       const Character &ch = char_it->second;
       totalWidth += (ch.Advance >> 6) * scale;
-      maxHeight = std::max(ch.Size.y * scale, maxHeight);
+      maxHeight = std::max(static_cast<float>(ch.Size.y) * scale, maxHeight);
     }
   }
 
@@ -285,9 +328,7 @@ uint32_t TextRenderer::DecodeUTF8(std::string::const_iterator &it,
   if (it == end) {
     return '?';
   }
-
-  unsigned char c1 = *it++;
-
+  const unsigned char c1 = static_cast<unsigned char>(*it++);
   if (c1 < 0x80) {
     return c1;
   }
@@ -295,38 +336,25 @@ uint32_t TextRenderer::DecodeUTF8(std::string::const_iterator &it,
     if (it == end) {
       return '?';
     }
-    unsigned char c2 = *it++;
+    const unsigned char c2 = static_cast<unsigned char>(*it++);
     return ((c1 & 0x1F) << 6) | (c2 & 0x3F);
   }
   if (c1 < 0xF0) {
     if (it == end) {
       return '?';
     }
-    unsigned char c2 = *it++;
+    const unsigned char c2 = static_cast<unsigned char>(*it++);
     if (it == end) {
       return '?';
     }
-    unsigned char c3 = *it++;
+    const unsigned char c3 = static_cast<unsigned char>(*it++);
     return ((c1 & 0x0F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F);
   }
-  if (it == end) {
-    return '?';
-  }
-  unsigned char c2 = *it++;
-  if (it == end) {
-    return '?';
-  }
-  unsigned char c3 = *it++;
-  if (it == end) {
-    return '?';
-  }
-  unsigned char c4 = *it++;
-  return ((c1 & 0x07) << 18) | ((c2 & 0x3F) << 12) | ((c3 & 0x3F) << 6) |
-         (c4 & 0x3F);
+  return '?';
 }
 
 void TextRenderer::CheckGLError(const std::string &operation) {
-  GLenum error = glGetError();
+  const GLenum error = glGetError();
   if (error != GL_NO_ERROR) {
     std::cerr << "OpenGL Error after " << operation << ": 0x" << std::hex
               << error << std::dec << std::endl;
@@ -334,29 +362,16 @@ void TextRenderer::CheckGLError(const std::string &operation) {
 }
 
 bool TextRenderer::HasFont(const std::string &fontName) const {
-  auto it = m_fonts.find(fontName);
-  return it != m_fonts.end() && it->second.isLoaded;
-}
-
-std::vector<std::string> TextRenderer::GetAvailableFonts() const {
-  std::vector<std::string> fontNames;
-  for (const auto &[name, font] : m_fonts) {
-    if (font.isLoaded) {
-      fontNames.push_back(name);
-    }
-  }
-  return fontNames;
+  return m_fonts.contains(fontName);
 }
 
 void TextRenderer::Shutdown() {
-  for (auto &[fontName, font] : m_fonts) {
-    for (auto &[charCode, character] : font.characters) {
-      if (character.TextureID != 0) {
-        glDeleteTextures(1, &character.TextureID);
-      }
-    }
-  }
   m_fonts.clear();
+
+  if (m_atlasTextureID != 0) {
+    glDeleteTextures(1, &m_atlasTextureID);
+    m_atlasTextureID = 0;
+  }
 
   if (m_VAO != 0) {
     glDeleteVertexArrays(1, &m_VAO);

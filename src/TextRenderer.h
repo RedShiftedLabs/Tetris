@@ -1,5 +1,6 @@
 #pragma once
 
+#include "freetype/freetype.h"
 #include "glm/fwd.hpp"
 #include <glad/glad.h>
 #include <glm/glm.hpp>
@@ -7,15 +8,14 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <vector>
 
 class Shader;
 
 struct Character {
-  GLuint TextureID = 0;
   glm::ivec2 Size{0, 0};
   glm::ivec2 Bearing{0, 0};
   GLuint Advance = 0;
+  glm::vec4 AtlasCoords{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 enum class FontType { REGULAR, UI, ICON };
@@ -33,9 +33,13 @@ class TextRenderer {
 public:
   TextRenderer();
   ~TextRenderer();
+  TextRenderer(const TextRenderer &) = delete;
+  TextRenderer &operator=(const TextRenderer &) = delete;
 
   bool LoadFont(const std::string &fontName, const std::string &fontPath,
                 FontType type, GLuint fontSize);
+  void BuildAtlas();
+
   void RenderText(const std::string &fontName, const glm::mat4 &projection,
                   const std::string &text, GLfloat x, GLfloat y, GLfloat scale,
                   const glm::vec4 &color);
@@ -47,27 +51,27 @@ public:
                         float scale) const;
 
   bool HasFont(const std::string &fontName) const;
-  std::vector<std::string> GetAvailableFonts() const;
 
 private:
   std::unordered_map<std::string, FontInfo> m_fonts;
   std::unique_ptr<Shader> m_shader;
   GLuint m_VAO = 0;
   GLuint m_VBO = 0;
+  GLuint m_atlasTextureID = 0;
   bool m_isInitialized = false;
-  std::string m_iconFontName = "FontAwesome";
+  bool m_atlasNeedsRebuild = false;
 
-  bool Initialize();
+  void Initialize();
   void Shutdown();
-  static bool LoadFontInternal(FontInfo &fontInfo, GLuint fontSize);
+  static std::pair<uint32_t, uint32_t> GetCharacterRange(FontType type);
+  static void UpdateAtlasLayout(int glyphWidth, int glyphHeight, int atlasWidth,
+                                int &currentX, int &currentY,
+                                int &maxRowHeight);
+  int CalculateAtlasHeight(FT_Library ft, int atlasWidth);
+  void CreateAtlasTexture(int atlasWidth, int atlasHeight);
+  void PopulateAtlasData(FT_Library ft, int atlasWidth, float invAtlasWidth,
+                         float invAtlasHeight);
   static uint32_t DecodeUTF8(std::string::const_iterator &it,
                              const std::string::const_iterator &end);
-  void RenderTextInternal(const FontInfo &font, const glm::mat4 &projection,
-                          const std::string &text, GLfloat x, GLfloat y,
-                          GLfloat scale, const glm::vec4 &color);
-
-  std::string FindFontFile(const std::string &fontName) const;
-  bool IsValidFontFile(const std::string &path) const;
-
   static void CheckGLError(const std::string &operation);
 };

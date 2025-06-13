@@ -1,4 +1,3 @@
-// Application.h
 #pragma once
 
 #include <glad/glad.h>
@@ -9,7 +8,6 @@
 #include <memory>
 #include <string>
 
-// Forward declarations are still good practice
 class Renderer;
 class TextRenderer;
 class GameStateManager;
@@ -39,7 +37,11 @@ public:
             static_cast<float>(m_framebufferHeight)};
   }
   double GetDeltaTime() const { return m_deltaTime; }
+
+  // Input Getters
   bool IsKeyJustPressed(int key) const;
+  bool IsMouseButtonJustPressed(int button) const;
+  glm::vec2 GetMousePosition() const { return m_mousePos; }
 
   Renderer *GetRenderer() const { return m_renderer.get(); }
   TextRenderer *GetTextRenderer() const { return m_textRenderer.get(); }
@@ -79,6 +81,9 @@ private:
   // Input tracking
   bool m_keysPressed[GLFW_KEY_LAST + 1] = {};
   bool m_keysJustPressed[GLFW_KEY_LAST + 1] = {};
+  bool m_mouseButtonsPressed[GLFW_MOUSE_BUTTON_LAST + 1] = {};
+  bool m_mouseButtonsJustPressed[GLFW_MOUSE_BUTTON_LAST + 1] = {};
+  glm::vec2 m_mousePos{0.0f, 0.0f};
 
   // Initialization
   void InitializeGLFW();
@@ -92,7 +97,6 @@ private:
 
   // Utilities
   void UpdateWindowSize();
-
   void ResetInputFrameState();
 
   // Static callbacks

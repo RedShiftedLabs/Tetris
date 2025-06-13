@@ -2,7 +2,6 @@
 
 #include "GameState.h"
 #include "UI/Button.h"
-#include <memory>
 #include <vector>
 
 class TextRenderer;
@@ -17,7 +16,6 @@ public:
   void OnResize(int newWidth, int newHeight) override;
 
 private:
-  std::unique_ptr<TextRenderer> m_titleRenderer;
   float m_titlePulse = 0.0f;
   std::vector<Button> m_buttons;
   int m_selectedButton = 0;

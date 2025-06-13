@@ -11,12 +11,16 @@ void GameplayState::OnEnter(Application *app) {
   m_ui = std::make_unique<UI>();
   m_particleSystem = std::make_unique<ParticleSystem>();
 
-  if (!m_ui->Initialize()) {
+  if (!UI::Initialize(app->GetTextRenderer())) {
     std::cerr << "Failed to initialize Gameplay UI" << std::endl;
   }
 
   auto dims = m_app->GetFramebufferDimensions();
   m_tetrisGame->SetCenterPosition(dims.x, dims.y, app->GetRenderer());
+  if (m_ui) {
+    m_ui->OnResize(dims.x, dims.y);
+  }
+
   std::cout << "Entered Gameplay State" << std::endl;
 }
 
@@ -88,8 +92,10 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   renderer->EndFrame();
 
   if (m_ui && m_tetrisGame) {
-    glm::mat4 uiProjection = glm::ortho(0.0f, fbSize.x, 0.0f, fbSize.y);
-    m_ui->Render(renderer, *m_tetrisGame, uiProjection, fbSize.x, fbSize.y);
+    glm::mat4 uiProjection =
+        glm::ortho(0.0f, fbSize.x, 0.0f, fbSize.y, -1.0f, 1.0f);
+    m_ui->Render(renderer, app->GetTextRenderer(), *m_tetrisGame, uiProjection,
+                 fbSize.x, fbSize.y);
   }
 }
 
@@ -193,5 +199,9 @@ void GameplayState::OnResize(int newWidth, int newHeight) {
     m_tetrisGame->SetCenterPosition(static_cast<float>(newWidth),
                                     static_cast<float>(newHeight),
                                     m_app->GetRenderer());
+  }
+
+  if (m_ui) {
+    m_ui->OnResize(static_cast<float>(newWidth), static_cast<float>(newHeight));
   }
 }

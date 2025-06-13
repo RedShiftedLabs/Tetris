@@ -17,6 +17,10 @@ Application::Application()
       m_lastFrameTime(0.0), m_deltaTime(0.0) {
   std::fill(std::begin(m_keysPressed), std::end(m_keysPressed), false);
   std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
+  std::fill(std::begin(m_mouseButtonsPressed), std::end(m_mouseButtonsPressed),
+            false);
+  std::fill(std::begin(m_mouseButtonsJustPressed),
+            std::end(m_mouseButtonsJustPressed), false);
 }
 
 Application::~Application() { Shutdown(); }
@@ -36,19 +40,6 @@ bool Application::Initialize() {
     }
 
     m_textRenderer = std::make_unique<TextRenderer>();
-    bool defaultFont = m_textRenderer->LoadFont(
-        "Default", "data/fonts/JetBrainsMono-SemiBold.ttf", FontType::REGULAR,
-        20);
-    bool iconFont = m_textRenderer->LoadFont(
-        "FontAwesome", "data/fonts/fontawesome/fa-solid-900.ttf",
-        FontType::ICON, 18);
-    bool titleFont = m_textRenderer->LoadFont(
-        "Title", "data/fonts/JetBrainsMono-SemiBold.ttf", FontType::REGULAR,
-        32);
-
-    if (!defaultFont || !iconFont || !titleFont) {
-      throw std::runtime_error("Failed to load required fonts.");
-    }
 
     m_gameStateManager = std::make_unique<GameStateManager>(this);
     m_gameStateManager->PushState(std::make_unique<MainMenuState>());
@@ -160,6 +151,13 @@ bool Application::IsKeyJustPressed(int key) const {
   return false;
 }
 
+bool Application::IsMouseButtonJustPressed(int button) const {
+  if (button >= 0 && button <= GLFW_MOUSE_BUTTON_LAST) {
+    return m_mouseButtonsJustPressed[button];
+  }
+  return false;
+}
+
 void Application::UpdateWindowSize() {
   int newWidth;
   int newHeight;
@@ -198,8 +196,8 @@ void Application::Render() {
 
 void Application::Shutdown() {
   m_gameStateManager.reset();
-  m_renderer.reset();
   m_textRenderer.reset();
+  m_renderer.reset();
 
   if (m_window) {
     m_window.reset();
@@ -237,7 +235,6 @@ void Application::KeyCallback(GLFWwindow *window, int key,
     return;
   }
 
-  // This is the only part that was ever used
   if (key >= 0 && key <= GLFW_KEY_LAST) {
     if (action == GLFW_PRESS) {
       if (!app->m_keysPressed[key]) {
@@ -255,29 +252,46 @@ void Application::KeyCallback(GLFWwindow *window, int key,
 }
 
 void Application::ResetInputFrameState() {
-  for (int i = 0; i <= GLFW_KEY_LAST; ++i) {
-    m_keysJustPressed[i] = false;
+  std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
+  std::fill(std::begin(m_mouseButtonsJustPressed),
+            std::end(m_mouseButtonsJustPressed), false);
+}
+
+void Application::MouseButtonCallback(GLFWwindow *window, int button,
+                                      int action, [[maybe_unused]] int mods) {
+  Application *app =
+      static_cast<Application *>(glfwGetWindowUserPointer(window));
+  if (app == nullptr) {
+    return;
+  }
+
+  if (button >= 0 && button <= GLFW_MOUSE_BUTTON_LAST) {
+    if (action == GLFW_PRESS) {
+      if (!app->m_mouseButtonsPressed[button]) {
+        app->m_mouseButtonsJustPressed[button] = true;
+      }
+      app->m_mouseButtonsPressed[button] = true;
+    } else if (action == GLFW_RELEASE) {
+      app->m_mouseButtonsPressed[button] = false;
+    }
   }
 }
 
-void Application::MouseButtonCallback([[maybe_unused]] GLFWwindow *window,
-                                      [[maybe_unused]] int button,
-                                      [[maybe_unused]] int action,
-                                      [[maybe_unused]] int mods) {
-  //
-}
+void Application::CursorPosCallback(GLFWwindow *window, double xpos,
+                                    double ypos) {
+  Application *app =
+      static_cast<Application *>(glfwGetWindowUserPointer(window));
+  if (app == nullptr) {
+    return;
+  }
 
-void Application::CursorPosCallback([[maybe_unused]] GLFWwindow *window,
-                                    [[maybe_unused]] double xpos,
-                                    [[maybe_unused]] double ypos) {
-  //
+  app->m_mousePos.x = static_cast<float>(xpos);
+  app->m_mousePos.y = static_cast<float>(ypos);
 }
 
 void Application::FramebufferSizeCallback([[maybe_unused]] GLFWwindow *window,
                                           [[maybe_unused]] int width,
-                                          [[maybe_unused]] int height) {
-  //
-}
+                                          [[maybe_unused]] int height) {}
 
 void Application::WindowCloseCallback(GLFWwindow *window) {
   Application *app =
