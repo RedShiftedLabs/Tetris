@@ -139,6 +139,7 @@ bool TextRenderer::LoadFontInternal(FontInfo &fontInfo, GLuint fontSize) {
           glm::ivec2(face->glyph->bitmap_left, face->glyph->bitmap_top),
           static_cast<GLuint>(face->glyph->advance.x)};
       fontInfo.characters.insert({c, character});
+
       continue;
     }
 

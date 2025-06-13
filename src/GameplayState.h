@@ -12,6 +12,7 @@ public:
   void HandleInput(Application *app) override;
   void Update(Application *app, float deltaTime) override;
   void Render(Application *app, Renderer *renderer) override;
+  void OnResize(int newWidth, int newHeight) override;
 
 private:
   std::unique_ptr<TetrisGame> m_tetrisGame;

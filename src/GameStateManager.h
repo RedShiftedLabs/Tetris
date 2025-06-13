@@ -22,6 +22,13 @@ public:
 
   bool IsEmpty() const { return m_states.empty(); }
 
+  GameState *GetCurrentState() {
+    if (m_states.empty()) {
+      return nullptr;
+    }
+    return m_states.top().get();
+  }
+
 private:
   Application *m_app;
   std::stack<std::unique_ptr<GameState>> m_states;

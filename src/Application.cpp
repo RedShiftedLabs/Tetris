@@ -1,6 +1,10 @@
 // Application.cpp
 #include "Application.h"
-#include "Random.h"
+#include "GameStateManager.h"
+#include "MainMenuState.h"
+#include "Renderer.h"
+#include "TextRenderer.h"
+#include <GLFW/glfw3.h>
 #include <iostream>
 #include <stdexcept>
 
@@ -13,11 +17,11 @@ Application::Application()
       m_lastFrameTime(0.0), m_deltaTime(0.0) {
   std::fill(std::begin(m_keysPressed), std::end(m_keysPressed), false);
   std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
-  m_screenShakeTimer = 0.0f;
-  m_screenShakeIntensity = 0.0f;
 }
 
 Application::~Application() { Shutdown(); }
+
+void Application::Quit() { m_isRunning = false; }
 
 bool Application::Initialize() {
   try {
@@ -31,16 +35,24 @@ bool Application::Initialize() {
       throw std::runtime_error("Failed to initialize renderer");
     }
 
-    m_ui = std::make_unique<UI>();
-    if (!m_ui->Initialize()) {
-      throw std::runtime_error("Failed to initialize UI system");
+    m_textRenderer = std::make_unique<TextRenderer>();
+    bool defaultFont = m_textRenderer->LoadFont(
+        "Default", "data/fonts/JetBrainsMono-SemiBold.ttf", FontType::REGULAR,
+        20);
+    bool iconFont = m_textRenderer->LoadFont(
+        "FontAwesome", "data/fonts/fontawesome/fa-solid-900.ttf",
+        FontType::ICON, 18);
+    bool titleFont = m_textRenderer->LoadFont(
+        "Title", "data/fonts/JetBrainsMono-SemiBold.ttf", FontType::REGULAR,
+        32);
+
+    if (!defaultFont || !iconFont || !titleFont) {
+      throw std::runtime_error("Failed to load required fonts.");
     }
 
-    m_particleSystem = std::make_unique<ParticleSystem>();
-    m_tetrisGame = std::make_unique<TetrisGame>();
-    m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
-                                    static_cast<float>(m_framebufferHeight),
-                                    m_renderer.get());
+    m_gameStateManager = std::make_unique<GameStateManager>(this);
+    m_gameStateManager->PushState(std::make_unique<MainMenuState>());
+
     m_isRunning = true;
     std::cout << "Tetris Game initialized successfully" << std::endl;
     std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
@@ -119,7 +131,8 @@ void Application::InitializeOpenGL() {
 }
 
 void Application::Run() {
-  while (m_isRunning && (glfwWindowShouldClose(m_window.get()) == 0)) {
+  while (m_isRunning && !m_gameStateManager->IsEmpty() &&
+         (glfwWindowShouldClose(m_window.get()) == 0)) {
     UpdateTiming();
     Update();
     Render();
@@ -135,51 +148,9 @@ void Application::UpdateTiming() {
 void Application::Update() {
   glfwPollEvents();
   UpdateWindowSize();
-
-  if (m_tetrisGame && !m_tetrisGame->IsGameOver()) {
-    PlaceResult result = m_tetrisGame->Update(static_cast<float>(m_deltaTime));
-    TriggerTetrisEffect(result);
-  }
-
-  HandleInput();
-
-  if (m_ui) {
-    m_ui->Update(static_cast<float>(m_deltaTime));
-  }
-
-  if (m_screenShakeTimer > 0.0f) {
-    m_screenShakeTimer -= static_cast<float>(m_deltaTime);
-    m_screenShakeIntensity =
-        std::max(0.0f, 10.0f * (m_screenShakeTimer / 0.3f));
-  } else {
-    m_screenShakeTimer = 0.0f;
-    m_screenShakeIntensity = 0.0f;
-  }
-
-  m_particleSystem->Update(static_cast<float>(m_deltaTime));
-
+  m_gameStateManager->HandleInput();
+  m_gameStateManager->Update(static_cast<float>(m_deltaTime));
   ResetInputFrameState();
-}
-
-void Application::HandleInput() {
-  if (!m_tetrisGame) {
-    return;
-  }
-
-  if (IsKeyJustPressed(GLFW_KEY_R)) {
-    m_tetrisGame->Reset();
-    if (m_ui) {
-      m_ui->Reset();
-    }
-    std::cout << "Game Reset!" << std::endl;
-    return;
-  }
-
-  if (m_tetrisGame->IsGameOver()) {
-    return;
-  }
-
-  ProcessGameplayInput(glfwGetTime());
 }
 
 bool Application::IsKeyJustPressed(int key) const {
@@ -210,10 +181,8 @@ void Application::Render() {
     m_framebufferHeight = newFbHeight;
     glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
 
-    if (m_tetrisGame) {
-      m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
-                                      static_cast<float>(m_framebufferHeight),
-                                      m_renderer.get());
+    if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
+      m_gameStateManager->GetCurrentState()->OnResize(newFbWidth, newFbHeight);
     }
   }
 
@@ -221,58 +190,22 @@ void Application::Render() {
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  glm::mat4 gameProjection =
-      glm::ortho(0.0f, static_cast<float>(m_framebufferWidth),
-                 static_cast<float>(m_framebufferHeight), 0.0f, -1.0f, 1.0f);
-
-  if (m_screenShakeTimer > 0.0f) {
-    float xOffset =
-        Random::Float(-m_screenShakeIntensity, m_screenShakeIntensity);
-    float yOffset =
-        Random::Float(-m_screenShakeIntensity, m_screenShakeIntensity);
-    gameProjection =
-        glm::translate(gameProjection, glm::vec3(xOffset, yOffset, 0.0f));
-  }
-
-  glm::mat4 uiProjection =
-      glm::ortho(0.0f, static_cast<float>(m_framebufferWidth), 0.0f,
-                 static_cast<float>(m_framebufferHeight));
-
-  // Render Game
-  if (m_renderer && m_tetrisGame) {
-    m_renderer->BeginFrame(gameProjection);
-
-    if (m_tetrisGame) {
-      m_tetrisGame->Render(m_renderer.get());
-    }
-
-    if (m_particleSystem) {
-      m_particleSystem->Render(m_renderer.get());
-    }
-
-    m_renderer->EndFrame();
-  }
-
-  // Render UI
-  if (m_ui && m_tetrisGame) {
-    m_ui->Render(m_renderer.get(), *m_tetrisGame, uiProjection,
-                 static_cast<float>(m_framebufferWidth),
-                 static_cast<float>(m_framebufferHeight));
-  }
+  m_gameStateManager->Render(m_renderer.get());
 
   // Swap buffers
   glfwSwapBuffers(m_window.get());
 }
 
 void Application::Shutdown() {
-  m_tetrisGame.reset();
+  m_gameStateManager.reset();
   m_renderer.reset();
+  m_textRenderer.reset();
 
   if (m_window) {
     m_window.reset();
   }
+
   glfwTerminate();
-  m_isRunning = false;
 }
 
 glm::vec2 Application::GetWindowDimensions() const {
@@ -351,100 +284,5 @@ void Application::WindowCloseCallback(GLFWwindow *window) {
       static_cast<Application *>(glfwGetWindowUserPointer(window));
   if (app != nullptr) {
     app->m_isRunning = false;
-  }
-}
-
-void Application::EmitLineClearParticles(const PlaceResult &result) {
-  if (result.linesCleared == 0) {
-    return;
-  }
-
-  const auto &cell = m_tetrisGame->GetCell();
-  const float cellSize = cell.GetSize();
-  const glm::vec2 gridOffset = cell.GetGridOffsets();
-
-  for (int lineIndex : result.clearedLineIndices) {
-    float screenY = gridOffset.y +
-                    ((lineIndex - Grid::BUFFER_ZONE) * cellSize) +
-                    (cellSize / 2.0f);
-
-    int numParticlesPerLine = 40;
-
-    for (int i = 0; i < numParticlesPerLine; ++i) {
-      Particle props;
-
-      float screenX =
-          gridOffset.x + Random::Float(0.0f, Grid::WIDTH * cellSize);
-      props.position = {screenX, screenY};
-
-      props.velocity = {Random::Float(-40.0f, 40.0f),
-                        Random::Float(-80.0f, -20.0f)};
-
-      props.color = {Random::Float(0.8f, 1.0f), Random::Float(0.8f, 1.0f),
-                     Random::Float(0.8f, 1.0f), 1.0f};
-      props.size = Random::Float(2.0f, 5.0f);
-      props.life = Random::Float(0.5f, 1.2f);
-      props.angularVelocity = Random::Float(-270.0f, 270.0f);
-
-      m_particleSystem->Emit(props);
-    }
-  }
-}
-
-void Application::ProcessGameplayInput(double currentTime) {
-  if (IsKeyJustPressed(GLFW_KEY_W) || IsKeyJustPressed(GLFW_KEY_UP)) {
-    m_tetrisGame->Rotate();
-  }
-
-  if (IsKeyJustPressed(GLFW_KEY_SPACE)) {
-    PlaceResult result = m_tetrisGame->Drop();
-    TriggerTetrisEffect(result);
-  }
-
-  bool leftPressed = m_keysPressed[GLFW_KEY_A] || m_keysPressed[GLFW_KEY_LEFT];
-  bool rightPressed =
-      m_keysPressed[GLFW_KEY_D] || m_keysPressed[GLFW_KEY_RIGHT];
-
-  if (IsKeyJustPressed(GLFW_KEY_A) || IsKeyJustPressed(GLFW_KEY_LEFT)) {
-    m_tetrisGame->MoveLeft();
-    m_lastHorizontalMoveTime = currentTime + m_moveRepeatDelay;
-  } else if (IsKeyJustPressed(GLFW_KEY_D) || IsKeyJustPressed(GLFW_KEY_RIGHT)) {
-    m_tetrisGame->MoveRight();
-    m_lastHorizontalMoveTime = currentTime + m_moveRepeatDelay;
-  }
-  if (currentTime > m_lastHorizontalMoveTime) {
-    if (leftPressed && !rightPressed) {
-      m_tetrisGame->MoveLeft();
-      m_lastHorizontalMoveTime = currentTime + m_moveRepeatRate;
-    } else if (rightPressed && !leftPressed) {
-      m_tetrisGame->MoveRight();
-      m_lastHorizontalMoveTime = currentTime + m_moveRepeatRate;
-    }
-  }
-  bool downPressed = m_keysPressed[GLFW_KEY_S] || m_keysPressed[GLFW_KEY_DOWN];
-
-  if (IsKeyJustPressed(GLFW_KEY_S) || IsKeyJustPressed(GLFW_KEY_DOWN)) {
-    PlaceResult result = m_tetrisGame->MoveDown();
-    TriggerTetrisEffect(result);
-    m_lastVerticalMoveTime = currentTime + m_moveRepeatDelay;
-  }
-
-  if (downPressed && currentTime > m_lastVerticalMoveTime) {
-    PlaceResult result = m_tetrisGame->MoveDown();
-    TriggerTetrisEffect(result);
-    m_lastVerticalMoveTime = currentTime + m_moveRepeatRate;
-  }
-}
-
-void Application::TriggerTetrisEffect(const PlaceResult &result) {
-  if (result.linesCleared == 0) {
-    return;
-  }
-
-  EmitLineClearParticles(result);
-
-  if (result.linesCleared >= 4) {
-    m_screenShakeTimer = 0.3f;
-    m_screenShakeIntensity = 10.0f;
   }
 }

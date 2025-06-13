@@ -1,14 +1,18 @@
 // Application.h
 #pragma once
-#include "ParticleSystem.h"
-#include "Renderer.h"
-#include "TetrisGame.h"
-#include "UI.h"
+
+#include <glad/glad.h>
+#define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
 #include <string>
+
+// Forward declarations are still good practice
+class Renderer;
+class TextRenderer;
+class GameStateManager;
 
 class Application {
 public:
@@ -23,28 +27,38 @@ public:
   // Core lifecycle
   bool Initialize();
   void Run();
-  void Shutdown();
+  void Quit();
 
   // Getters
+
   bool IsRunning() const { return m_isRunning; }
   GLFWwindow *GetWindow() const { return m_window.get(); }
   glm::vec2 GetWindowDimensions() const;
+  glm::vec2 GetFramebufferDimensions() const {
+    return {static_cast<float>(m_framebufferWidth),
+            static_cast<float>(m_framebufferHeight)};
+  }
   double GetDeltaTime() const { return m_deltaTime; }
+  bool IsKeyJustPressed(int key) const;
+
+  Renderer *GetRenderer() const { return m_renderer.get(); }
+  TextRenderer *GetTextRenderer() const { return m_textRenderer.get(); }
+  GameStateManager *GetStateManager() const { return m_gameStateManager.get(); }
+
+  const bool *GetKeysPressed() const { return m_keysPressed; }
 
   // Configuration
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
 
+  Renderer *GetRenderer() { return m_renderer.get(); }
+
 private:
   // Core components
   std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> m_window;
   std::unique_ptr<Renderer> m_renderer;
-  std::unique_ptr<TetrisGame> m_tetrisGame;
-
-  // --- UI's ---
-  std::unique_ptr<UI> m_ui;
-  std::unique_ptr<ParticleSystem> m_particleSystem;
-  void EmitLineClearParticles(const PlaceResult &result);
+  std::unique_ptr<TextRenderer> m_textRenderer;
+  std::unique_ptr<GameStateManager> m_gameStateManager;
 
   // Window properties
   std::string m_windowTitle;
@@ -65,16 +79,6 @@ private:
   // Input tracking
   bool m_keysPressed[GLFW_KEY_LAST + 1] = {};
   bool m_keysJustPressed[GLFW_KEY_LAST + 1] = {};
-  double m_lastHorizontalMoveTime = 0.0;
-  double m_lastVerticalMoveTime = 0.0;
-  double m_moveRepeatDelay = 0.15; // Initial delay
-  double m_moveRepeatRate = 0.05;  // Repeat rate
-  void ProcessGameplayInput(double currentTime);
-
-  // Screen Shake State
-  float m_screenShakeTimer;
-  float m_screenShakeIntensity;
-  void TriggerTetrisEffect(const PlaceResult &result);
 
   // Initialization
   void InitializeGLFW();
@@ -83,12 +87,12 @@ private:
   // Main loop
   void UpdateTiming();
   void Update();
-  void HandleInput();
   void Render();
+  void Shutdown();
 
   // Utilities
   void UpdateWindowSize();
-  bool IsKeyJustPressed(int key) const;
+
   void ResetInputFrameState();
 
   // Static callbacks
