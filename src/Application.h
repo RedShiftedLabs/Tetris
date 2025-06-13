@@ -72,12 +72,13 @@ private:
   // Input tracking
   bool m_keysPressed[GLFW_KEY_LAST + 1] = {};
   bool m_keysJustPressed[GLFW_KEY_LAST + 1] = {};
-  double m_lastMoveTime = 0.0;
+  double m_lastHorizontalMoveTime = 0.0;
+  double m_lastVerticalMoveTime = 0.0;
   double m_moveRepeatDelay = 0.15; // Initial delay
   double m_moveRepeatRate = 0.05;  // Repeat rate
   void ProcessGameplayInput(double currentTime);
 
-  // --- Screen Shake State ---
+  // Screen Shake State
   float m_screenShakeTimer;
   float m_screenShakeIntensity;
   void TriggerTetrisEffect(const PlaceResult &result);

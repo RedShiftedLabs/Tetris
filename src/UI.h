@@ -54,6 +54,8 @@ public:
               const glm::mat4 &projection, float framebufferWidth,
               float framebufferHeight);
 
+  void Reset();
+
   // Animation triggers
   void TriggerScoreAnimation();
   void TriggerLevelUpAnimation();
@@ -99,7 +101,7 @@ private:
 
   // Rendering methods
   void RenderPanel(Renderer *renderer, const UIPanel &panel,
-                   const glm::mat4 &projection);
+                   const glm::mat4 &projection) const;
   void RenderStatsPanel(Renderer *renderer, const TetrisGame &game,
                         const glm::mat4 &projection);
   void RenderNextPiecePanel(Renderer *renderer, const TetrisGame &game,
@@ -109,15 +111,17 @@ private:
   void RenderControlsPanel(Renderer *renderer, const glm::mat4 &projection);
 
   // Utility rendering
-  void RenderProgressBar(Renderer *renderer, const glm::vec2 &pos,
-                         const glm::vec2 &size, float progress,
-                         const glm::vec4 &color, const glm::mat4 &projection);
+  static void RenderProgressBar(Renderer *renderer, const glm::vec2 &pos,
+                                const glm::vec2 &size, float progress,
+                                const glm::vec4 &color,
+                                const glm::vec4 &borderColor,
+                                const glm::mat4 &projection);
 
   // Animation helpers
-  float EaseOutElastic(float t);
-  float EaseOutBounce(float t);
-  float EaseInOutCubic(float t);
-  glm::vec4 LerpColor(const glm::vec4 &a, const glm::vec4 &b, float t);
+  static float EaseOutElastic(float t);
+  static float EaseOutBounce(float t);
+  static float EaseInOutCubic(float t);
+  static glm::vec4 LerpColor(const glm::vec4 &a, const glm::vec4 &b, float t);
 
   // Utility methods
   glm::vec2 MeasureText(TextRenderer *renderer, const std::string &text,

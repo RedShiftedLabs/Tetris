@@ -1,5 +1,6 @@
 // TetrisGame.cpp
 #include "TetrisGame.h"
+#include "Renderer.h"
 #include <algorithm>
 
 TetrisGame::TetrisGame()
@@ -19,8 +20,31 @@ TetrisGame::TetrisGame()
 
   m_nextPiece = CreateRandomPiece();
   SpawnNewPiece();
-
   m_fallSpeed = GetFallSpeedForLevel(m_level);
+
+  glGenVertexArrays(1, &m_gridVAO);
+  glGenBuffers(1, &m_gridVBO);
+  glBindVertexArray(m_gridVAO);
+  glBindBuffer(GL_ARRAY_BUFFER, m_gridVBO);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                        (void *)offsetof(Vertex, position));
+  glEnableVertexAttribArray(1);
+  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                        (void *)offsetof(Vertex, color));
+  glBindVertexArray(0);
+  RebuildGridMesh();
+}
+
+TetrisGame::~TetrisGame() {
+  if (m_gridVAO != 0) {
+    glDeleteVertexArrays(1, &m_gridVAO);
+    m_gridVAO = 0;
+  }
+  if (m_gridVBO != 0) {
+    glDeleteBuffers(1, &m_gridVBO);
+    m_gridVBO = 0;
+  }
 }
 
 void TetrisGame::SetCenterPosition(float windowWidth, float windowHeight,
@@ -28,16 +52,13 @@ void TetrisGame::SetCenterPosition(float windowWidth, float windowHeight,
   const float gameAreaWidth = Grid::WIDTH * m_cell.GetSize();
   const float gameAreaHeight = Grid::VISIBLE_HEIGHT * m_cell.GetSize();
 
-  // Reserve space for UI elements (score, next piece, etc.)
   const float uiMargin = 40.0f;
   const float availableWidth = windowWidth - (uiMargin * 2);
   const float availableHeight = windowHeight - (uiMargin * 2);
 
-  // Calculate centered position within available space
   const float offsetX = uiMargin + ((availableWidth - gameAreaWidth) * 0.5f);
   const float offsetY = uiMargin + ((availableHeight - gameAreaHeight) * 0.5f);
 
-  // Ensure minimum margins
   const float finalOffsetX = std::max(offsetX, 20.0f);
   const float finalOffsetY = std::max(offsetY, 20.0f);
 
@@ -45,7 +66,6 @@ void TetrisGame::SetCenterPosition(float windowWidth, float windowHeight,
 
   m_grid.DestroyStaticGrid(renderer);
 
-  // Reinitialize static grid with new position
   if (renderer != nullptr) {
     m_grid.InitializeStaticGrid(renderer, m_cell.GetSize(),
                                 m_cell.GetGridOffsets());
@@ -53,7 +73,7 @@ void TetrisGame::SetCenterPosition(float windowWidth, float windowHeight,
 }
 
 PlaceResult TetrisGame::Update(float deltaTime) {
-  PlaceResult result; // Default: 0 lines cleared
+  PlaceResult result;
 
   if (m_gameOver) {
     return result;
@@ -62,7 +82,6 @@ PlaceResult TetrisGame::Update(float deltaTime) {
   m_fallTimer += deltaTime;
   if (m_fallTimer >= m_fallSpeed) {
     m_fallTimer = 0.0f;
-    // MoveDown can result in a placement, so it needs to return the result
     result = MoveDown();
   }
 
@@ -76,29 +95,23 @@ void TetrisGame::Render(Renderer *renderer) {
 
   m_grid.RenderStaticGrid(renderer, glm::vec4(0.6f, 0.6f, 0.6f, 0.7f));
 
-  // Render placed pieces in the grid
-  for (int y = Grid::BUFFER_ZONE; y < Grid::ACTUAL_HEIGHT; ++y) {
-    for (int x = 0; x < Grid::WIDTH; ++x) {
-      int cellValue = m_grid.getCell(x, y);
-      if (cellValue != Grid::CELL_EMPTY) {
-        auto color =
-            TetrisCell::GetColor(static_cast<TetrisCell::Color>(cellValue - 1));
-        int screenY = y - Grid::BUFFER_ZONE;
-        m_cell.DrawAt(renderer, x, screenY, color);
-      }
-    }
+  if (m_gridVertexCount > 0) {
+    renderer->DrawQuad(glm::mat4(1.0f), {}, false);
+
+    glBindVertexArray(m_gridVAO);
+    glDrawArrays(GL_TRIANGLES, 0, m_gridVertexCount);
+    glBindVertexArray(0);
   }
 
   std::array<Position, Tetromino::BLOCKS_PER_PIECE> blockPositions;
 
-  // Render ghost piece (preview)
   Tetromino ghostPiece = GetGhostPiece();
   if (ghostPiece.GetPosition().y != m_currentPiece.GetPosition().y) {
     auto ghostColor = TetrisCell::GetColor(ghostPiece.GetColor());
     ghostColor.a = 0.3f;
 
-    ghostPiece.FillBlockPositions(blockPositions); // Fill the array
-    for (const auto &pos : blockPositions) {       // Use the filled array
+    ghostPiece.FillBlockPositions(blockPositions);
+    for (const auto &pos : blockPositions) {
       if (pos.y >= Grid::BUFFER_ZONE && Grid::isValidPosition(pos.x, pos.y)) {
         int screenY = pos.y - Grid::BUFFER_ZONE;
         m_cell.DrawAt(renderer, pos.x, screenY, ghostColor);
@@ -106,9 +119,9 @@ void TetrisGame::Render(Renderer *renderer) {
     }
   }
 
-  m_currentPiece.FillBlockPositions(blockPositions); // Re-fill the array
+  m_currentPiece.FillBlockPositions(blockPositions);
   auto currentColor = TetrisCell::GetColor(m_currentPiece.GetColor());
-  for (const auto &pos : blockPositions) { // Use the filled array
+  for (const auto &pos : blockPositions) {
     if (pos.y >= Grid::BUFFER_ZONE && Grid::isValidPosition(pos.x, pos.y)) {
       int screenY = pos.y - Grid::BUFFER_ZONE;
       m_cell.DrawAt(renderer, pos.x, screenY, currentColor);
@@ -147,25 +160,22 @@ PlaceResult TetrisGame::PlacePiece(const Tetromino &piece) {
     }
   }
 
-  PlaceResult result; // Create our return object
+  PlaceResult result;
 
   if (m_gameOver) {
-    return result; // Return default (0 lines cleared) if game over
+    return result;
   }
 
-  // Find which lines are complete BEFORE clearing them
   result.clearedLineIndices = m_grid.findCompleteLines();
-  result.linesCleared = static_cast<int>(result.clearedLineIndices.size());
-
-  // Now, clear the lines from the grid
-  if (result.linesCleared > 0) {
-    m_grid.clearLines(
-        result.clearedLineIndices); // Use clearLines, not clearCompleteLines
-
+  if (!result.clearedLineIndices.empty()) {
+    result.linesCleared = static_cast<int>(result.clearedLineIndices.size());
+    m_grid.clearLines(result.clearedLineIndices);
     m_totalLinesCleared += result.linesCleared;
     CalculateScore(result.linesCleared);
     UpdateLevel();
   }
+
+  RebuildGridMesh();
 
   SpawnNewPiece();
   return result;
@@ -175,6 +185,9 @@ void TetrisGame::SpawnNewPiece() {
   m_currentPiece = m_nextPiece;
   m_currentPiece.SetPosition(Grid::WIDTH / 2, 1);
   m_nextPiece = CreateRandomPiece();
+  if (!CanPlacePiece(m_currentPiece)) {
+    m_gameOver = true;
+  }
 }
 
 Tetromino TetrisGame::CreateRandomPiece() {
@@ -206,8 +219,8 @@ PlaceResult TetrisGame::MoveDown() {
 
   if (CanPlacePiece(testPiece)) {
     m_currentPiece = testPiece;
-    return {}; // Return empty result, no placement happened
-  } // Piece hit the bottom, place it and return the result
+    return {};
+  }
   return PlacePiece(m_currentPiece);
 }
 
@@ -295,6 +308,88 @@ float TetrisGame::GetFallSpeedForLevel(int level) {
   return std::max(0.05f, 1.0f - (level * 0.1f));
 }
 
+void TetrisGame::RebuildGridMesh() {
+  std::vector<Vertex> vertices;
+  const float cellSize = m_cell.GetSize();
+  const glm::vec2 gridOffset = m_cell.GetGridOffsets();
+
+  const float mainSize = cellSize * 0.9f;
+  const float highlightSize = mainSize / 7.0f;
+
+  for (int y = 0; y < Grid::ACTUAL_HEIGHT; ++y) {
+    for (int x = 0; x < Grid::WIDTH; ++x) {
+      const int cellValue = m_grid.getCell(x, y);
+      if (cellValue == Grid::CELL_EMPTY) {
+        continue;
+      }
+
+      const glm::vec4 blockColor =
+          TetrisCell::GetColor(static_cast<TetrisCell::Color>(cellValue - 1));
+      const glm::vec4 highlightColor =
+          glm::vec4(1.0f, 1.0f, 1.0f, blockColor.a * 2.0f);
+      const int screenY = y - Grid::BUFFER_ZONE;
+
+      const float centerX = gridOffset.x + (x * cellSize) + (cellSize * 0.5f);
+      const float centerY =
+          gridOffset.y + (screenY * cellSize) + (cellSize * 0.5f);
+      const float halfMainSize = mainSize * 0.5f;
+
+      const glm::vec3 p1 = {centerX - halfMainSize, centerY - halfMainSize,
+                            0.0f};
+      const glm::vec3 p2 = {centerX + halfMainSize, centerY - halfMainSize,
+                            0.0f};
+      const glm::vec3 p3 = {centerX + halfMainSize, centerY + halfMainSize,
+                            0.0f};
+      const glm::vec3 p4 = {centerX - halfMainSize, centerY + halfMainSize,
+                            0.0f};
+
+      vertices.emplace_back(Vertex(p1, blockColor));
+      vertices.emplace_back(Vertex(p4, blockColor));
+      vertices.emplace_back(Vertex(p2, blockColor));
+      vertices.emplace_back(Vertex(p2, blockColor));
+      vertices.emplace_back(Vertex(p4, blockColor));
+      vertices.emplace_back(Vertex(p3, blockColor));
+
+      const float halfHighlight = highlightSize * 0.5f;
+      const std::array<glm::vec2, 4> highlightOffsets = {
+          glm::vec2(-highlightSize * 3.0f, -highlightSize * 3.0f),
+          glm::vec2(-highlightSize * 2.0f, -highlightSize * 2.0f),
+          glm::vec2(-highlightSize * 2.0f, -highlightSize * 1.0f),
+          glm::vec2(-highlightSize * 1.0f, -highlightSize * 2.0f)};
+
+      for (const auto &offset : highlightOffsets) {
+        const float hlCenterX = centerX + offset.x;
+        const float hlCenterY = centerY + offset.y;
+
+        const glm::vec3 h_p1 = {hlCenterX - halfHighlight,
+                                hlCenterY - halfHighlight, 0.0f};
+        const glm::vec3 h_p2 = {hlCenterX + halfHighlight,
+                                hlCenterY - halfHighlight, 0.0f};
+        const glm::vec3 h_p3 = {hlCenterX + halfHighlight,
+                                hlCenterY + halfHighlight, 0.0f};
+        const glm::vec3 h_p4 = {hlCenterX - halfHighlight,
+                                hlCenterY + halfHighlight, 0.0f};
+
+        vertices.emplace_back(Vertex(h_p1, highlightColor));
+        vertices.emplace_back(Vertex(h_p4, highlightColor));
+        vertices.emplace_back(Vertex(h_p2, highlightColor));
+        vertices.emplace_back(Vertex(h_p2, highlightColor));
+        vertices.emplace_back(Vertex(h_p4, highlightColor));
+        vertices.emplace_back(Vertex(h_p3, highlightColor));
+      }
+    }
+  }
+
+  m_gridVertexCount = static_cast<uint32_t>(vertices.size());
+
+  if (m_gridVertexCount > 0) {
+    glBindBuffer(GL_ARRAY_BUFFER, m_gridVBO);
+    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex),
+                 vertices.data(), GL_STATIC_DRAW);
+  }
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
 void TetrisGame::Reset() {
   m_grid.clear();
   m_gameOver = false;
@@ -303,6 +398,6 @@ void TetrisGame::Reset() {
   m_totalLinesCleared = 0;
   m_fallTimer = 0.0f;
   m_fallSpeed = GetFallSpeedForLevel(m_level);
-
+  RebuildGridMesh();
   SpawnNewPiece();
 }

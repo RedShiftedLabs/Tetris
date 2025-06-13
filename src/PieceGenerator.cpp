@@ -26,7 +26,7 @@ TetrominoType PieceGenerator::getNext() {
 
 TetrominoType PieceGenerator::peek(int ahead) const {
   if (ahead >= static_cast<int>(m_bag.size())) {
-    return TetrominoType::I; // Default fallback
+    return TetrominoType::I;
   }
 
   std::queue<TetrominoType> temp = m_bag;

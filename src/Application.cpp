@@ -24,10 +24,8 @@ bool Application::Initialize() {
     InitializeGLFW();
     InitializeOpenGL();
 
-    // Set up timing
     m_lastFrameTime = glfwGetTime();
 
-    // Initialize renderer
     m_renderer = std::make_unique<Renderer>();
     if (!m_renderer->Initialize()) {
       throw std::runtime_error("Failed to initialize renderer");
@@ -39,29 +37,13 @@ bool Application::Initialize() {
     }
 
     m_particleSystem = std::make_unique<ParticleSystem>();
-
-    // Initialize Tetris game
     m_tetrisGame = std::make_unique<TetrisGame>();
-
-    // Center the game on the screen
     m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
                                     static_cast<float>(m_framebufferHeight),
                                     m_renderer.get());
-
     m_isRunning = true;
     std::cout << "Tetris Game initialized successfully" << std::endl;
     std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
-
-    // Print controls
-    std::cout << "\n=== TETRIS CONTROLS ===" << std::endl;
-    std::cout << "A/D or Arrow Keys: Move left/right" << std::endl;
-    std::cout << "S or Down Arrow: Soft drop" << std::endl;
-    std::cout << "W or Up Arrow: Rotate" << std::endl;
-    std::cout << "Space: Hard drop" << std::endl;
-    std::cout << "R: Reset game" << std::endl;
-    std::cout << "ESC: Quit" << std::endl;
-    std::cout << "====================" << std::endl;
-
     return true;
   } catch (const std::exception &e) {
     std::cerr << "Initialization failed: " << e.what() << std::endl;
@@ -187,6 +169,9 @@ void Application::HandleInput() {
 
   if (IsKeyJustPressed(GLFW_KEY_R)) {
     m_tetrisGame->Reset();
+    if (m_ui) {
+      m_ui->Reset();
+    }
     std::cout << "Game Reset!" << std::endl;
     return;
   }
@@ -217,7 +202,6 @@ void Application::UpdateWindowSize() {
 }
 
 void Application::Render() {
-  // Update framebuffer size if changed
   int newFbWidth;
   int newFbHeight;
   glfwGetFramebufferSize(m_window.get(), &newFbWidth, &newFbHeight);
@@ -227,7 +211,6 @@ void Application::Render() {
     m_framebufferHeight = newFbHeight;
     glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
 
-    // Re-center the game when window is resized
     if (m_tetrisGame) {
       m_tetrisGame->SetCenterPosition(static_cast<float>(m_framebufferWidth),
                                       static_cast<float>(m_framebufferHeight),
@@ -235,7 +218,6 @@ void Application::Render() {
     }
   }
 
-  // Clear screen
   glClearColor(m_backgroundColor.r, m_backgroundColor.g, m_backgroundColor.b,
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -330,12 +312,10 @@ void Application::SetFramebufferSizeCallback(
   m_framebufferSizeCallback = std::move(callback);
 }
 
-// Static callback implementations
 void Application::ErrorCallback(int error, const char *description) {
   std::cerr << "GLFW Error (" << error << "): " << description << std::endl;
 }
 
-// Application.cpp
 void Application::KeyCallback(GLFWwindow *window, int key, int scancode,
                               int action, int mods) {
   Application *app =
@@ -344,33 +324,22 @@ void Application::KeyCallback(GLFWwindow *window, int key, int scancode,
     return;
   }
 
-  // Ensure key is within the bounds of our arrays
   if (key >= 0 && key <= GLFW_KEY_LAST) {
     if (action == GLFW_PRESS) {
-      // If the key was not pressed in the previous frame, then it's "just
-      // pressed" now.
       if (!app->m_keysPressed[key]) {
         app->m_keysJustPressed[key] = true;
       }
-      app->m_keysPressed[key] = true; // Mark as currently pressed
+      app->m_keysPressed[key] = true;
     } else if (action == GLFW_RELEASE) {
-      app->m_keysPressed[key] = false; // Mark as no longer pressed
-      // Optional: You could track m_keysJustReleased[key] = true; here if
-      // needed.
+      app->m_keysPressed[key] = false;
     }
   }
 
-  // Call any user-defined key callback
   if (app->m_keyCallback) {
     app->m_keyCallback(key, scancode, action, mods);
   }
 
-  // Built-in escape key handling (can remain here or be moved to HandleInput if
-  // preferred)
   if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-    // It's generally better to set a flag and check it in the main loop
-    // rather than directly manipulating m_isRunning from a callback,
-    // but for simple escape, this is common.
     app->m_isRunning = false;
   }
 }
@@ -425,30 +394,23 @@ void Application::EmitLineClearParticles(const PlaceResult &result) {
   const float cellSize = cell.GetSize();
   const glm::vec2 gridOffset = cell.GetGridOffsets();
 
-  // For each cleared line, emit a burst of particles
   for (int lineIndex : result.clearedLineIndices) {
-    // Calculate the Y position in screen space
-    // Remember to account for the buffer zone and Y-down coordinates
     float screenY = gridOffset.y +
                     ((lineIndex - Grid::BUFFER_ZONE) * cellSize) +
                     (cellSize / 2.0f);
 
-    int numParticlesPerLine = 40; // Control particle density
+    int numParticlesPerLine = 40;
 
     for (int i = 0; i < numParticlesPerLine; ++i) {
       Particle props;
 
-      // Emit along the whole line
       float screenX =
           gridOffset.x + Random::Float(0.0f, Grid::WIDTH * cellSize);
       props.position = {screenX, screenY};
 
-      // Particles fly up and out
       props.velocity = {Random::Float(-40.0f, 40.0f),
                         Random::Float(-80.0f, -20.0f)};
 
-      // You could even use the color of the cleared blocks!
-      // For now, white is fine.
       props.color = {Random::Float(0.8f, 1.0f), Random::Float(0.8f, 1.0f),
                      Random::Float(0.8f, 1.0f), 1.0f};
       props.size = Random::Float(2.0f, 5.0f);
@@ -467,41 +429,41 @@ void Application::ProcessGameplayInput(double currentTime) {
 
   if (IsKeyJustPressed(GLFW_KEY_SPACE)) {
     PlaceResult result = m_tetrisGame->Drop();
-    TriggerTetrisEffect(result); // Use the unified function
+    TriggerTetrisEffect(result);
   }
 
-  // Handle repeating movement keys
   bool leftPressed = m_keysPressed[GLFW_KEY_A] || m_keysPressed[GLFW_KEY_LEFT];
   bool rightPressed =
       m_keysPressed[GLFW_KEY_D] || m_keysPressed[GLFW_KEY_RIGHT];
-  bool downPressed = m_keysPressed[GLFW_KEY_S] || m_keysPressed[GLFW_KEY_DOWN];
 
-  // Initial press - immediate response
   if (IsKeyJustPressed(GLFW_KEY_A) || IsKeyJustPressed(GLFW_KEY_LEFT)) {
     m_tetrisGame->MoveLeft();
-    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+    m_lastHorizontalMoveTime = currentTime + m_moveRepeatDelay;
   } else if (IsKeyJustPressed(GLFW_KEY_D) || IsKeyJustPressed(GLFW_KEY_RIGHT)) {
     m_tetrisGame->MoveRight();
-    m_lastMoveTime = currentTime + m_moveRepeatDelay;
-  } else if (IsKeyJustPressed(GLFW_KEY_S) || IsKeyJustPressed(GLFW_KEY_DOWN)) {
-    PlaceResult result = m_tetrisGame->MoveDown();
-    TriggerTetrisEffect(result); // Use the unified function
-    m_lastMoveTime = currentTime + m_moveRepeatDelay;
+    m_lastHorizontalMoveTime = currentTime + m_moveRepeatDelay;
   }
-  // Repeat movement if key is held
-  else if (currentTime > m_lastMoveTime) {
-    if (leftPressed) {
+  if (currentTime > m_lastHorizontalMoveTime) {
+    if (leftPressed && !rightPressed) {
       m_tetrisGame->MoveLeft();
-      m_lastMoveTime = currentTime + m_moveRepeatRate;
-    } else if (rightPressed) {
+      m_lastHorizontalMoveTime = currentTime + m_moveRepeatRate;
+    } else if (rightPressed && !leftPressed) {
       m_tetrisGame->MoveRight();
-      m_lastMoveTime = currentTime + m_moveRepeatRate;
-    } else if (downPressed) {
-      PlaceResult result = m_tetrisGame->MoveDown();
-      // --- FIX IS HERE: Use the unified function ---
-      TriggerTetrisEffect(result);
-      m_lastMoveTime = currentTime + m_moveRepeatRate;
+      m_lastHorizontalMoveTime = currentTime + m_moveRepeatRate;
     }
+  }
+  bool downPressed = m_keysPressed[GLFW_KEY_S] || m_keysPressed[GLFW_KEY_DOWN];
+
+  if (IsKeyJustPressed(GLFW_KEY_S) || IsKeyJustPressed(GLFW_KEY_DOWN)) {
+    PlaceResult result = m_tetrisGame->MoveDown();
+    TriggerTetrisEffect(result);
+    m_lastVerticalMoveTime = currentTime + m_moveRepeatDelay;
+  }
+
+  if (downPressed && currentTime > m_lastVerticalMoveTime) {
+    PlaceResult result = m_tetrisGame->MoveDown();
+    TriggerTetrisEffect(result);
+    m_lastVerticalMoveTime = currentTime + m_moveRepeatRate;
   }
 }
 
@@ -513,7 +475,7 @@ void Application::TriggerTetrisEffect(const PlaceResult &result) {
   EmitLineClearParticles(result);
 
   if (result.linesCleared >= 4) {
-    m_screenShakeTimer = 0.3f;      // Shake for 0.3 seconds
-    m_screenShakeIntensity = 10.0f; // Shake by up to 10 pixels
+    m_screenShakeTimer = 0.3f;
+    m_screenShakeIntensity = 10.0f;
   }
 }

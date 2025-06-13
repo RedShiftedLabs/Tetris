@@ -9,7 +9,7 @@ public:
   PieceGenerator();
 
   TetrominoType getNext();
-  TetrominoType peek(int ahead = 0) const; // Look ahead without consuming
+  TetrominoType peek(int ahead = 0) const;
 
 private:
   std::queue<TetrominoType> m_bag;

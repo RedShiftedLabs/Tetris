@@ -10,7 +10,6 @@ void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
     return;
   }
 
-  // Convert grid coordinates to pixel coordinates
   float pixelX = m_gridOffsetX + (gridX * m_cellSize) + (m_cellSize * 0.5f);
   float pixelY = m_gridOffsetY + (gridY * m_cellSize) + (m_cellSize * 0.5f);
 

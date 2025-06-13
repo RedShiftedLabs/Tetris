@@ -13,21 +13,17 @@ public:
 
   Grid();
 
-  // Core grid operations
   void clear();
   bool isEmpty(int x, int y) const;
   int getCell(int x, int y) const;
   void setCell(int x, int y, int value);
 
-  // Line clearing
   std::vector<int> findCompleteLines() const;
   void clearLines(const std::vector<int> &lines);
-  int clearCompleteLines(); // Returns number of lines cleared
+  int clearCompleteLines();
 
-  // Validation
   static bool isValidPosition(int x, int y);
 
-  // Optimized rendering - create static grid once
   void InitializeStaticGrid(Renderer *renderer, float cellSize,
                             const glm::vec2 &gridOffsets = glm::vec2(0.0f));
   void RenderStaticGrid(Renderer *renderer,

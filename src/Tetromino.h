@@ -35,11 +35,9 @@ public:
   static constexpr uint8_t MAX_ROTATIONS = 4;
   static constexpr uint8_t BLOCKS_PER_PIECE = 4;
 
-  // Constructor
   constexpr Tetromino(TetrominoType type, int8_t startX = 0, int8_t startY = 0)
       : m_type(type), m_position(startX, startY), m_rotation(0) {}
 
-  // Core functionality
   void Draw(Renderer *renderer, const TetrisCell &cell) const;
   constexpr void Move(int8_t deltaX, int8_t deltaY) {
     m_position.x += deltaX;
@@ -53,7 +51,6 @@ public:
     m_rotation = clockwise ? ((m_rotation + 1) & 3) : ((m_rotation + 3) & 3);
   }
 
-  // Getters
   constexpr TetrominoType GetType() const { return m_type; }
   constexpr Position GetPosition() const { return m_position; }
   constexpr uint8_t GetRotation() const { return m_rotation; }
@@ -67,7 +64,6 @@ public:
       uint8_t rotation,
       std::array<Position, BLOCKS_PER_PIECE> &positions) const;
 
-  // Static utility functions
   static constexpr TetrisCell::Color GetTetrominoColor(TetrominoType type) {
     constexpr std::array<TetrisCell::Color,
                          static_cast<uint8_t>(TetrominoType::COUNT)>

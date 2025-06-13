@@ -1,46 +1,36 @@
-// src/ParticleSystem.cpp
+// ParticleSystem.cpp
 
 #include "ParticleSystem.h"
-#include "Random.h" // We will create this simple Random helper next!
+#include "Random.h"
 
 ParticleSystem::ParticleSystem(unsigned int maxParticles) {
   m_particlePool.resize(maxParticles);
 }
 
 void ParticleSystem::Update(float deltaTime) {
-  for (auto &particle : m_particlePool) {
-    if (!particle.IsActive()) {
-      continue;
-    }
+  for (size_t i = 0; i < m_activeParticleCount; ++i) {
+    Particle &particle = m_particlePool[i];
 
-    // Check if particle life has ended
-    if (particle.life <= 0.0f) {
-      particle.life = -1.0f; // Mark as inactive
-      continue;
-    }
-
-    // Update particle state
     particle.life -= deltaTime;
+    if (particle.life <= 0.0f) {
+      m_particlePool[i] = m_particlePool[m_activeParticleCount - 1];
+      m_activeParticleCount--;
+      i--;
+      continue;
+    }
+
     particle.position += particle.velocity * deltaTime;
     particle.rotation += particle.angularVelocity * deltaTime;
 
-    // Optional: fade out
     float lifeRatio = particle.life / particle.lifeTime;
     particle.color.a = lifeRatio;
   }
 }
 
 void ParticleSystem::Render(Renderer *renderer) {
-  for (const auto &particle : m_particlePool) {
-    if (!particle.IsActive()) {
-      continue;
-    }
+  for (size_t i = 0; i < m_activeParticleCount; ++i) {
+    const auto &particle = m_particlePool[i];
 
-    // --- THE FIX ---
-    // This now correctly uses the renderer's ACTIVE shader and projection
-    // matrix, which was set by BeginFrame(). We only provide the per-particle
-    // details. Your old renderer->DrawQuad that takes a transform and color is
-    // perfect here.
     glm::mat4 model = glm::mat4(1.0f);
     model = glm::translate(model, glm::vec3(particle.position, 0.0f));
     model = glm::rotate(model, glm::radians(particle.rotation),
@@ -52,18 +42,20 @@ void ParticleSystem::Render(Renderer *renderer) {
 }
 
 void ParticleSystem::Emit(const Particle &particleProperties) {
-  Particle &particle = m_particlePool[m_poolIndex];
+  if (m_activeParticleCount >= m_particlePool.size()) {
+    return;
+  }
+
+  Particle &particle = m_particlePool[m_activeParticleCount];
 
   particle.position = particleProperties.position;
   particle.velocity = particleProperties.velocity;
   particle.color = particleProperties.color;
-  particle.rotation =
-      Random::Float() * 360.0f; // Give it a random start rotation
+  particle.rotation = Random::Float() * 360.0f;
   particle.angularVelocity = particleProperties.angularVelocity;
   particle.size = particleProperties.size;
   particle.life = particleProperties.life;
   particle.lifeTime = particleProperties.life;
 
-  // Move to the next particle in the pool, wrapping around if necessary
-  m_poolIndex = (m_poolIndex + 1) % m_particlePool.size();
+  m_activeParticleCount++;
 }

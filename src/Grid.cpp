@@ -49,16 +49,13 @@ std::vector<int> Grid::findCompleteLines() const {
 }
 
 void Grid::clearLines(const std::vector<int> &lines) {
-  // Clear lines from bottom to top to avoid index shifting issues
   auto sortedLines = lines;
   std::sort(sortedLines.rbegin(), sortedLines.rend());
 
   for (int line : sortedLines) {
-    // Clear the line
     for (int x = 0; x < WIDTH; x++) {
       m_grid[line][x] = CELL_EMPTY;
     }
-    // Drop lines above
     dropLinesAbove(line);
   }
 }
@@ -75,7 +72,6 @@ void Grid::dropLinesAbove(int clearedLine) {
       m_grid[y][x] = m_grid[y - 1][x];
     }
   }
-  // Clear top line
   for (int x = 0; x < WIDTH; x++) {
     m_grid[0][x] = CELL_EMPTY;
   }

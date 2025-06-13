@@ -13,8 +13,8 @@ struct Particle {
   float rotation = 0.0f;
   float angularVelocity = 0.0f;
   float size = 10.0f;
-  float life = 0.0f; // Remaining life of the particle. If < 0, it's inactive.
-  float lifeTime = 1.0f; // Total life of the particle
+  float life = 0.0f;
+  float lifeTime = 1.0f;
 
   bool IsActive() const { return life > 0.0f; }
 };
@@ -26,10 +26,9 @@ public:
   void Update(float deltaTime);
   void Render(Renderer *renderer);
 
-  // Emits a new particle from the pool.
   void Emit(const Particle &particleProperties);
 
 private:
   std::vector<Particle> m_particlePool;
-  unsigned int m_poolIndex = 0; // The index of the next particle to use
+  size_t m_activeParticleCount = 0;
 };

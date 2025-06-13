@@ -13,19 +13,17 @@ struct PlaceResult {
 class TetrisGame {
 public:
   TetrisGame();
+  ~TetrisGame();
 
-  // Core game operations
   PlaceResult Update(float deltaTime);
   void Render(Renderer *renderer);
 
-  // Input handling
   void MoveLeft();
   void MoveRight();
   PlaceResult MoveDown();
   void Rotate(bool clockwise = true);
-  PlaceResult Drop(); // Hard drop
+  PlaceResult Drop();
 
-  // Game state
   void Reset();
   bool IsGameOver() const { return m_gameOver; }
   int GetScore() const { return m_score; }
@@ -38,26 +36,21 @@ public:
   const TetrisCell &GetCell() const { return m_cell; }
 
 private:
-  // Core components
   Grid m_grid;
   TetrisCell m_cell;
   Tetromino m_currentPiece;
   Tetromino m_nextPiece;
 
-  // Game state
   bool m_gameOver;
   int m_score;
   int m_level;
   int m_totalLinesCleared;
 
-  // Timing
   float m_fallTimer;
-  float m_fallSpeed; // Time between automatic falls
+  float m_fallSpeed;
 
-  // Piece generation
   PieceGenerator m_pieceGenerator;
 
-  // Helper methods
   bool CanPlacePiece(const Tetromino &piece) const;
   bool CanPlacePieceAt(const Tetromino &piece, int8_t x, int8_t y,
                        uint8_t rotation) const;
@@ -68,9 +61,11 @@ private:
   void UpdateLevel();
   static float GetFallSpeedForLevel(int level);
 
-  // Wall kick system
   bool TryRotateWithWallKick(bool clockwise);
 
-  // Ghost piece (preview where piece will land)
   Tetromino GetGhostPiece() const;
+  GLuint m_gridVAO = 0;
+  GLuint m_gridVBO = 0;
+  uint32_t m_gridVertexCount = 0;
+  void RebuildGridMesh();
 };

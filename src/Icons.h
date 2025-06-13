@@ -1,9 +1,5 @@
 #pragma once
 
-// Cross-platform icon definitions for FontAwesome
-// Modern compilers and source files saved as UTF-8 handle this correctly.
-
-// FontAwesome 5/6 Free Solid Icons
 #define ICON_FA_TROPHY "\uf091"
 #define ICON_FA_LAYER_GROUP "\uf5fd"
 #define ICON_FA_BARS "\uf0c9"

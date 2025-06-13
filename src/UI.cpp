@@ -86,6 +86,8 @@ void UI::Render(Renderer *renderer, const TetrisGame &game,
   }
 }
 
+void UI::Reset() { m_anim = AnimationState{}; }
+
 void UI::RenderStatsPanel(Renderer *renderer, const TetrisGame &game,
                           const glm::mat4 &projection) {
   RenderPanel(renderer, m_layout->statsPanel, projection);
@@ -141,13 +143,14 @@ void UI::RenderStatsPanel(Renderer *renderer, const TetrisGame &game,
   glm::vec2 progressPos(iconX, currentY - 8.0f);
   glm::vec2 progressSize(m_layout->statsPanel.size.x - (2 * padding), 6.0f);
   RenderProgressBar(renderer, progressPos, progressSize, progress,
-                    m_theme.accentColor, projection);
+                    m_theme.accentColor, m_theme.borderColor, projection);
 }
 
 void UI::RenderNextPiecePanel(Renderer *renderer, const TetrisGame &game,
                               const glm::mat4 &projection) {
   RenderPanel(renderer, m_layout->nextPiecePanel, projection);
 
+  // Render title text
   const float padding = m_theme.padding;
   float titleY = m_layout->nextPiecePanel.position.y +
                  m_layout->nextPiecePanel.size.y - padding - 20.0f;
@@ -155,21 +158,16 @@ void UI::RenderNextPiecePanel(Renderer *renderer, const TetrisGame &game,
   m_textRenderer->RenderText("Default", projection, "NEXT", titleX, titleY,
                              1.0f, m_theme.secondaryText);
 
+  // Prepare piece data
   Tetromino nextPiece = game.GetNextPiece();
-  const TetrisCell &cell = game.GetCell();
   auto color = TetrisCell::GetColor(nextPiece.GetColor());
-  const float blockSize = cell.GetSize() * 0.8f;
+  const float blockSize = game.GetCell().GetSize() * 0.8f;
 
   Tetromino previewPiece(nextPiece.GetType(), 0, 0);
-  //
-  // --- THIS IS THE FIX ---
-  // Change the type from `glm::ivec2` to `Position` to match the function
-  // signature. The `BLOCKS_PER_PIECE` constant is likely available via
-  // `Tetromino.h`.
-  //
   std::array<Position, Tetromino::BLOCKS_PER_PIECE> localPositions;
   previewPiece.FillBlockPositions(localPositions);
 
+  // Calculate piece bounds for centering
   float minX = 5;
   float maxX = -5;
   float minY = 5;
@@ -182,18 +180,44 @@ void UI::RenderNextPiecePanel(Renderer *renderer, const TetrisGame &game,
   }
   float pieceWidthInBlocks = maxX - minX + 1;
   float pieceHeightInBlocks = maxY - minY + 1;
+
   glm::vec2 panelCenter =
       m_layout->nextPiecePanel.position + m_layout->nextPiecePanel.size * 0.5f;
-  panelCenter.y -= 10.0f;
+
+  panelCenter.y -= 25.0f;
+
   float centeringOriginX =
       panelCenter.x - (pieceWidthInBlocks * blockSize / 2.0f);
   float centeringOriginY =
       panelCenter.y + (pieceHeightInBlocks * blockSize / 2.0f);
 
   for (const auto &localPos : localPositions) {
-    float drawX = centeringOriginX + (((float)localPos.x - minX) * blockSize);
-    float drawY = centeringOriginY - (((float)localPos.y - minY) * blockSize);
-    TetrisCell::DrawAtPixel(renderer, drawX, drawY, blockSize, color);
+    float mainSize = blockSize * 0.9f;
+    glm::vec2 drawPos = {
+        centeringOriginX + (((float)localPos.x - minX) * blockSize),
+        centeringOriginY - (((float)localPos.y - minY) * blockSize) -
+            (mainSize * 0.5f)};
+
+    renderer->DrawQuad(drawPos, {mainSize, mainSize}, color, projection);
+
+    float highlightSize = mainSize / 7.0f;
+    float alpha = color.a * 2.0f;
+    glm::vec4 highlightColor = glm::vec4(1.0f, 1.0f, 1.0f, alpha);
+
+    glm::vec2 blockCenter = drawPos + glm::vec2(mainSize * 0.5f);
+
+    renderer->DrawQuad(blockCenter - glm::vec2(highlightSize * 3.5f),
+                       {highlightSize, highlightSize}, highlightColor,
+                       projection);
+    renderer->DrawQuad(
+        blockCenter - glm::vec2(highlightSize * 2.5f, highlightSize * 2.5f),
+        {highlightSize, highlightSize}, highlightColor, projection);
+    renderer->DrawQuad(
+        blockCenter - glm::vec2(highlightSize * 2.5f, highlightSize * 1.5f),
+        {highlightSize, highlightSize}, highlightColor, projection);
+    renderer->DrawQuad(
+        blockCenter - glm::vec2(highlightSize * 1.5f, highlightSize * 2.5f),
+        {highlightSize, highlightSize}, highlightColor, projection);
   }
 }
 
@@ -308,15 +332,14 @@ float UI::EaseInOutCubic(float t) {
                   : 1.0f - (pow((-2.0f * t) + 2.0f, 3.0f) / 2.0f);
 }
 
-// Utility
 glm::vec4 UI::LerpColor(const glm::vec4 &a, const glm::vec4 &b, float t) {
   return a + t * (b - a);
 }
 UI::Layout::Layout(float screenWidth, float screenHeight)
     : statsPanel({20.0f, screenHeight - 200.0f}, {180.0f, 180.0f},
                  {0.12f, 0.12f, 0.18f, 0.9f}),
-      nextPiecePanel({screenWidth - 160.0f, screenHeight - 140.0f},
-                     {140.0f, 120.0f}, {0.12f, 0.12f, 0.18f, 0.9f}),
+      nextPiecePanel({screenWidth - 160.0f, screenHeight - 170.0f},
+                     {140.0f, 150.0f}, {0.12f, 0.12f, 0.18f, 0.9f}),
       gameOverPanel(
           {(screenWidth * 0.5f) - 200.0f, (screenHeight * 0.5f) - 100.0f},
           {400.0f, 200.0f}, {0.1f, 0.1f, 0.15f, 0.95f}),
@@ -325,14 +348,21 @@ UI::Layout::Layout(float screenWidth, float screenHeight)
 
 void UI::Layout::Update(float screenWidth, float screenHeight) {
   statsPanel.position = {20.0f, screenHeight - 200.0f};
-  nextPiecePanel.position = {screenWidth - 160.0f, screenHeight - 140.0f};
+  statsPanel.size = {180.0f, 180.0f};
+
+  nextPiecePanel.position = {screenWidth - 160.0f, screenHeight - 170.0f};
+  nextPiecePanel.size = {140.0f, 150.0f};
+
   gameOverPanel.position = {(screenWidth * 0.5f) - 200.0f,
                             (screenHeight * 0.5f) - 100.0f};
+  gameOverPanel.size = {400.0f, 200.0f};
+
   controlsPanel.position = {20.0f, 20.0f};
+  controlsPanel.size = {180.0f, 160.0f};
 }
 
 void UI::RenderPanel(Renderer *renderer, const UIPanel &panel,
-                     const glm::mat4 &projection) {
+                     const glm::mat4 &projection) const {
   if (!panel.visible) {
     return;
   }
@@ -343,14 +373,14 @@ void UI::RenderPanel(Renderer *renderer, const UIPanel &panel,
 
 void UI::RenderProgressBar(Renderer *renderer, const glm::vec2 &pos,
                            const glm::vec2 &size, float progress,
-                           const glm::vec4 &color,
+                           const glm::vec4 &color, const glm::vec4 &borderColor,
                            const glm::mat4 &projection) {
   progress = std::max(0.0f, std::min(progress, 1.0f));
   const float cornerRadius = size.y / 2.0f;
   glm::vec4 bgColor = color * 0.3f;
   bgColor.a = color.a;
   renderer->DrawRoundedPanel(pos, size, bgColor, cornerRadius, 1.0f,
-                             m_theme.borderColor, projection);
+                             borderColor, projection);
 
   if (progress > 0.0f) {
     glm::vec2 fillSize = {size.x * progress, size.y};

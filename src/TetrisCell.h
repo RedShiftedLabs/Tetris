@@ -17,26 +17,21 @@ public:
     Count
   };
 
-  // Constructor
   TetrisCell(float size = 30.0f);
 
-  // Draw at grid coordinates
   void DrawAt(Renderer *renderer, int gridX, int gridY,
               const glm::vec4 &color = DefaultColor()) const;
 
-  // Draw at pixel coordinates
   static void DrawAtPixel(Renderer *renderer, float pixelX, float pixelY,
                           float cellSize,
                           const glm::vec4 &color = DefaultColor());
 
-  // Setters
   void SetSize(float size) { m_cellSize = size; }
   void SetGridOffset(float offsetX, float offsetY) {
     m_gridOffsetX = offsetX;
     m_gridOffsetY = offsetY;
   }
 
-  // Getters
   float GetSize() const { return m_cellSize; }
 
   static constexpr glm::vec4 GetColor(Color color) {

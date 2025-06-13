@@ -1,6 +1,42 @@
 #include "Renderer.h"
 #include <iostream>
 
+static const char *basicVertexShader = R"(
+    #version 410 core
+    layout (location = 0) in vec3 aPosition;
+    layout (location = 1) in vec4 aColor; // Now ALWAYS accept a color attribute
+
+    out vec4 v_Color; // Always pass color to fragment shader
+
+    uniform mat4 uProjection;
+    uniform mat4 uView;
+    uniform mat4 uModel;
+
+    void main() {
+        gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+        v_Color = aColor; // Pass the vertex color through
+    }
+)";
+
+static const char *basicFragmentShader = R"(
+    #version 410 core
+    in vec4 v_Color; // The color from the vertex
+    out vec4 color;
+    
+    uniform vec4 uObjectColor; // A uniform for overriding vertex color
+    uniform bool uUseUniformColor; // A flag to control which color to use
+
+    void main() {
+        if (uUseUniformColor) {
+            // Used for objects like the active piece that have one solid color
+            color = uObjectColor;
+        } else {
+            // Used for objects like the batched grid with per-vertex colors
+            color = v_Color;
+        }
+    }
+)";
+
 static const char *uiShapeVertexShader = R"(
     #version 410 core
     layout (location = 0) in vec3 aPosition;
@@ -61,32 +97,6 @@ static const char *uiShapeFragmentShader = R"(
     }
 )";
 
-static const char *basicVertexShader = R"(
-    #version 410 core
-
-    layout (location = 0) in vec3 aPosition;
-
-    uniform mat4 uProjection;
-    uniform mat4 uView;
-    uniform mat4 uModel;
-
-    void main() {
-        gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
-    }
-)";
-
-static const char *basicFragmentShader = R"(
-    #version 410 core
-
-    uniform vec4 uObjectColor;
-
-    out vec4 color;
-
-    void main() {
-        color = uObjectColor;
-    }
-)";
-
 Renderer::Renderer() : m_data(std::make_unique<RenderData>()) {
   m_data->isFrameActive = false;
   m_data->batchActive = false;
@@ -141,34 +151,30 @@ void Renderer::Shutdown() {
 }
 
 bool Renderer::CreateShaders() {
-  // Load the first shader
   m_data->basicShader = std::make_unique<Shader>();
   if (!m_data->basicShader->LoadFromSource(basicVertexShader,
                                            basicFragmentShader)) {
     std::cerr << "Failed to create Basic shader\n";
-    return false; // Exit if the first one fails
+    return false;
   }
 
-  // Load the second shader
   m_data->uiShapeShader = std::make_unique<Shader>();
   if (!m_data->uiShapeShader->LoadFromSource(uiShapeVertexShader,
                                              uiShapeFragmentShader)) {
     std::cerr << "Failed to create UI Shape shader\n";
-    return false; // Exit if the second one fails
+    return false;
   }
 
-  // If we reach this point, both shaders were loaded successfully.
   return true;
 }
 
 void Renderer::CreateQuadMesh() {
-  // Static quad vertices - only positions, unit quad from -0.5 to 0.5
   float quadVertices[] = {
-      // positions
-      -0.5f, -0.5f, 0.0f, // bottom-left
-      0.5f,  -0.5f, 0.0f, // bottom-right
-      0.5f,  0.5f,  0.0f, // top-right
-      -0.5f, 0.5f,  0.0f  // top-left
+      // positions        // colors
+      -0.5f, -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, // bottom-left
+      0.5f,  -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, // bottom-right
+      0.5f,  0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f, // top-right
+      -0.5f, 0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f  // top-left
   };
 
   uint32_t quadIndices[] = {0, 1, 2, 2, 3, 0};
@@ -187,9 +193,14 @@ void Renderer::CreateQuadMesh() {
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(quadIndices), quadIndices,
                GL_STATIC_DRAW);
 
-  // Position attribute only
-  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+  const int stride = 7 * sizeof(float);
+
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
   glEnableVertexAttribArray(0);
+
+  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride,
+                        (void *)(3 * sizeof(float)));
+  glEnableVertexAttribArray(1);
 
   glBindVertexArray(0);
 }
@@ -201,7 +212,6 @@ void Renderer::CreateLineMesh() {
   glBindVertexArray(m_data->lineVAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_data->lineVBO);
 
-  // Position attribute only for lines too
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(0);
 
@@ -215,7 +225,6 @@ void Renderer::CreateBatchMesh() {
   glBindVertexArray(m_data->batchVAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_data->batchVBO);
 
-  // Position attribute
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(0);
 
@@ -242,24 +251,27 @@ void Renderer::EndFrame() {
 }
 
 void Renderer::DrawQuad(const glm::vec3 &position, const glm::vec2 &size,
-                        const glm::vec4 &color) {
+                        const glm::vec4 &color, bool useUniformColor) {
   glm::mat4 model = glm::mat4(1.0f);
   model = glm::translate(model, position);
   model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
-
-  DrawQuad(model, color);
+  DrawQuad(model, color, useUniformColor);
 }
 
-void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color) {
+void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color,
+                        bool useUniformColor) {
+  m_data->basicShader->Use();
+  m_data->basicShader->SetMat4("uProjection", m_data->projectionMatrix);
+  m_data->basicShader->SetMat4("uView", m_data->viewMatrix);
+
   if (!m_data->isFrameActive || !m_data->basicShader) {
     return;
   }
 
-  // Set uniforms - no vertex data recreation needed!
   m_data->basicShader->SetMat4("uModel", transform);
   m_data->basicShader->SetVec4("uObjectColor", color);
+  m_data->basicShader->SetBool("uUseUniformColor", useUniformColor);
 
-  // Draw using pre-created static geometry
   glBindVertexArray(m_data->quadVAO);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   glBindVertexArray(0);
@@ -274,11 +286,9 @@ void Renderer::DrawQuad(const glm::vec2 &position, const glm::vec2 &size,
   m_data->basicShader->Use();
   m_data->basicShader->SetMat4("uProjection", projection);
 
-  // Calculate center of quad for translation
   glm::vec3 centerPos = glm::vec3(position.x + (size.x * 0.5f),
                                   position.y + (size.y * 0.5f), 0.0f);
 
-  // Create model matrix for this specific quad
   glm::mat4 model = glm::mat4(1.0f);
   model = glm::translate(model, centerPos);
   model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
@@ -286,7 +296,6 @@ void Renderer::DrawQuad(const glm::vec2 &position, const glm::vec2 &size,
   m_data->basicShader->SetMat4("uModel", model);
   m_data->basicShader->SetVec4("uObjectColor", color);
 
-  // Draw using the pre-created unit quad geometry
   glBindVertexArray(m_data->quadVAO);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   glBindVertexArray(0);
@@ -303,17 +312,14 @@ void Renderer::DrawRoundedPanel(const glm::vec2 &position,
 
   m_data->uiShapeShader->Use();
 
-  // Set projection
   m_data->uiShapeShader->SetMat4("uProjection", projection);
 
-  // Set uniforms for the fragment shader
   m_data->uiShapeShader->SetVec4("u_color", color);
   m_data->uiShapeShader->SetVec2("u_size", size);
   m_data->uiShapeShader->SetFloat("u_cornerRadius", cornerRadius);
   m_data->uiShapeShader->SetFloat("u_borderWidth", borderWidth);
   m_data->uiShapeShader->SetVec4("u_borderColor", borderColor);
 
-  // Calculate model matrix (same as before)
   glm::vec3 centerPos = glm::vec3(position.x + (size.x * 0.5f),
                                   position.y + (size.y * 0.5f), 0.0f);
   glm::mat4 model = glm::mat4(1.0f);
@@ -321,7 +327,6 @@ void Renderer::DrawRoundedPanel(const glm::vec2 &position,
   model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
   m_data->uiShapeShader->SetMat4("uModel", model);
 
-  // Draw the same unit quad geometry as before
   glBindVertexArray(m_data->quadVAO);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   glBindVertexArray(0);
@@ -333,7 +338,6 @@ void Renderer::DrawLine(const glm::vec3 &start, const glm::vec3 &end,
     return;
   }
 
-  // Lines still need dynamic data, but only positions
   float lineVertices[] = {start.x, start.y, start.z, end.x, end.y, end.z};
 
   glBindVertexArray(m_data->lineVAO);
