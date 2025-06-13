@@ -13,6 +13,41 @@ bool Grid::isEmpty(int x, int y) const {
   return isValidPosition(x, y) && m_grid[y][x] == CELL_EMPTY;
 }
 
+PlaceResult Grid::clearCompleteLines() {
+  PlaceResult result;
+  std::array<std::array<int, WIDTH>, ACTUAL_HEIGHT> newGrid;
+  for (auto &row : newGrid) {
+    row.fill(CELL_EMPTY);
+  }
+
+  int writeRow = ACTUAL_HEIGHT - 1;
+  for (int readRow = ACTUAL_HEIGHT - 1; readRow >= 0; --readRow) {
+    bool isComplete = true;
+    for (int x = 0; x < WIDTH; ++x) {
+      if (m_grid[readRow][x] == CELL_EMPTY) {
+        isComplete = false;
+        break;
+      }
+    }
+
+    if (isComplete) {
+      result.clearedLineIndices.push_back(readRow);
+    } else {
+      newGrid[writeRow] = m_grid[readRow];
+      writeRow--;
+    }
+  }
+
+  if (!result.clearedLineIndices.empty()) {
+    result.linesCleared = static_cast<int>(result.clearedLineIndices.size());
+    m_grid = newGrid;
+  }
+
+  std::sort(result.clearedLineIndices.begin(), result.clearedLineIndices.end());
+
+  return result;
+}
+
 int Grid::getCell(int x, int y) const {
   if (!isValidPosition(x, y)) {
     return -1;
@@ -28,53 +63,6 @@ void Grid::setCell(int x, int y, int value) {
 
 bool Grid::isValidPosition(int x, int y) {
   return x >= 0 && x < WIDTH && y >= 0 && y < ACTUAL_HEIGHT;
-}
-
-std::vector<int> Grid::findCompleteLines() const {
-  std::vector<int> completeLines;
-
-  for (int y = 0; y < ACTUAL_HEIGHT; y++) {
-    bool isComplete = true;
-    for (int x = 0; x < WIDTH; x++) {
-      if (m_grid[y][x] == CELL_EMPTY) {
-        isComplete = false;
-        break;
-      }
-    }
-    if (isComplete) {
-      completeLines.push_back(y);
-    }
-  }
-  return completeLines;
-}
-
-void Grid::clearLines(const std::vector<int> &lines) {
-  auto sortedLines = lines;
-  std::sort(sortedLines.rbegin(), sortedLines.rend());
-
-  for (int line : sortedLines) {
-    for (int x = 0; x < WIDTH; x++) {
-      m_grid[line][x] = CELL_EMPTY;
-    }
-    dropLinesAbove(line);
-  }
-}
-
-int Grid::clearCompleteLines() {
-  auto completeLines = findCompleteLines();
-  clearLines(completeLines);
-  return static_cast<int>(completeLines.size());
-}
-
-void Grid::dropLinesAbove(int clearedLine) {
-  for (int y = clearedLine; y > 0; y--) {
-    for (int x = 0; x < WIDTH; x++) {
-      m_grid[y][x] = m_grid[y - 1][x];
-    }
-  }
-  for (int x = 0; x < WIDTH; x++) {
-    m_grid[0][x] = CELL_EMPTY;
-  }
 }
 
 void Grid::InitializeStaticGrid(Renderer *renderer, float cellSize,

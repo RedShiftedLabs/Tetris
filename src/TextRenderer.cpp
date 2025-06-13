@@ -279,11 +279,6 @@ glm::vec2 TextRenderer::MeasureText(const std::string &fontName,
   return {totalWidth, maxHeight};
 }
 
-glm::vec2 TextRenderer::MeasureIcon(const std::string &iconCode,
-                                    float scale) const {
-  return MeasureText("FontAwesome", iconCode, scale);
-}
-
 uint32_t TextRenderer::DecodeUTF8(std::string::const_iterator &it,
                                   const std::string::const_iterator &end) {
   if (it == end) {

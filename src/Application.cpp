@@ -136,18 +136,17 @@ void Application::Update() {
   glfwPollEvents();
   UpdateWindowSize();
 
-  HandleInput();
-
   if (m_tetrisGame && !m_tetrisGame->IsGameOver()) {
     PlaceResult result = m_tetrisGame->Update(static_cast<float>(m_deltaTime));
     TriggerTetrisEffect(result);
   }
 
+  HandleInput();
+
   if (m_ui) {
     m_ui->Update(static_cast<float>(m_deltaTime));
   }
 
-  // Update the screen shake timer
   if (m_screenShakeTimer > 0.0f) {
     m_screenShakeTimer -= static_cast<float>(m_deltaTime);
     m_screenShakeIntensity =
@@ -292,38 +291,20 @@ void Application::SetVSync(bool enabled) {
   }
 }
 
-void Application::SetKeyCallback(
-    std::function<void(int, int, int, int)> callback) {
-  m_keyCallback = std::move(callback);
-}
-
-void Application::SetMouseButtonCallback(
-    std::function<void(int, int, int)> callback) {
-  m_mouseButtonCallback = std::move(callback);
-}
-
-void Application::SetCursorPosCallback(
-    std::function<void(double, double)> callback) {
-  m_cursorPosCallback = std::move(callback);
-}
-
-void Application::SetFramebufferSizeCallback(
-    std::function<void(int, int)> callback) {
-  m_framebufferSizeCallback = std::move(callback);
-}
-
 void Application::ErrorCallback(int error, const char *description) {
   std::cerr << "GLFW Error (" << error << "): " << description << std::endl;
 }
 
-void Application::KeyCallback(GLFWwindow *window, int key, int scancode,
-                              int action, int mods) {
+void Application::KeyCallback(GLFWwindow *window, int key,
+                              [[maybe_unused]] int scancode, int action,
+                              [[maybe_unused]] int mods) {
   Application *app =
       static_cast<Application *>(glfwGetWindowUserPointer(window));
   if (app == nullptr) {
     return;
   }
 
+  // This is the only part that was ever used
   if (key >= 0 && key <= GLFW_KEY_LAST) {
     if (action == GLFW_PRESS) {
       if (!app->m_keysPressed[key]) {
@@ -333,10 +314,6 @@ void Application::KeyCallback(GLFWwindow *window, int key, int scancode,
     } else if (action == GLFW_RELEASE) {
       app->m_keysPressed[key] = false;
     }
-  }
-
-  if (app->m_keyCallback) {
-    app->m_keyCallback(key, scancode, action, mods);
   }
 
   if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
@@ -350,31 +327,23 @@ void Application::ResetInputFrameState() {
   }
 }
 
-void Application::MouseButtonCallback(GLFWwindow *window, int button,
-                                      int action, int mods) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if ((app != nullptr) && app->m_mouseButtonCallback) {
-    app->m_mouseButtonCallback(button, action, mods);
-  }
+void Application::MouseButtonCallback([[maybe_unused]] GLFWwindow *window,
+                                      [[maybe_unused]] int button,
+                                      [[maybe_unused]] int action,
+                                      [[maybe_unused]] int mods) {
+  //
 }
 
-void Application::CursorPosCallback(GLFWwindow *window, double xpos,
-                                    double ypos) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if ((app != nullptr) && app->m_cursorPosCallback) {
-    app->m_cursorPosCallback(xpos, ypos);
-  }
+void Application::CursorPosCallback([[maybe_unused]] GLFWwindow *window,
+                                    [[maybe_unused]] double xpos,
+                                    [[maybe_unused]] double ypos) {
+  //
 }
 
-void Application::FramebufferSizeCallback(GLFWwindow *window, int width,
-                                          int height) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if ((app != nullptr) && app->m_framebufferSizeCallback) {
-    app->m_framebufferSizeCallback(width, height);
-  }
+void Application::FramebufferSizeCallback([[maybe_unused]] GLFWwindow *window,
+                                          [[maybe_unused]] int width,
+                                          [[maybe_unused]] int height) {
+  //
 }
 
 void Application::WindowCloseCallback(GLFWwindow *window) {

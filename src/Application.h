@@ -5,7 +5,6 @@
 #include "TetrisGame.h"
 #include "UI.h"
 #include <GLFW/glfw3.h>
-#include <functional>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
@@ -15,8 +14,8 @@ class Application {
 public:
   static constexpr int DEFAULT_WIDTH = 400;
   static constexpr int DEFAULT_HEIGHT = 600;
-  static constexpr int MIN_WIDTH = 300;
-  static constexpr int MIN_HEIGHT = 450;
+  static constexpr int MIN_WIDTH = 260;
+  static constexpr int MIN_HEIGHT = 560;
 
   Application();
   ~Application();
@@ -35,12 +34,6 @@ public:
   // Configuration
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
-
-  // Callback setters
-  void SetKeyCallback(std::function<void(int, int, int, int)> callback);
-  void SetMouseButtonCallback(std::function<void(int, int, int)> callback);
-  void SetCursorPosCallback(std::function<void(double, double)> callback);
-  void SetFramebufferSizeCallback(std::function<void(int, int)> callback);
 
 private:
   // Core components
@@ -82,12 +75,6 @@ private:
   float m_screenShakeTimer;
   float m_screenShakeIntensity;
   void TriggerTetrisEffect(const PlaceResult &result);
-
-  // User callbacks
-  std::function<void(int, int, int, int)> m_keyCallback;
-  std::function<void(int, int, int)> m_mouseButtonCallback;
-  std::function<void(double, double)> m_cursorPosCallback;
-  std::function<void(int, int)> m_framebufferSizeCallback;
 
   // Initialization
   void InitializeGLFW();

@@ -3,6 +3,11 @@
 #include <array>
 #include <vector>
 
+struct PlaceResult {
+  int linesCleared = 0;
+  std::vector<int> clearedLineIndices;
+};
+
 class Grid {
 public:
   static constexpr int WIDTH = 10;
@@ -18,9 +23,7 @@ public:
   int getCell(int x, int y) const;
   void setCell(int x, int y, int value);
 
-  std::vector<int> findCompleteLines() const;
-  void clearLines(const std::vector<int> &lines);
-  int clearCompleteLines();
+  PlaceResult clearCompleteLines();
 
   static bool isValidPosition(int x, int y);
 
@@ -35,6 +38,4 @@ private:
   std::array<std::array<int, WIDTH>, ACTUAL_HEIGHT> m_grid;
   uint32_t m_staticGridId;
   bool m_hasStaticGrid;
-
-  void dropLinesAbove(int clearedLine);
 };

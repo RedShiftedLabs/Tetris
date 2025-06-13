@@ -45,7 +45,6 @@ public:
 
   glm::vec2 MeasureText(const std::string &fontName, const std::string &text,
                         float scale) const;
-  glm::vec2 MeasureIcon(const std::string &iconCode, float scale) const;
 
   bool HasFont(const std::string &fontName) const;
   std::vector<std::string> GetAvailableFonts() const;

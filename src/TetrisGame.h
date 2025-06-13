@@ -5,11 +5,6 @@
 #include "TetrisCell.h"
 #include "Tetromino.h"
 
-struct PlaceResult {
-  int linesCleared = 0;
-  std::vector<int> clearedLineIndices;
-};
-
 class TetrisGame {
 public:
   TetrisGame();

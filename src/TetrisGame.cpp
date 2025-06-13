@@ -160,16 +160,12 @@ PlaceResult TetrisGame::PlacePiece(const Tetromino &piece) {
     }
   }
 
-  PlaceResult result;
-
   if (m_gameOver) {
-    return result;
+    return {};
   }
 
-  result.clearedLineIndices = m_grid.findCompleteLines();
-  if (!result.clearedLineIndices.empty()) {
-    result.linesCleared = static_cast<int>(result.clearedLineIndices.size());
-    m_grid.clearLines(result.clearedLineIndices);
+  PlaceResult result = m_grid.clearCompleteLines();
+  if (result.linesCleared > 0) {
     m_totalLinesCleared += result.linesCleared;
     CalculateScore(result.linesCleared);
     UpdateLevel();
