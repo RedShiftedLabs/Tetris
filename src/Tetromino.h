@@ -36,7 +36,7 @@ public:
   static constexpr uint8_t BLOCKS_PER_PIECE = 4;
 
   constexpr Tetromino(TetrominoType type, int8_t startX = 0, int8_t startY = 0)
-      : m_type(type), m_position(startX, startY), m_rotation(0) {}
+      : m_type(type), m_rotation(0), m_position(startX, startY) {}
 
   void Draw(Renderer *renderer, const TetrisCell &cell) const;
   constexpr void Move(int8_t deltaX, int8_t deltaY) {
