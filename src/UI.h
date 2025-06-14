@@ -54,6 +54,7 @@ public:
   void Reset();
 
   UIPanel GetGameOverPanelLayout() const;
+  UIPanel GetHoldPiecePanelLayout() const;
 
 private:
   UITheme m_theme;

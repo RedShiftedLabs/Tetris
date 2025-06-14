@@ -31,6 +31,8 @@ private:
   int m_selectedPauseButton = 0;
   std::vector<Button> m_gameOverButtons;
   int m_selectedGameOverButton = 0;
+  std::vector<Button> m_hudButtons;
+  int m_selectedHudButton = -1; // -1 for no selection
 
   double m_horizontalMoveTimer = 0.0;
   double m_verticalMoveTimer = 0.0;
@@ -45,11 +47,13 @@ private:
   void ResumeGame();
 
   void HandlePlayingInput(Application *app);
-  void HandleMenuInput(Application *app, std::vector<Button> &buttons,
-                       int &selectedButton);
+  static void HandleMenuInput(Application *app, std::vector<Button> &buttons,
+                              int &selectedButton);
+  void HandleHudInput(Application *app);
 
   void SetupPauseUI();
   void SetupGameOverUI();
+  void SetupHudUI();
 
   void RenderGetReadyOverlay(TextRenderer *textRenderer,
                              const glm::mat4 &projection);
@@ -57,6 +61,8 @@ private:
                           const glm::mat4 &projection);
   void RenderGameOverButtons(Renderer *renderer, TextRenderer *textRenderer,
                              const glm::mat4 &projection);
+  void RenderHudButtons(Renderer *renderer, TextRenderer *textRenderer,
+                        const glm::mat4 &projection);
 
   void TriggerTetrisEffect(const PlaceResult &result);
   void EmitLineClearParticles(const PlaceResult &result);

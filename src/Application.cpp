@@ -42,6 +42,46 @@ Application::~Application() { Shutdown(); }
 
 void Application::Quit() { m_isRunning = false; }
 
+void Application::LoadFonts() {
+  std::cout << "Loading fonts..." << std::endl;
+
+  // Default UI Font (JetBrains Mono)
+  m_textRenderer->LoadFont("Default", FontWeight::REGULAR,
+                           "data/fonts/JetBrainsMono-SemiBold.ttf",
+                           FontType::REGULAR, 20);
+  // Using SpaceMono-Bold as the bold variant for our default font
+  m_textRenderer->LoadFont("Default", FontWeight::BOLD,
+                           "data/fonts/SpaceMono-Bold.ttf", FontType::REGULAR,
+                           20);
+
+  // Title Font (Bungee)
+  m_textRenderer->LoadFont("Title", FontWeight::REGULAR,
+                           "data/fonts/Bungee-Regular.ttf", FontType::REGULAR,
+                           64);
+
+  // Secondary Title / Heading Font (Russo One)
+  m_textRenderer->LoadFont("Heading", FontWeight::REGULAR,
+                           "data/fonts/RussoOne-Regular.ttf", FontType::REGULAR,
+                           32);
+
+  // Pixel-style Font (Press Start 2P)
+  m_textRenderer->LoadFont("Pixel", FontWeight::REGULAR,
+                           "data/fonts/PressStart2P-Regular.ttf",
+                           FontType::REGULAR, 16);
+
+  // Arcade-style Font (Arcade Classic)
+  m_textRenderer->LoadFont("Arcade", FontWeight::REGULAR,
+                           "data/fonts/Arcade Classic.ttf", FontType::REGULAR,
+                           28);
+
+  // Icon Font (Font Awesome)
+  m_textRenderer->LoadFont("FontAwesome", FontWeight::REGULAR,
+                           "data/fonts/fontawesome/fa-solid-900.ttf",
+                           FontType::ICON, 18);
+
+  m_textRenderer->BuildAtlas();
+}
+
 bool Application::Initialize() {
   try {
     InitializeGLFW();
@@ -57,18 +97,7 @@ bool Application::Initialize() {
     m_textRenderer = std::make_unique<TextRenderer>();
     m_textRenderer->Initialize();
 
-    std::cout << "Loading fonts..." << std::endl;
-    m_textRenderer->LoadFont("Default", "data/fonts/JetBrainsMono-SemiBold.ttf",
-                             FontType::REGULAR, 20);
-    m_textRenderer->LoadFont("TitleLarge",
-                             "data/fonts/JetBrainsMono-SemiBold.ttf",
-                             FontType::REGULAR, 64);
-    m_textRenderer->LoadFont("Title", "data/fonts/JetBrainsMono-SemiBold.ttf",
-                             FontType::REGULAR, 32);
-    m_textRenderer->LoadFont("FontAwesome",
-                             "data/fonts/fontawesome/fa-solid-900.ttf",
-                             FontType::ICON, 18);
-    m_textRenderer->BuildAtlas();
+    LoadFonts(); // Centralized font loading
 
     SetupExitPrompt();
 

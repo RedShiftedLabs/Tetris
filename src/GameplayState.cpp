@@ -1,9 +1,11 @@
 #include "GameplayState.h"
 #include "Application.h"
 #include "GameStateManager.h"
+#include "Icons.h"
 #include "MainMenuState.h"
 #include "Random.h"
 #include "Renderer.h"
+#include "SettingsState.h"
 #include "TetrisGame.h"
 #include <algorithm>
 #include <cmath>
@@ -22,7 +24,7 @@ void GameplayState::OnEnter(Application *app) {
 
 void GameplayState::OnExit() {
   std::cout << "Exiting Gameplay State" << std::endl;
-  if (m_app) {
+  if (m_app != nullptr) {
     if (auto *renderer = m_app->GetRenderer()) {
       renderer->ClearBlockTextureCache();
     }
@@ -30,6 +32,8 @@ void GameplayState::OnExit() {
 }
 
 void GameplayState::HandleInput(Application *app) {
+  HandleHudInput(app); // HUD buttons are always active
+
   switch (m_currentPhase) {
   case GamePhase::Playing:
     HandlePlayingInput(app);
@@ -111,10 +115,12 @@ void GameplayState::HandleMenuInput(Application *app,
   glm::vec2 mousePos = app->GetMousePosition();
   glm::vec2 windowSize = app->GetWindowDimensions();
   glm::vec2 fbSize = app->GetFramebufferDimensions();
-  if (windowSize.x > 0.0f)
+  if (windowSize.x > 0.0f) {
     mousePos.x *= (fbSize.x / windowSize.x);
-  if (windowSize.y > 0.0f)
+  }
+  if (windowSize.y > 0.0f) {
     mousePos.y *= (fbSize.y / windowSize.y);
+  }
   mousePos.y = fbSize.y - mousePos.y;
 
   for (size_t i = 0; i < buttons.size(); ++i) {
@@ -124,6 +130,34 @@ void GameplayState::HandleMenuInput(Application *app,
         mousePos.y >= button.position.y &&
         mousePos.y <= button.position.y + button.size.y) {
       selectedButton = static_cast<int>(i);
+      if (app->IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+        button.onClick();
+        break;
+      }
+    }
+  }
+}
+
+void GameplayState::HandleHudInput(Application *app) {
+  glm::vec2 mousePos = app->GetMousePosition();
+  glm::vec2 windowSize = app->GetWindowDimensions();
+  glm::vec2 fbSize = app->GetFramebufferDimensions();
+  if (windowSize.x > 0.0f) {
+    mousePos.x *= (fbSize.x / windowSize.x);
+  }
+  if (windowSize.y > 0.0f) {
+    mousePos.y *= (fbSize.y / windowSize.y);
+  }
+  mousePos.y = fbSize.y - mousePos.y;
+
+  m_selectedHudButton = -1; // Reset selection
+  for (size_t i = 0; i < m_hudButtons.size(); ++i) {
+    const auto &button = m_hudButtons[i];
+    if (mousePos.x >= button.position.x &&
+        mousePos.x <= button.position.x + button.size.x &&
+        mousePos.y >= button.position.y &&
+        mousePos.y <= button.position.y + button.size.y) {
+      m_selectedHudButton = static_cast<int>(i);
       if (app->IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
         button.onClick();
         break;
@@ -174,10 +208,12 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   }
 
   renderer->BeginFrame(gameProjection);
-  if (m_tetrisGame)
+  if (m_tetrisGame) {
     m_tetrisGame->Render(renderer);
-  if (m_particleSystem)
+  }
+  if (m_particleSystem) {
     m_particleSystem->Render(renderer);
+  }
   renderer->EndFrame();
 
   glm::mat4 uiProjection =
@@ -187,6 +223,9 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
     m_ui->Render(renderer, app->GetTextRenderer(), *m_tetrisGame, uiProjection,
                  fbSize.x, fbSize.y);
   }
+
+  // Render HUD buttons on top of everything except overlays
+  RenderHudButtons(renderer, app->GetTextRenderer(), uiProjection);
 
   switch (m_currentPhase) {
   case GamePhase::GetReady:
@@ -212,10 +251,12 @@ void GameplayState::ProcessSustainedInput(Application *app, float deltaTime) {
   bool downPressed =
       app->GetKeysPressed()[GLFW_KEY_S] || app->GetKeysPressed()[GLFW_KEY_DOWN];
 
-  if (!leftPressed && !rightPressed)
+  if (!leftPressed && !rightPressed) {
     m_horizontalMoveTimer = 0.0;
-  if (!downPressed)
+  }
+  if (!downPressed) {
     m_verticalMoveTimer = 0.0;
+  }
 
   if (m_horizontalMoveTimer > 0) {
     m_horizontalMoveTimer -= deltaTime;
@@ -251,8 +292,9 @@ void GameplayState::UpdateScreenShake(float deltaTime) {
 }
 
 void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
-  if (result.linesCleared == 0)
+  if (result.linesCleared == 0) {
     return;
+  }
   EmitLineClearParticles(result);
   if (result.linesCleared >= 4) { // Tetris!
     m_screenShakeTimer = 0.3f;
@@ -261,8 +303,9 @@ void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
 }
 
 void GameplayState::EmitLineClearParticles(const PlaceResult &result) {
-  if (result.linesCleared == 0 || !m_tetrisGame || !m_particleSystem)
+  if (result.linesCleared == 0 || !m_tetrisGame || !m_particleSystem) {
     return;
+  }
 
   const auto &cell = m_tetrisGame->GetCell();
   const float cellSize = cell.GetSize();
@@ -301,23 +344,27 @@ void GameplayState::OnResize(int newWidth, int newHeight) {
   }
   SetupPauseUI();
   SetupGameOverUI();
+  SetupHudUI();
 }
 
 void GameplayState::ResetGame() {
   m_tetrisGame->Reset();
-  if (m_ui)
+  if (m_ui) {
     m_ui->Reset();
+  }
 
   m_currentPhase = GamePhase::GetReady;
   m_getReadyTimer = 3.5f;
 
   auto dims = m_app->GetFramebufferDimensions();
   m_tetrisGame->SetCenterPosition(dims.x, dims.y, m_app->GetRenderer());
-  if (m_ui)
+  if (m_ui) {
     m_ui->OnResize(dims.x, dims.y);
+  }
 
   SetupPauseUI();
   SetupGameOverUI();
+  SetupHudUI();
   std::cout << "Game Reset!" << std::endl;
 }
 
@@ -343,7 +390,7 @@ void GameplayState::SetupPauseUI() {
   float buttonWidth = 200.0f;
   float buttonHeight = 50.0f;
   float buttonSpacing = 15.0f;
-  float startX = centerX - buttonWidth / 2.0f;
+  float startX = centerX - (buttonWidth / 2.0f);
   float startY = centerY + 30.0f;
 
   m_pauseButtons.clear();
@@ -355,7 +402,7 @@ void GameplayState::SetupPauseUI() {
       glm::vec2(buttonWidth, buttonHeight), [this]() { ResetGame(); });
   m_pauseButtons.emplace_back(
       "Main Menu",
-      glm::vec2(startX, startY - 2 * (buttonHeight + buttonSpacing)),
+      glm::vec2(startX, startY - (2 * (buttonHeight + buttonSpacing))),
       glm::vec2(buttonWidth, buttonHeight), [this]() {
         m_app->GetStateManager()->ChangeState(
             std::make_unique<MainMenuState>());
@@ -363,7 +410,6 @@ void GameplayState::SetupPauseUI() {
 }
 
 void GameplayState::SetupGameOverUI() {
-  glm::vec2 fbSize = m_app->GetFramebufferDimensions();
   auto gameOverPanel = m_ui->GetGameOverPanelLayout();
 
   float buttonWidth = 140.0f;
@@ -372,7 +418,7 @@ void GameplayState::SetupGameOverUI() {
 
   float totalButtonsWidth = (buttonWidth * 2) + buttonSpacing;
   float startX = gameOverPanel.position.x +
-                 (gameOverPanel.size.x - totalButtonsWidth) / 2.0f;
+                 ((gameOverPanel.size.x - totalButtonsWidth) / 2.0f);
   float startY = gameOverPanel.position.y + 25.0f;
 
   m_gameOverButtons.clear();
@@ -387,6 +433,51 @@ void GameplayState::SetupGameOverUI() {
       });
 }
 
+void GameplayState::SetupHudUI() {
+  UIPanel holdPanel =
+      m_ui->GetHoldPiecePanelLayout(); // Get layout info from UI
+
+  float buttonSize = 45.0f; // Made buttons slightly larger
+  float margin = 10.0f;
+
+  ButtonStyle iconStyle;
+  iconStyle.normalColor = {0.2f, 0.2f, 0.25f, 0.8f};
+  iconStyle.selectedColor = {0.3f, 0.3f, 0.35f, 1.0f};
+  iconStyle.borderColor = {0.5f, 0.5f, 0.6f, 1.0f};
+  iconStyle.iconSize = 1.4f; // Made icons slightly larger
+
+  m_hudButtons.clear();
+
+  glm::vec2 buttonDimensions = {buttonSize, buttonSize};
+
+  // The base Y position is the bottom of the hold panel.
+  float baseY = holdPanel.position.y - margin;
+
+  // Settings Button
+  glm::vec2 settingsPos = {holdPanel.position.x + holdPanel.size.x - buttonSize,
+                           baseY - buttonSize};
+  m_hudButtons.emplace_back(
+      ICON_FA_COG, settingsPos, buttonDimensions,
+      [this]() {
+        PauseGame();
+        m_app->GetStateManager()->PushState(std::make_unique<SettingsState>());
+      },
+      iconStyle, true);
+
+  // Pause Button
+  glm::vec2 pausePos = {holdPanel.position.x, baseY - buttonSize};
+  m_hudButtons.emplace_back(
+      ICON_FA_PAUSE, pausePos, buttonDimensions,
+      [this]() {
+        if (m_currentPhase == GamePhase::Playing) {
+          PauseGame();
+        } else if (m_currentPhase == GamePhase::Paused) {
+          ResumeGame();
+        }
+      },
+      iconStyle, true);
+}
+
 void GameplayState::RenderGetReadyOverlay(TextRenderer *textRenderer,
                                           const glm::mat4 &projection) {
   glm::vec2 fbSize = m_app->GetFramebufferDimensions();
@@ -399,13 +490,14 @@ void GameplayState::RenderGetReadyOverlay(TextRenderer *textRenderer,
   }
 
   float t = fmod(m_getReadyTimer - 0.5f, 1.0f);
-  float scale = 1.0f + (1.0f - t) * 1.5f;
+  float scale = 1.5f + ((1.5f - t) * 2.0f);
   float alpha = t;
 
-  glm::vec2 textSize = textRenderer->MeasureText("TitleLarge", text, scale);
+  // Use the "Arcade" font for the countdown
+  glm::vec2 textSize = textRenderer->MeasureText("Arcade", text, scale);
   glm::vec2 textPos = (fbSize - textSize) * 0.5f;
 
-  textRenderer->RenderText("TitleLarge", projection, text, textPos.x, textPos.y,
+  textRenderer->RenderText("Arcade", projection, text, textPos.x, textPos.y,
                            scale, {1.0f, 1.0f, 1.0f, alpha});
 }
 
@@ -415,10 +507,11 @@ void GameplayState::RenderPauseOverlay(Renderer *renderer,
   glm::vec2 fbSize = m_app->GetFramebufferDimensions();
   renderer->DrawQuad({0, 0, 0}, fbSize, {0.0f, 0.0f, 0.0f, 0.6f});
 
-  std::string title = "P A U S E D";
-  glm::vec2 textSize = textRenderer->MeasureText("Title", title, 1.0f);
+  // Use the "Heading" font for the paused title
+  std::string title = "PAUSED";
+  glm::vec2 textSize = textRenderer->MeasureText("Heading", title, 1.0f);
   glm::vec2 textPos = {(fbSize.x - textSize.x) / 2.0f, fbSize.y * 0.7f};
-  textRenderer->RenderText("Title", projection, title, textPos.x, textPos.y,
+  textRenderer->RenderText("Heading", projection, title, textPos.x, textPos.y,
                            1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
 
   for (size_t i = 0; i < m_pauseButtons.size(); ++i) {
@@ -433,5 +526,14 @@ void GameplayState::RenderGameOverButtons(Renderer *renderer,
   for (size_t i = 0; i < m_gameOverButtons.size(); ++i) {
     bool isSelected = (static_cast<int>(i) == m_selectedGameOverButton);
     m_gameOverButtons[i].Render(renderer, textRenderer, projection, isSelected);
+  }
+}
+
+void GameplayState::RenderHudButtons(Renderer *renderer,
+                                     TextRenderer *textRenderer,
+                                     const glm::mat4 &projection) {
+  for (size_t i = 0; i < m_hudButtons.size(); ++i) {
+    bool isSelected = (static_cast<int>(i) == m_selectedHudButton);
+    m_hudButtons[i].Render(renderer, textRenderer, projection, isSelected);
   }
 }

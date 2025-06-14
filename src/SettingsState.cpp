@@ -80,10 +80,11 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
   glm::mat4 projection = glm::ortho(0.0f, fbSize.x, 0.0f, fbSize.y);
   TextRenderer *textRenderer = app->GetTextRenderer();
 
-  std::string title = "S E T T I N G S";
-  glm::vec2 textSize = textRenderer->MeasureText("Title", title, 1.0f);
+  // Use the new "Heading" font (RussoOne-Regular.ttf)
+  std::string title = "SETTINGS";
+  glm::vec2 textSize = textRenderer->MeasureText("Heading", title, 1.0f);
   glm::vec2 textPos = {(fbSize.x - textSize.x) / 2.0f, fbSize.y * 0.75f};
-  textRenderer->RenderText("Title", projection, title, textPos.x, textPos.y,
+  textRenderer->RenderText("Heading", projection, title, textPos.x, textPos.y,
                            1.0f, glm::vec4(1.0f));
 
   for (size_t i = 0; i < m_buttons.size(); ++i) {

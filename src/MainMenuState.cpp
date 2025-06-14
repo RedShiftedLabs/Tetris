@@ -81,12 +81,11 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
   TextRenderer *textRenderer = app->GetTextRenderer();
 
   float titleScale = 1.0f + (0.05f * sin(m_titlePulse));
-  std::string title = "T E T R I S";
-  glm::vec2 textSize =
-      textRenderer->MeasureText("TitleLarge", title, titleScale);
+  std::string title = "TETRIS";
+  glm::vec2 textSize = textRenderer->MeasureText("Title", title, titleScale);
   glm::vec2 textPos = {(fbSize.x - textSize.x) / 2.0f, fbSize.y * 0.75f};
-  textRenderer->RenderText("TitleLarge", projection, title, textPos.x,
-                           textPos.y, titleScale, glm::vec4(1.0f));
+  textRenderer->RenderText("Title", projection, title, textPos.x, textPos.y,
+                           titleScale, glm::vec4(1.0f));
 
   for (size_t i = 0; i < m_buttons.size(); ++i) {
     bool isSelected = (static_cast<int>(i) == m_selectedButton);

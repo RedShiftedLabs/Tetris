@@ -49,7 +49,6 @@ void TextRenderer::Initialize() {
   glGenBuffers(1, &m_VBO);
   glBindVertexArray(m_VAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-  // Pre-allocate a reasonably large buffer for dynamic text rendering
   glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * 6 * 4 * 1024, nullptr,
                GL_DYNAMIC_DRAW);
   glEnableVertexAttribArray(0);
@@ -59,9 +58,9 @@ void TextRenderer::Initialize() {
   m_isInitialized = true;
 }
 
-bool TextRenderer::LoadFont(const std::string &fontName,
-                            const std::string &fontPath, FontType type,
-                            GLuint fontSize) {
+bool TextRenderer::LoadFont(const std::string &fontFamilyName,
+                            FontWeight weight, const std::string &fontPath,
+                            FontType type, GLuint fontSize) {
   if (!m_isInitialized) {
     Initialize();
   }
@@ -69,16 +68,19 @@ bool TextRenderer::LoadFont(const std::string &fontName,
     std::cerr << "Font file not found: " << fontPath << std::endl;
     return false;
   }
-  if (m_fonts.contains(fontName)) {
-    return true;
+
+  auto &family = m_fontFamilies[fontFamilyName];
+  if (family.styles.contains(weight)) {
+    return true; // Already loaded
   }
 
-  FontInfo fontInfo;
-  fontInfo.name = fontName;
-  fontInfo.path = fontPath;
-  fontInfo.type = type;
-  fontInfo.defaultSize = fontSize;
-  m_fonts[fontName] = std::move(fontInfo);
+  family.name = fontFamilyName;
+  family.type = type;
+
+  FontStyleData styleData;
+  styleData.path = fontPath;
+  styleData.defaultSize = fontSize;
+  family.styles[weight] = std::move(styleData);
 
   m_atlasNeedsRebuild = true;
   return true;
@@ -106,24 +108,26 @@ int TextRenderer::CalculateAtlasHeight(FT_Library ft, int atlasWidth) {
   int currentY = 0;
   int maxRowHeight = 0;
 
-  for (auto &[name, fontInfo] : m_fonts) {
-    FT_Face face;
-    if (FT_New_Face(ft, fontInfo.path.c_str(), 0, &face) != 0) {
-      continue;
-    }
-    FT_Set_Pixel_Sizes(face, 0, fontInfo.defaultSize);
-
-    const auto [startChar, endChar] = GetCharacterRange(fontInfo.type);
-    for (uint32_t c = startChar; c <= endChar; ++c) {
-      if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+  for (auto &[familyName, familyInfo] : m_fontFamilies) {
+    for (auto &[weight, styleInfo] : familyInfo.styles) {
+      FT_Face face;
+      if (FT_New_Face(ft, styleInfo.path.c_str(), 0, &face) != 0) {
         continue;
       }
-      const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
-      const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
-      UpdateAtlasLayout(glyphWidth, glyphHeight, atlasWidth, currentX, currentY,
-                        maxRowHeight);
+      FT_Set_Pixel_Sizes(face, 0, styleInfo.defaultSize);
+
+      const auto [startChar, endChar] = GetCharacterRange(familyInfo.type);
+      for (uint32_t c = startChar; c <= endChar; ++c) {
+        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+          continue;
+        }
+        const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
+        const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
+        UpdateAtlasLayout(glyphWidth, glyphHeight, atlasWidth, currentX,
+                          currentY, maxRowHeight);
+      }
+      FT_Done_Face(face);
     }
-    FT_Done_Face(face);
   }
   return currentY + maxRowHeight;
 }
@@ -152,48 +156,50 @@ void TextRenderer::PopulateAtlasData(FT_Library ft, int atlasWidth,
   int currentY = 0;
   int maxRowHeight = 0;
 
-  for (auto &[name, fontInfo] : m_fonts) {
-    FT_Face face;
-    if (FT_New_Face(ft, fontInfo.path.c_str(), 0, &face) != 0) {
-      continue;
-    }
-    FT_Set_Pixel_Sizes(face, 0, fontInfo.defaultSize);
-    fontInfo.characters.clear();
-
-    const auto [startChar, endChar] = GetCharacterRange(fontInfo.type);
-    for (uint32_t c = startChar; c <= endChar; ++c) {
-      if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+  for (auto &[familyName, familyInfo] : m_fontFamilies) {
+    for (auto &[weight, styleInfo] : familyInfo.styles) {
+      FT_Face face;
+      if (FT_New_Face(ft, styleInfo.path.c_str(), 0, &face) != 0) {
         continue;
       }
+      FT_Set_Pixel_Sizes(face, 0, styleInfo.defaultSize);
+      styleInfo.characters.clear();
 
-      const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
-      const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
+      const auto [startChar, endChar] = GetCharacterRange(familyInfo.type);
+      for (uint32_t c = startChar; c <= endChar; ++c) {
+        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+          continue;
+        }
 
-      if (currentX + glyphWidth + 1 > atlasWidth) {
-        currentX = 0;
-        currentY += maxRowHeight + 1;
-        maxRowHeight = 0;
+        const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
+        const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
+
+        if (currentX + glyphWidth + 1 > atlasWidth) {
+          currentX = 0;
+          currentY += maxRowHeight + 1;
+          maxRowHeight = 0;
+        }
+
+        if (glyphWidth > 0 && glyphHeight > 0) {
+          glTexSubImage2D(GL_TEXTURE_2D, 0, currentX, currentY, glyphWidth,
+                          glyphHeight, GL_RED, GL_UNSIGNED_BYTE,
+                          face->glyph->bitmap.buffer);
+        }
+
+        Character character;
+        character.Size = {glyphWidth, glyphHeight};
+        character.Bearing = {face->glyph->bitmap_left, face->glyph->bitmap_top};
+        character.Advance = static_cast<GLuint>(face->glyph->advance.x);
+        character.AtlasCoords = {
+            currentX * invAtlasWidth, currentY * invAtlasHeight,
+            glyphWidth * invAtlasWidth, glyphHeight * invAtlasHeight};
+        styleInfo.characters[c] = character;
+
+        currentX += glyphWidth + 1;
+        maxRowHeight = std::max(maxRowHeight, glyphHeight);
       }
-
-      if (glyphWidth > 0 && glyphHeight > 0) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, currentX, currentY, glyphWidth,
-                        glyphHeight, GL_RED, GL_UNSIGNED_BYTE,
-                        face->glyph->bitmap.buffer);
-      }
-
-      Character character;
-      character.Size = {glyphWidth, glyphHeight};
-      character.Bearing = {face->glyph->bitmap_left, face->glyph->bitmap_top};
-      character.Advance = static_cast<GLuint>(face->glyph->advance.x);
-      character.AtlasCoords = {
-          currentX * invAtlasWidth, currentY * invAtlasHeight,
-          glyphWidth * invAtlasWidth, glyphHeight * invAtlasHeight};
-      fontInfo.characters[c] = character;
-
-      currentX += glyphWidth + 1;
-      maxRowHeight = std::max(maxRowHeight, glyphHeight);
+      FT_Done_Face(face);
     }
-    FT_Done_Face(face);
   }
 }
 
@@ -224,10 +230,11 @@ void TextRenderer::BuildAtlas() {
   std::cout << "Font atlas rebuilt successfully." << std::endl;
 }
 
-void TextRenderer::RenderText(const std::string &fontName,
+void TextRenderer::RenderText(const std::string &fontFamilyName,
                               const glm::mat4 &projection,
                               const std::string &text, GLfloat x, GLfloat y,
-                              GLfloat scale, const glm::vec4 &color) {
+                              GLfloat scale, const glm::vec4 &color,
+                              FontWeight weight) {
   if (m_atlasNeedsRebuild) {
     BuildAtlas();
   }
@@ -235,12 +242,27 @@ void TextRenderer::RenderText(const std::string &fontName,
     return;
   }
 
-  auto it = m_fonts.find(fontName);
-  if (it == m_fonts.end() || it->second.characters.empty()) {
-    it = m_fonts.find("Default");
-    if (it == m_fonts.end()) {
+  auto familyIt = m_fontFamilies.find(fontFamilyName);
+  if (familyIt == m_fontFamilies.end()) {
+    familyIt = m_fontFamilies.find("Default");
+    if (familyIt == m_fontFamilies.end()) {
       return;
     }
+  }
+
+  auto &family = familyIt->second;
+  auto styleIt = family.styles.find(weight);
+  // Fallback to regular weight if requested weight is not found
+  if (styleIt == family.styles.end()) {
+    styleIt = family.styles.find(FontWeight::REGULAR);
+    if (styleIt == family.styles.end()) {
+      return;
+    }
+  }
+
+  const auto &characters = styleIt->second.characters;
+  if (characters.empty()) {
+    return;
   }
 
   m_shader->Use();
@@ -257,8 +279,8 @@ void TextRenderer::RenderText(const std::string &fontName,
   std::string::const_iterator text_it = text.begin();
   while (text_it != text.end()) {
     const uint32_t charCode = DecodeUTF8(text_it, text.end());
-    const auto char_it = it->second.characters.find(charCode);
-    if (char_it == it->second.characters.end()) {
+    const auto char_it = characters.find(charCode);
+    if (char_it == characters.end()) {
       continue;
     }
 
@@ -304,13 +326,24 @@ void TextRenderer::RenderIcon(const glm::mat4 &projection,
   RenderText("FontAwesome", projection, iconCode, x, y, scale, color);
 }
 
-glm::vec2 TextRenderer::MeasureText(const std::string &fontName,
-                                    const std::string &text,
-                                    float scale) const {
-  const auto it = m_fonts.find(fontName);
-  if (it == m_fonts.end() || text.empty()) {
+glm::vec2 TextRenderer::MeasureText(const std::string &fontFamilyName,
+                                    const std::string &text, float scale,
+                                    FontWeight weight) const {
+  const auto familyIt = m_fontFamilies.find(fontFamilyName);
+  if (familyIt == m_fontFamilies.end() || text.empty()) {
     return {0, 0};
   }
+
+  const auto &family = familyIt->second;
+  auto styleIt = family.styles.find(weight);
+  if (styleIt == family.styles.end()) {
+    styleIt = family.styles.find(FontWeight::REGULAR);
+    if (styleIt == family.styles.end()) {
+      return {0, 0};
+    }
+  }
+
+  const auto &characters = styleIt->second.characters;
 
   float totalWidth = 0;
   float maxHeight = 0;
@@ -318,8 +351,8 @@ glm::vec2 TextRenderer::MeasureText(const std::string &fontName,
   std::string::const_iterator str_it = text.begin();
   while (str_it != text.end()) {
     const uint32_t charCode = DecodeUTF8(str_it, text.end());
-    const auto char_it = it->second.characters.find(charCode);
-    if (char_it != it->second.characters.end()) {
+    const auto char_it = characters.find(charCode);
+    if (char_it != characters.end()) {
       const Character &ch = char_it->second;
       totalWidth += (ch.Advance >> 6) * scale;
       maxHeight = std::max(static_cast<float>(ch.Size.y) * scale, maxHeight);
@@ -367,18 +400,17 @@ void TextRenderer::CheckGLError(const std::string &operation) {
   }
 }
 
-bool TextRenderer::HasFont(const std::string &fontName) const {
-  return m_fonts.contains(fontName);
+bool TextRenderer::HasFont(const std::string &fontFamilyName) const {
+  return m_fontFamilies.contains(fontFamilyName);
 }
 
 void TextRenderer::Shutdown() {
-  m_fonts.clear();
+  m_fontFamilies.clear();
 
   if (m_atlasTextureID != 0) {
     glDeleteTextures(1, &m_atlasTextureID);
     m_atlasTextureID = 0;
   }
-
   if (m_VAO != 0) {
     glDeleteVertexArrays(1, &m_VAO);
     m_VAO = 0;

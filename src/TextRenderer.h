@@ -19,15 +19,21 @@ struct Character {
   glm::vec4 AtlasCoords{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-enum class FontType { REGULAR, UI, ICON };
+enum class FontType { REGULAR, ICON };
+enum class FontWeight { REGULAR, BOLD };
 
-struct FontInfo {
-  std::string name;
+// Holds data for a specific font style (e.g., a single .ttf file)
+struct FontStyleData {
   std::string path;
-  FontType type;
   GLuint defaultSize;
   std::map<uint32_t, Character> characters;
-  bool isLoaded = false;
+};
+
+// Represents a font family that can contain multiple weights/styles
+struct FontFamilyInfo {
+  std::string name;
+  FontType type;
+  std::map<FontWeight, FontStyleData> styles;
 };
 
 class TextRenderer {
@@ -38,24 +44,26 @@ public:
   TextRenderer &operator=(const TextRenderer &) = delete;
 
   void Initialize();
-  bool LoadFont(const std::string &fontName, const std::string &fontPath,
-                FontType type, GLuint fontSize);
+  bool LoadFont(const std::string &fontFamilyName, FontWeight weight,
+                const std::string &fontPath, FontType type, GLuint fontSize);
   void BuildAtlas();
 
-  void RenderText(const std::string &fontName, const glm::mat4 &projection,
-                  const std::string &text, GLfloat x, GLfloat y, GLfloat scale,
-                  const glm::vec4 &color);
+  void RenderText(const std::string &fontFamilyName,
+                  const glm::mat4 &projection, const std::string &text,
+                  GLfloat x, GLfloat y, GLfloat scale, const glm::vec4 &color,
+                  FontWeight weight = FontWeight::REGULAR);
 
   void RenderIcon(const glm::mat4 &projection, const std::string &iconCode,
                   GLfloat x, GLfloat y, GLfloat scale, const glm::vec4 &color);
 
-  glm::vec2 MeasureText(const std::string &fontName, const std::string &text,
-                        float scale) const;
+  glm::vec2 MeasureText(const std::string &fontFamilyName,
+                        const std::string &text, float scale,
+                        FontWeight weight = FontWeight::REGULAR) const;
 
-  bool HasFont(const std::string &fontName) const;
+  bool HasFont(const std::string &fontFamilyName) const;
 
 private:
-  std::unordered_map<std::string, FontInfo> m_fonts;
+  std::unordered_map<std::string, FontFamilyInfo> m_fontFamilies;
   std::unique_ptr<Shader> m_shader;
   GLuint m_VAO = 0;
   GLuint m_VBO = 0;

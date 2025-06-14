@@ -74,6 +74,11 @@ UIPanel UI::GetGameOverPanelLayout() const {
                   : UIPanel({0, 0}, {0, 0}, {0, 0, 0, 0});
 }
 
+UIPanel UI::GetHoldPiecePanelLayout() const {
+  return m_layout ? m_layout->holdPiecePanel
+                  : UIPanel({0, 0}, {0, 0}, {0, 0, 0, 0});
+}
+
 void UI::UpdateAnimationStates(const TetrisGame &game) {
   if (game.GetScore() > m_anim.lastScore) {
     TriggerScoreAnimation();
@@ -131,9 +136,10 @@ void UI::RenderStatLine(TextRenderer *textRenderer, const glm::mat4 &projection,
                         const char *icon, const std::string &text, float iconX,
                         float textX, float y,
                         const StatProperties &props) const {
+  // Use Pixel font for the stats numbers
   textRenderer->RenderIcon(projection, icon, iconX, y, 1.0f,
                            m_theme.accentColor);
-  textRenderer->RenderText("Default", projection, text, textX, y, props.scale,
+  textRenderer->RenderText("Pixel", projection, text, textX, y, props.scale,
                            props.color);
 }
 
@@ -196,12 +202,12 @@ void UI::RenderNextPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
                        m_layout->nextPiecePanel.size.y - m_theme.padding -
                        20.0f;
 
-  textRenderer->RenderText("Default", projection, "NEXT", titleX, titleY, 1.0f,
+  // Use Heading font for panel titles
+  textRenderer->RenderText("Heading", projection, "NEXT", titleX, titleY, 0.8f,
                            m_theme.secondaryText);
 
   RenderNextPiecePreview(renderer, game);
 }
-
 void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game) {
   const Tetromino nextPiece = game.GetNextPiece();
   const auto color = TetrisCell::GetColor(nextPiece.GetColor());
@@ -251,7 +257,8 @@ void UI::RenderHoldPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
                        m_layout->holdPiecePanel.size.y - m_theme.padding -
                        20.0f;
 
-  textRenderer->RenderText("Default", projection, "HOLD", titleX, titleY, 1.0f,
+  // Use Heading font for panel titles
+  textRenderer->RenderText("Heading", projection, "HOLD", titleX, titleY, 0.8f,
                            m_theme.secondaryText);
 
   if (auto heldPieceOpt = game.GetHeldPiece()) {
@@ -325,8 +332,9 @@ void UI::RenderControlsPanel(Renderer *renderer, TextRenderer *textRenderer,
                    m_layout->controlsPanel.size.y - padding - 18.0f;
   const float textX = m_layout->controlsPanel.position.x + padding;
 
-  textRenderer->RenderText("Default", projection, "CONTROLS", textX, currentY,
-                           0.9f, m_theme.secondaryText);
+  // Use Heading font for panel titles
+  textRenderer->RenderText("Heading", projection, "CONTROLS", textX, currentY,
+                           0.8f, m_theme.secondaryText);
   currentY -= lineHeight + 4.0f;
 
   const std::array<std::pair<std::string, std::string>, 7> controls = {
@@ -340,9 +348,10 @@ void UI::RenderControlsPanel(Renderer *renderer, TextRenderer *textRenderer,
 
   for (const auto &[key, action] : controls) {
     textRenderer->RenderText("Default", projection, key, textX, currentY, 0.7f,
-                             m_theme.accentColor);
+                             m_theme.accentColor, FontWeight::BOLD);
     textRenderer->RenderText("Default", projection, action, textX + 65.0f,
-                             currentY, 0.7f, m_theme.secondaryText);
+                             currentY, 0.7f, m_theme.secondaryText,
+                             FontWeight::REGULAR);
     currentY -= lineHeight;
   }
 }
@@ -386,17 +395,18 @@ void UI::RenderGameOverText(TextRenderer *textRenderer, const UIPanel &panel,
   if (alpha < 0.05f) {
     return;
   }
+  // Use Heading font for Game Over text
   const float horizontalPadding = 40.0f;
   const float maxTextWidth = panel.size.x - horizontalPadding;
   const glm::vec2 baseTextSize =
-      textRenderer->MeasureText("Title", gameOverText, 1.0f);
+      textRenderer->MeasureText("Heading", gameOverText, 1.0f);
   float fittingScale = 1.0f;
   if (baseTextSize.x > 0) {
     fittingScale = maxTextWidth / baseTextSize.x;
   }
   const float finalScale = fittingScale * animationScale;
   const glm::vec2 finalTextSize =
-      textRenderer->MeasureText("Title", gameOverText, finalScale);
+      textRenderer->MeasureText("Heading", gameOverText, finalScale);
   const glm::vec2 panelCenter = panel.position + (panel.size * 0.5f);
   const glm::vec2 textPos = {
       panelCenter.x - (finalTextSize.x * 0.5f),
@@ -404,7 +414,7 @@ void UI::RenderGameOverText(TextRenderer *textRenderer, const UIPanel &panel,
   };
   glm::vec4 gameOverColor = m_theme.dangerColor;
   gameOverColor.a = alpha;
-  textRenderer->RenderText("Title", projection, gameOverText, textPos.x,
+  textRenderer->RenderText("Heading", projection, gameOverText, textPos.x,
                            textPos.y, finalScale, gameOverColor);
 }
 
@@ -413,14 +423,15 @@ void UI::RenderFinalScore(TextRenderer *textRenderer, const TetrisGame &game,
                           const glm::mat4 &projection) const {
   const std::string finalScoreText =
       "Final Score: " + std::to_string(game.GetScore());
+  // Use Pixel font for the final score
   const glm::vec2 scoreSize =
-      textRenderer->MeasureText("Default", finalScoreText, 1.0f);
+      textRenderer->MeasureText("Pixel", finalScoreText, 1.0f);
   const glm::vec2 scorePos = panel.position + (panel.size - scoreSize) * 0.5f;
 
   glm::vec4 finalScoreColor = m_theme.primaryText;
   finalScoreColor.a *= alpha;
 
-  textRenderer->RenderText("Default", projection, finalScoreText, scorePos.x,
+  textRenderer->RenderText("Pixel", projection, finalScoreText, scorePos.x,
                            scorePos.y, 1.0f, finalScoreColor);
 }
 

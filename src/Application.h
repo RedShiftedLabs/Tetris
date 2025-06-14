@@ -85,6 +85,7 @@ private:
   void InitializeGLFW();
   void InitializeOpenGL();
   void SetupExitPrompt();
+  void LoadFonts();
 
   void UpdateTiming();
   void Update();
