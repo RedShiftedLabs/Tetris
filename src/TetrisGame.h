@@ -5,9 +5,11 @@
 #include "Tetromino.h"
 #include <optional>
 
+class Application;
+
 class TetrisGame {
 public:
-  TetrisGame();
+  TetrisGame(Application *app);
   ~TetrisGame();
 
   PlaceResult Update(float deltaTime);
@@ -35,6 +37,7 @@ public:
   const Grid &GetGrid() const { return m_grid; }
 
 private:
+  Application *m_app;
   Grid m_grid;
   TetrisCell m_cell;
   Tetromino m_currentPiece;

@@ -1,11 +1,12 @@
 // TetrisGame.cpp
 #include "TetrisGame.h"
+#include "Application.h"
 #include "Renderer.h"
 #include <algorithm>
 #include <utility>
 
-TetrisGame::TetrisGame()
-    : m_currentPiece(TetrominoType::I, 0, 0),
+TetrisGame::TetrisGame(Application *app)
+    : m_app(app), m_currentPiece(TetrominoType::I, 0, 0),
       m_nextPiece(TetrominoType::I, 0, 0), m_heldPiece(std::nullopt),
       m_gameOver(false), m_canSwap(true), m_score(0), m_level(1),
       m_totalLinesCleared(0), m_fallTimer(0.0f), m_fallSpeed(1.0f) {
@@ -126,35 +127,6 @@ bool TetrisGame::CanPlacePieceAt(const Tetromino &piece, int8_t x, int8_t y,
   return CanPlacePiece(testPiece);
 }
 
-PlaceResult TetrisGame::PlacePiece(const Tetromino &piece) {
-  std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
-  piece.FillBlockPositions(positions);
-  int colorValue = static_cast<int>(piece.GetColor()) + 1;
-
-  for (const auto &pos : positions) {
-    if (Grid::isValidPosition(pos.x, pos.y)) {
-      m_grid.setCell(pos.x, pos.y, colorValue);
-    }
-    if (pos.y < Grid::BUFFER_ZONE) {
-      m_gameOver = true;
-    }
-  }
-
-  if (m_gameOver) {
-    return {};
-  }
-
-  PlaceResult result = m_grid.clearCompleteLines();
-  if (result.linesCleared > 0) {
-    m_totalLinesCleared += result.linesCleared;
-    CalculateScore(result.linesCleared);
-    UpdateLevel();
-  }
-
-  SpawnNewPiece();
-  return result;
-}
-
 void TetrisGame::SpawnNewPiece() {
   m_canSwap = true;
   m_currentPiece = m_nextPiece;
@@ -176,6 +148,7 @@ void TetrisGame::MoveLeft() {
 
   if (CanPlacePiece(testPiece)) {
     m_currentPiece = testPiece;
+    m_app->GetAudioManager()->Play(SFX_ID::Move);
   }
 }
 
@@ -185,6 +158,7 @@ void TetrisGame::MoveRight() {
 
   if (CanPlacePiece(testPiece)) {
     m_currentPiece = testPiece;
+    m_app->GetAudioManager()->Play(SFX_ID::Move);
   }
 }
 
@@ -194,12 +168,92 @@ PlaceResult TetrisGame::MoveDown() {
 
   if (CanPlacePiece(testPiece)) {
     m_currentPiece = testPiece;
+    m_app->GetAudioManager()->Play(SFX_ID::SoftDrop);
     return {};
   }
   return PlacePiece(m_currentPiece);
 }
 
-void TetrisGame::Rotate(bool clockwise) { TryRotateWithWallKick(clockwise); }
+void TetrisGame::Rotate(bool clockwise) {
+  if (TryRotateWithWallKick(clockwise)) {
+    m_app->GetAudioManager()->Play(SFX_ID::Rotate);
+  }
+}
+
+PlaceResult TetrisGame::Drop() {
+  int cellsDropped = 0;
+  for (int i = 0; i < Grid::ACTUAL_HEIGHT; ++i) {
+    Tetromino testPiece = m_currentPiece;
+    testPiece.Move(0, 1);
+    if (CanPlacePiece(testPiece)) {
+      m_currentPiece = testPiece;
+      cellsDropped++;
+    } else {
+      break;
+    }
+  }
+  if (cellsDropped > 0) {
+    m_app->GetAudioManager()->Play(SFX_ID::HardDrop);
+  }
+  return PlacePiece(m_currentPiece);
+}
+
+void TetrisGame::HoldPiece() {
+  if (!m_canSwap) {
+    m_app->GetAudioManager()->Play(SFX_ID::HoldFail);
+    return;
+  }
+  m_app->GetAudioManager()->Play(SFX_ID::Hold);
+  m_canSwap = false;
+
+  if (!m_heldPiece) {
+    m_heldPiece = m_currentPiece;
+    SpawnNewPiece();
+  } else {
+    std::swap(m_currentPiece, *m_heldPiece);
+    m_currentPiece.SetPosition(Grid::WIDTH / 2, 1);
+    m_currentPiece.SetRotation(0);
+    if (!CanPlacePiece(m_currentPiece)) {
+      m_gameOver = true;
+    }
+  }
+}
+
+PlaceResult TetrisGame::PlacePiece(const Tetromino &piece) {
+  std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
+  piece.FillBlockPositions(positions);
+  int colorValue = static_cast<int>(piece.GetColor()) + 1;
+
+  for (const auto &pos : positions) {
+    if (Grid::isValidPosition(pos.x, pos.y)) {
+      m_grid.setCell(pos.x, pos.y, colorValue);
+    }
+    if (pos.y < Grid::BUFFER_ZONE) {
+      m_gameOver = true;
+    }
+  }
+
+  m_app->GetAudioManager()->Play(SFX_ID::Lock);
+
+  if (m_gameOver) {
+    return {};
+  }
+
+  PlaceResult result = m_grid.clearCompleteLines();
+  if (result.linesCleared > 0) {
+    if (result.linesCleared >= 4) {
+      m_app->GetAudioManager()->Play(SFX_ID::Tetris);
+    } else {
+      m_app->GetAudioManager()->Play(SFX_ID::SingleLine);
+    }
+    m_totalLinesCleared += result.linesCleared;
+    CalculateScore(result.linesCleared);
+    UpdateLevel();
+  }
+
+  SpawnNewPiece();
+  return result;
+}
 
 bool TetrisGame::TryRotateWithWallKick(bool clockwise) {
   uint8_t fromRotation = m_currentPiece.GetRotation();
@@ -220,38 +274,6 @@ bool TetrisGame::TryRotateWithWallKick(bool clockwise) {
     }
     return false;
   });
-}
-
-PlaceResult TetrisGame::Drop() {
-  for (int i = 0; i < Grid::ACTUAL_HEIGHT; ++i) {
-    Tetromino testPiece = m_currentPiece;
-    testPiece.Move(0, 1);
-    if (CanPlacePiece(testPiece)) {
-      m_currentPiece = testPiece;
-    } else {
-      break;
-    }
-  }
-  return PlacePiece(m_currentPiece);
-}
-
-void TetrisGame::HoldPiece() {
-  if (!m_canSwap) {
-    return;
-  }
-  m_canSwap = false;
-
-  if (!m_heldPiece) {
-    m_heldPiece = m_currentPiece;
-    SpawnNewPiece();
-  } else {
-    std::swap(m_currentPiece, *m_heldPiece);
-    m_currentPiece.SetPosition(Grid::WIDTH / 2, 1);
-    m_currentPiece.SetRotation(0);
-    if (!CanPlacePiece(m_currentPiece)) {
-      m_gameOver = true;
-    }
-  }
 }
 
 Tetromino TetrisGame::GetGhostPiece() const {
@@ -295,6 +317,7 @@ void TetrisGame::UpdateLevel() {
   if (newLevel != m_level) {
     m_level = newLevel;
     m_fallSpeed = GetFallSpeedForLevel(m_level);
+    m_app->GetAudioManager()->Play(SFX_ID::LevelUp);
   }
 }
 

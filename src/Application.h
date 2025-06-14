@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioManager.h"
 #include <glad/glad.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -52,11 +53,14 @@ public:
   void SetVSync(bool enabled);
   void ToggleExitPrompt();
 
+  AudioManager *GetAudioManager() const { return m_audioManager.get(); }
+
 private:
   std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> m_window;
   std::unique_ptr<Renderer> m_renderer;
   std::unique_ptr<TextRenderer> m_textRenderer;
   std::unique_ptr<GameStateManager> m_gameStateManager;
+  std::unique_ptr<AudioManager> m_audioManager;
 
   std::string m_windowTitle;
   bool m_isRunning;

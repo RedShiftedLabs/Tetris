@@ -40,7 +40,12 @@ Application::Application()
 
 Application::~Application() { Shutdown(); }
 
-void Application::Quit() { m_isRunning = false; }
+void Application::Quit() {
+  if (m_audioManager) {
+    m_audioManager->Play(SFX_ID::MenuBack);
+  }
+  m_isRunning = false;
+}
 
 void Application::LoadFonts() {
   std::cout << "Loading fonts..." << std::endl;
@@ -97,7 +102,12 @@ bool Application::Initialize() {
     m_textRenderer = std::make_unique<TextRenderer>();
     m_textRenderer->Initialize();
 
-    LoadFonts(); // Centralized font loading
+    m_audioManager = std::make_unique<AudioManager>();
+    if (!m_audioManager->Initialize()) {
+      throw std::runtime_error("Failed to initialize audio manager");
+    }
+
+    LoadFonts();
 
     SetupExitPrompt();
 
@@ -377,6 +387,7 @@ void Application::ToggleExitPrompt() {
 
 void Application::Shutdown() {
   m_gameStateManager.reset();
+  m_audioManager.reset();
   m_textRenderer.reset();
   m_renderer.reset();
 

@@ -13,16 +13,19 @@
 
 void GameplayState::OnEnter(Application *app) {
   m_app = app;
-  m_tetrisGame = std::make_unique<TetrisGame>();
+  m_tetrisGame = std::make_unique<TetrisGame>(app);
   m_ui = std::make_unique<UI>();
   m_particleSystem = std::make_unique<ParticleSystem>();
 
   ResetGame();
 
+  m_app->GetAudioManager()->Play(Music_ID::GameBGM);
+
   std::cout << "Entered Gameplay State" << std::endl;
 }
 
 void GameplayState::OnExit() {
+  m_app->GetAudioManager()->StopMusic();
   std::cout << "Exiting Gameplay State" << std::endl;
   if (m_app != nullptr) {
     if (auto *renderer = m_app->GetRenderer()) {
@@ -173,6 +176,13 @@ void GameplayState::Update(Application *app, float deltaTime) {
   switch (m_currentPhase) {
   case GamePhase::GetReady:
     m_getReadyTimer -= deltaTime;
+    // Play sound on number change
+    if (m_getReadyTimer > 0.5f &&
+        static_cast<int>(ceil(m_getReadyTimer - 0.5f)) !=
+            static_cast<int>(ceil(m_getReadyTimer - 0.5f - deltaTime))) {
+      app->GetAudioManager()->Play(SFX_ID::Countdown);
+    }
+    // ** THE FIX IS HERE: Transition to Playing phase when timer is up **
     if (m_getReadyTimer <= 0.0f) {
       m_currentPhase = GamePhase::Playing;
     }
@@ -180,7 +190,8 @@ void GameplayState::Update(Application *app, float deltaTime) {
   case GamePhase::Playing:
     if (m_tetrisGame->IsGameOver()) {
       m_currentPhase = GamePhase::GameOver;
-      break;
+      app->GetAudioManager()->StopMusic();
+      app->GetAudioManager()->Play(SFX_ID::GameOver);
     }
     TriggerTetrisEffect(m_tetrisGame->Update(deltaTime));
     ProcessSustainedInput(app, deltaTime);
@@ -372,6 +383,7 @@ void GameplayState::PauseGame() {
   if (m_currentPhase == GamePhase::Playing) {
     m_currentPhase = GamePhase::Paused;
     m_selectedPauseButton = 0;
+    m_app->GetAudioManager()->Play(SFX_ID::Pause);
     std::cout << "Game Paused" << std::endl;
   }
 }
@@ -379,10 +391,10 @@ void GameplayState::PauseGame() {
 void GameplayState::ResumeGame() {
   if (m_currentPhase == GamePhase::Paused) {
     m_currentPhase = GamePhase::Playing;
+    m_app->GetAudioManager()->Play(SFX_ID::Resume);
     std::cout << "Game Resumed" << std::endl;
   }
 }
-
 void GameplayState::SetupPauseUI() {
   glm::vec2 fbSize = m_app->GetFramebufferDimensions();
   float centerX = fbSize.x / 2.0f;
@@ -395,15 +407,22 @@ void GameplayState::SetupPauseUI() {
 
   m_pauseButtons.clear();
   m_pauseButtons.emplace_back("Resume", glm::vec2(startX, startY),
-                              glm::vec2(buttonWidth, buttonHeight),
-                              [this]() { ResumeGame(); });
+                              glm::vec2(buttonWidth, buttonHeight), [this]() {
+                                m_app->GetAudioManager()->Play(
+                                    SFX_ID::MenuClick);
+                                ResumeGame();
+                              });
   m_pauseButtons.emplace_back(
       "Restart", glm::vec2(startX, startY - buttonHeight - buttonSpacing),
-      glm::vec2(buttonWidth, buttonHeight), [this]() { ResetGame(); });
+      glm::vec2(buttonWidth, buttonHeight), [this]() {
+        m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+        ResetGame();
+      });
   m_pauseButtons.emplace_back(
       "Main Menu",
       glm::vec2(startX, startY - (2 * (buttonHeight + buttonSpacing))),
       glm::vec2(buttonWidth, buttonHeight), [this]() {
+        m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
         m_app->GetStateManager()->ChangeState(
             std::make_unique<MainMenuState>());
       });
@@ -422,12 +441,16 @@ void GameplayState::SetupGameOverUI() {
   float startY = gameOverPanel.position.y + 25.0f;
 
   m_gameOverButtons.clear();
-  m_gameOverButtons.emplace_back("Restart", glm::vec2(startX, startY),
-                                 glm::vec2(buttonWidth, buttonHeight),
-                                 [this]() { ResetGame(); });
+  m_gameOverButtons.emplace_back(
+      "Restart", glm::vec2(startX, startY),
+      glm::vec2(buttonWidth, buttonHeight), [this]() {
+        m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+        ResetGame();
+      });
   m_gameOverButtons.emplace_back(
       "Main Menu", glm::vec2(startX + buttonWidth + buttonSpacing, startY),
       glm::vec2(buttonWidth, buttonHeight), [this]() {
+        m_app->GetAudioManager()->Play(SFX_ID::MenuBack);
         m_app->GetStateManager()->ChangeState(
             std::make_unique<MainMenuState>());
       });
@@ -459,6 +482,7 @@ void GameplayState::SetupHudUI() {
   m_hudButtons.emplace_back(
       ICON_FA_COG, settingsPos, buttonDimensions,
       [this]() {
+        m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
         PauseGame();
         m_app->GetStateManager()->PushState(std::make_unique<SettingsState>());
       },
@@ -489,9 +513,9 @@ void GameplayState::RenderGetReadyOverlay(TextRenderer *textRenderer,
     text = "GO!";
   }
 
-  float t = fmod(m_getReadyTimer - 0.5f, 1.0f);
-  float scale = 1.5f + ((1.5f - t) * 2.0f);
-  float alpha = t;
+  float t = fmod(m_getReadyTimer, 1.0f);
+  float scale = 1.0f + ((1.0f - t) * 1.5f);
+  float alpha = t < 0.8f ? 1.0f : (1.0f - t) / 0.2f;
 
   // Use the "Arcade" font for the countdown
   glm::vec2 textSize = textRenderer->MeasureText("Arcade", text, scale);
