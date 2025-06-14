@@ -52,7 +52,7 @@ void GameplayState::Update([[maybe_unused]] Application *app, float deltaTime) {
   }
 
   if (m_ui) {
-    m_ui->Update(deltaTime);
+    m_ui->Update(deltaTime, *m_tetrisGame); // FIX: Dereference the unique_ptr
   }
 
   m_particleSystem->Update(deltaTime);
