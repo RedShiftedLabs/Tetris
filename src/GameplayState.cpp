@@ -2,6 +2,7 @@
 #include "Application.h"
 #include "Random.h"
 #include "Renderer.h"
+#include "TetrisGame.h"
 #include <algorithm>
 #include <iostream>
 
@@ -10,10 +11,6 @@ void GameplayState::OnEnter(Application *app) {
   m_tetrisGame = std::make_unique<TetrisGame>();
   m_ui = std::make_unique<UI>();
   m_particleSystem = std::make_unique<ParticleSystem>();
-
-  if (!UI::Initialize(app->GetTextRenderer())) {
-    std::cerr << "Failed to initialize Gameplay UI" << std::endl;
-  }
 
   auto dims = m_app->GetFramebufferDimensions();
   m_tetrisGame->SetCenterPosition(dims.x, dims.y, app->GetRenderer());
@@ -26,6 +23,11 @@ void GameplayState::OnEnter(Application *app) {
 
 void GameplayState::OnExit() {
   std::cout << "Exiting Gameplay State" << std::endl;
+  if (m_app != nullptr) {
+    if (auto *renderer = m_app->GetRenderer()) {
+      renderer->ClearBlockTextureCache();
+    }
+  }
 }
 
 void GameplayState::HandleInput(Application *app) {

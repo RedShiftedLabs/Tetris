@@ -53,8 +53,6 @@ public:
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
 
-  Renderer *GetRenderer() { return m_renderer.get(); }
-
 private:
   // Core components
   std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> m_window;

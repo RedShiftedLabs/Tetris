@@ -1,7 +1,40 @@
 #include "Grid.h"
 #include <algorithm>
+#include <utility>
 
-Grid::Grid() : m_staticGridId(0), m_hasStaticGrid(false) { clear(); }
+Grid::Grid() : m_renderer(nullptr), m_staticGridId(0), m_hasStaticGrid(false) {
+  clear();
+}
+
+Grid::~Grid() {
+  if (m_hasStaticGrid && (m_renderer != nullptr)) {
+    m_renderer->DestroyStaticGrid(m_staticGridId);
+  }
+}
+
+Grid::Grid(Grid &&other) noexcept
+    : m_grid(std::move(other.m_grid)), m_renderer(other.m_renderer),
+      m_staticGridId(other.m_staticGridId),
+      m_hasStaticGrid(other.m_hasStaticGrid) {
+  other.m_hasStaticGrid = false;
+  other.m_renderer = nullptr;
+}
+
+Grid &Grid::operator=(Grid &&other) noexcept {
+  if (this != &other) {
+    if (m_hasStaticGrid && (m_renderer != nullptr)) {
+      m_renderer->DestroyStaticGrid(m_staticGridId);
+    }
+
+    m_grid = std::move(other.m_grid);
+    m_renderer = other.m_renderer;
+    m_staticGridId = other.m_staticGridId;
+    m_hasStaticGrid = other.m_hasStaticGrid;
+
+    other.m_renderer = nullptr;
+  }
+  return *this;
+}
 
 void Grid::clear() {
   for (auto &row : m_grid) {
@@ -67,26 +100,21 @@ bool Grid::isValidPosition(int x, int y) {
 
 void Grid::InitializeStaticGrid(Renderer *renderer, float cellSize,
                                 const glm::vec2 &gridOffsets) {
-  if (m_hasStaticGrid) {
-    DestroyStaticGrid(renderer);
-  }
-
-  m_staticGridId =
-      renderer->CreateStaticGrid(WIDTH, VISIBLE_HEIGHT, cellSize, gridOffsets);
-  m_hasStaticGrid = true;
-}
-
-void Grid::RenderStaticGrid(Renderer *renderer,
-                            const glm::vec4 &lineColor) const {
-  if (m_hasStaticGrid) {
-    renderer->DrawStaticGrid(m_staticGridId, lineColor);
-  }
-}
-
-void Grid::DestroyStaticGrid(Renderer *renderer) {
-  if (m_hasStaticGrid) {
-    renderer->DestroyStaticGrid(m_staticGridId);
+  if (m_hasStaticGrid && (m_renderer != nullptr)) {
+    m_renderer->DestroyStaticGrid(m_staticGridId);
     m_hasStaticGrid = false;
-    m_staticGridId = 0;
+  }
+
+  m_renderer = renderer;
+  if (m_renderer != nullptr) {
+    m_staticGridId = m_renderer->CreateStaticGrid(WIDTH, VISIBLE_HEIGHT,
+                                                  cellSize, gridOffsets);
+    m_hasStaticGrid = true;
+  }
+}
+
+void Grid::RenderStaticGrid(const glm::vec4 &lineColor) const {
+  if (m_hasStaticGrid && (m_renderer != nullptr)) {
+    m_renderer->DrawStaticGrid(m_staticGridId, lineColor);
   }
 }

@@ -28,6 +28,8 @@ public:
 
   Tetromino GetNextPiece() const { return m_nextPiece; }
   const TetrisCell &GetCell() const { return m_cell; }
+  Grid &GetGrid() { return m_grid; }
+  const Grid &GetGrid() const { return m_grid; }
 
 private:
   Grid m_grid;

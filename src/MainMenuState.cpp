@@ -10,17 +10,6 @@
 
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
-  TextRenderer *textRenderer = app->GetTextRenderer();
-
-  if (!textRenderer->HasFont("Title")) {
-    textRenderer->LoadFont("Title", "data/fonts/JetBrainsMono-SemiBold.ttf",
-                           FontType::REGULAR, 64);
-  }
-  if (!textRenderer->HasFont("Default")) {
-    textRenderer->LoadFont("Default", "data/fonts/JetBrainsMono-SemiBold.ttf",
-                           FontType::REGULAR, 20);
-  }
-
   auto dims = app->GetFramebufferDimensions();
   RecalculateLayout(dims.x, dims.y);
 }
@@ -92,10 +81,11 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
 
   float titleScale = 1.0f + (0.05f * sin(m_titlePulse));
   std::string title = "T E T R I S";
-  glm::vec2 textSize = textRenderer->MeasureText("Title", title, titleScale);
+  glm::vec2 textSize =
+      textRenderer->MeasureText("TitleLarge", title, titleScale);
   glm::vec2 textPos = {(fbSize.x - textSize.x) / 2.0f, fbSize.y * 0.75f};
-  textRenderer->RenderText("Title", projection, title, textPos.x, textPos.y,
-                           titleScale, glm::vec4(1.0f));
+  textRenderer->RenderText("TitleLarge", projection, title, textPos.x,
+                           textPos.y, titleScale, glm::vec4(1.0f));
 
   for (size_t i = 0; i < m_buttons.size(); ++i) {
     bool isSelected = (static_cast<int>(i) == m_selectedButton);

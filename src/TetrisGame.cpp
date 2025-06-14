@@ -43,12 +43,8 @@ void TetrisGame::SetCenterPosition(float windowWidth, float windowHeight,
 
   m_cell.SetGridOffset(finalOffsetX, finalOffsetY);
 
-  m_grid.DestroyStaticGrid(renderer);
-
-  if (renderer != nullptr) {
-    m_grid.InitializeStaticGrid(renderer, m_cell.GetSize(),
-                                m_cell.GetGridOffsets());
-  }
+  m_grid.InitializeStaticGrid(renderer, m_cell.GetSize(),
+                              m_cell.GetGridOffsets());
 }
 
 PlaceResult TetrisGame::Update(float deltaTime) {
@@ -72,7 +68,7 @@ void TetrisGame::Render(Renderer *renderer) {
     return;
   }
 
-  m_grid.RenderStaticGrid(renderer, glm::vec4(0.6f, 0.6f, 0.6f, 0.7f));
+  m_grid.RenderStaticGrid(glm::vec4(0.6f, 0.6f, 0.6f, 0.7f));
 
   for (int y = 0; y < Grid::ACTUAL_HEIGHT; ++y) {
     for (int x = 0; x < Grid::WIDTH; ++x) {
@@ -292,5 +288,6 @@ void TetrisGame::Reset() {
   m_totalLinesCleared = 0;
   m_fallTimer = 0.0f;
   m_fallSpeed = GetFallSpeedForLevel(m_level);
+  m_pieceGenerator = PieceGenerator();
   SpawnNewPiece();
 }

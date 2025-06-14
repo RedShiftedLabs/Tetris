@@ -182,12 +182,7 @@ void Renderer::Shutdown() {
   m_data->staticGrids.clear();
 
   // Clean up block texture cache
-  for (const auto &[color, textureId] : m_data->blockTextureCache) {
-    if (textureId != 0) {
-      glDeleteTextures(1, &textureId);
-    }
-  }
-  m_data->blockTextureCache.clear();
+  ClearBlockTextureCache();
 
   // Clean up main geometry
   if (m_data->quadVAO != 0) {
@@ -513,6 +508,15 @@ GLuint Renderer::GetOrCreateBlockTexture(const glm::vec4 &color) {
   return textureID;
 }
 
+void Renderer::ClearBlockTextureCache() {
+  for (const auto &[color, textureId] : m_data->blockTextureCache) {
+    if (textureId != 0) {
+      glDeleteTextures(1, &textureId);
+    }
+  }
+  m_data->blockTextureCache.clear();
+}
+
 // --- Setup Helpers ---
 void Renderer::CreateQuadMesh() {
   float quadVertices[] = {
@@ -653,9 +657,10 @@ void Renderer::EndBatchQuads() {
 
   glDrawArrays(GL_TRIANGLES, 0, (GLsizei)m_data->quadBatchVertices.size());
 
+  glDisableVertexAttribArray(1);
+  glDisableVertexAttribArray(0);
   glBindVertexArray(0);
-  glDisableVertexAttribArray(
-      1); // Good practice to disable attributes when done.
+
   m_data->quadBatchVertices.clear();
   m_data->quadBatchActive = false;
 }

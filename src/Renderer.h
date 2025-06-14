@@ -45,6 +45,7 @@ public:
   void EndBatchQuads();
 
   GLuint GetOrCreateBlockTexture(const glm::vec4 &color);
+  void ClearBlockTextureCache();
 
 private:
   struct StaticGrid;

@@ -1,7 +1,6 @@
 // Tetromino.cpp
 #include "Tetromino.h"
 #include <algorithm>
-#include <random>
 
 namespace {
 constexpr std::array<WallKickTests, 8> JLSTZ_KICKS = {{
@@ -111,14 +110,4 @@ std::array<Position, 5> Tetromino::GetWallKickData(TetrominoType type,
     return I_KICKS[static_cast<uint8_t>(transition)];
   } // J, L, S, Z, T pieces
   return JLSTZ_KICKS[static_cast<uint8_t>(transition)];
-}
-
-// Factory function for random piece generation
-inline Tetromino CreateRandomTetromino(int8_t x, int8_t y) {
-  static thread_local std::random_device rd;
-  static thread_local std::mt19937 gen(rd());
-  static thread_local std::uniform_int_distribution<int> dis(
-      0, static_cast<int>(TetrominoType::COUNT) - 1);
-
-  return Tetromino(static_cast<TetrominoType>(dis(gen)), x, y);
 }

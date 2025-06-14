@@ -22,8 +22,6 @@ void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
     return;
   }
 
-  GLuint textureID = renderer->GetOrCreateBlockTexture(color);
-
   float pixelX = m_gridOffsetX + (gridX * m_cellSize) + (m_cellSize * 0.5f);
   float pixelY = m_gridOffsetY + (gridY * m_cellSize) + (m_cellSize * 0.5f);
   float drawSize = m_cellSize * 0.9f;
@@ -32,5 +30,15 @@ void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
   model = glm::translate(model, glm::vec3(pixelX, pixelY, 0.0f));
   model = glm::scale(model, glm::vec3(drawSize, drawSize, 1.0f));
 
-  renderer->DrawTexturedQuad(model, tint, textureID);
+  GLuint textureID = renderer->GetOrCreateBlockTexture(color);
+
+  // FIX: Check for a valid texture ID. If texture creation fails, it returns 0.
+  // Using texture ID 0 in a textured draw call causes the "unloadable" error on
+  // macOS.
+  if (textureID == 0) {
+    // Fallback: draw a simple, untextured quad with the desired color.
+    renderer->DrawQuad(model, color * tint);
+  } else {
+    renderer->DrawTexturedQuad(model, tint, textureID);
+  }
 }

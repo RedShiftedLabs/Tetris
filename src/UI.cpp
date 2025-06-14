@@ -8,42 +8,6 @@
 UI::UI() = default;
 UI::~UI() = default;
 
-bool UI::Initialize(TextRenderer *textRenderer) {
-  if (textRenderer == nullptr) {
-    return false;
-  }
-
-  bool success = true;
-
-  struct FontConfig {
-    const char *name;
-    const char *path;
-    FontType type;
-    int size;
-  };
-
-  const FontConfig fonts[] = {
-      {"Default", "data/fonts/JetBrainsMono-SemiBold.ttf", FontType::REGULAR,
-       20},
-      {"FontAwesome", "data/fonts/fontawesome/fa-solid-900.ttf", FontType::ICON,
-       18},
-      {"Title", "data/fonts/JetBrainsMono-SemiBold.ttf", FontType::REGULAR,
-       32}};
-
-  for (const auto &font : fonts) {
-    if (!textRenderer->HasFont(font.name)) {
-      success &=
-          textRenderer->LoadFont(font.name, font.path, font.type, font.size);
-    }
-  }
-
-  if (success) {
-    textRenderer->BuildAtlas();
-  }
-
-  return success;
-}
-
 void UI::Update(float deltaTime, const TetrisGame &game) {
   constexpr float ANIM_SPEED = 1.5f;
   constexpr float LINE_CLEAR_SPEED = 2.0f;
@@ -249,7 +213,7 @@ void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game) {
 
   const glm::vec2 panelCenter =
       m_layout->nextPiecePanel.position + m_layout->nextPiecePanel.size * 0.5f;
-  const glm::vec2 adjustedCenter = {panelCenter.x, panelCenter.y - 25.0f};
+  const glm::vec2 adjustedCenter = {panelCenter.x, panelCenter.y - 15.0f};
 
   const float centeringOriginX =
       adjustedCenter.x - (bounds.width * blockSize / 2.0f);
@@ -273,10 +237,6 @@ void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game) {
 
 UI::PieceBounds UI::CalculatePieceBounds(
     const std::array<Position, Tetromino::BLOCKS_PER_PIECE> &positions) {
-  if (positions.empty()) {
-    return PieceBounds{0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-  }
-
   PieceBounds bounds{
       static_cast<float>(positions[0].x), static_cast<float>(positions[0].x),
       static_cast<float>(positions[0].y), static_cast<float>(positions[0].y)};
@@ -312,7 +272,7 @@ void UI::RenderControlsPanel(Renderer *renderer, TextRenderer *textRenderer,
   const std::array<std::pair<std::string, std::string>, 5> controls = {
       {{"A/D", "Move"},
        {"S", "Soft Drop"},
-       {"W/Q", "Rotate"},
+       {"W/UP", "Rotate"},
        {"SPACE", "Hard Drop"},
        {"R", "Restart"}}};
 
@@ -330,7 +290,8 @@ void UI::RenderGameOverPanel(Renderer *renderer, TextRenderer *textRenderer,
                              const glm::mat4 &projection) {
   const auto [alpha, scale] = GetGameOverAnimationValues();
   const glm::vec4 scrimColor = {0.0f, 0.0f, 0.0f, 0.5f * alpha};
-  renderer->DrawQuad(glm::vec3(0, 0, 0), {800, 1200}, scrimColor);
+  renderer->DrawQuad(glm::vec3(0, 0, 0),
+                     {m_layout->lastWidth, m_layout->lastHeight}, scrimColor);
   UIPanel gameOverPanel = m_layout->gameOverPanel;
   RenderPanel(renderer, gameOverPanel, projection);
   RenderGameOverText(textRenderer, gameOverPanel, alpha, scale, projection);

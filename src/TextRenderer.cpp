@@ -49,6 +49,7 @@ void TextRenderer::Initialize() {
   glGenBuffers(1, &m_VBO);
   glBindVertexArray(m_VAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
+  // Pre-allocate a reasonably large buffer for dynamic text rendering
   glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * 6 * 4 * 1024, nullptr,
                GL_DYNAMIC_DRAW);
   glEnableVertexAttribArray(0);
@@ -282,9 +283,14 @@ void TextRenderer::RenderText(const std::string &fontName,
   }
 
   if (!vertices.empty()) {
+    const GLsizeiptr bufferSize = sizeof(GLfloat) * vertices.size();
     glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * vertices.size(),
-                 vertices.data(), GL_DYNAMIC_DRAW);
+    if (bufferSize > static_cast<GLsizeiptr>(sizeof(GLfloat) * 6 * 4 * 1024)) {
+      glBufferData(GL_ARRAY_BUFFER, bufferSize, vertices.data(),
+                   GL_DYNAMIC_DRAW);
+    } else {
+      glBufferSubData(GL_ARRAY_BUFFER, 0, bufferSize, vertices.data());
+    }
     glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size() / 4));
   }
 

@@ -45,7 +45,6 @@ public:
   UI(const UI &) = delete;
   UI &operator=(const UI &) = delete;
 
-  static bool Initialize(TextRenderer *textRenderer);
   void Update(float deltaTime, const TetrisGame &game);
   void Render(Renderer *renderer, TextRenderer *textRenderer,
               const TetrisGame &game, const glm::mat4 &projection,

@@ -14,14 +14,7 @@ Application::Application()
       m_backgroundColor(0.05f, 0.05f, 0.08f, 1.0f),
       m_windowWidth(DEFAULT_WIDTH), m_windowHeight(DEFAULT_HEIGHT),
       m_framebufferWidth(DEFAULT_WIDTH), m_framebufferHeight(DEFAULT_HEIGHT),
-      m_lastFrameTime(0.0), m_deltaTime(0.0) {
-  std::fill(std::begin(m_keysPressed), std::end(m_keysPressed), false);
-  std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
-  std::fill(std::begin(m_mouseButtonsPressed), std::end(m_mouseButtonsPressed),
-            false);
-  std::fill(std::begin(m_mouseButtonsJustPressed),
-            std::end(m_mouseButtonsJustPressed), false);
-}
+      m_lastFrameTime(0.0), m_deltaTime(0.0) {}
 
 Application::~Application() { Shutdown(); }
 
@@ -40,6 +33,23 @@ bool Application::Initialize() {
     }
 
     m_textRenderer = std::make_unique<TextRenderer>();
+    m_textRenderer->Initialize();
+
+    // Pre-load all fonts required by the application to avoid re-building the
+    // atlas later.
+    std::cout << "Loading fonts..." << std::endl;
+    m_textRenderer->LoadFont("Default", "data/fonts/JetBrainsMono-SemiBold.ttf",
+                             FontType::REGULAR, 20);
+    m_textRenderer->LoadFont("TitleLarge",
+                             "data/fonts/JetBrainsMono-SemiBold.ttf",
+                             FontType::REGULAR, 64);
+    m_textRenderer->LoadFont("Title", "data/fonts/JetBrainsMono-SemiBold.ttf",
+                             FontType::REGULAR, 32);
+    m_textRenderer->LoadFont("FontAwesome",
+                             "data/fonts/fontawesome/fa-solid-900.ttf",
+                             FontType::ICON, 18);
+    m_textRenderer
+        ->BuildAtlas(); // Build the atlas once after loading all fonts.
 
     m_gameStateManager = std::make_unique<GameStateManager>(this);
     m_gameStateManager->PushState(std::make_unique<MainMenuState>());
@@ -230,7 +240,7 @@ void Application::KeyCallback(GLFWwindow *window, int key,
   }
 
   if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-    app->m_isRunning = false;
+    app->Quit();
   }
 }
 
@@ -292,6 +302,6 @@ void Application::WindowCloseCallback(GLFWwindow *window) {
   Application *app =
       static_cast<Application *>(glfwGetWindowUserPointer(window));
   if (app != nullptr) {
-    app->m_isRunning = false;
+    app->Quit();
   }
 }

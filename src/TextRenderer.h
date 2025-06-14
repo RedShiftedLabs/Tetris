@@ -1,6 +1,7 @@
 #pragma once
 
-#include "freetype/freetype.h"
+#include <ft2build.h>
+#include FT_FREETYPE_H
 #include "glm/fwd.hpp"
 #include <glad/glad.h>
 #include <glm/glm.hpp>
@@ -36,6 +37,7 @@ public:
   TextRenderer(const TextRenderer &) = delete;
   TextRenderer &operator=(const TextRenderer &) = delete;
 
+  void Initialize();
   bool LoadFont(const std::string &fontName, const std::string &fontPath,
                 FontType type, GLuint fontSize);
   void BuildAtlas();
@@ -61,7 +63,6 @@ private:
   bool m_isInitialized = false;
   bool m_atlasNeedsRebuild = false;
 
-  void Initialize();
   void Shutdown();
   static std::pair<uint32_t, uint32_t> GetCharacterRange(FontType type);
   static void UpdateAtlasLayout(int glyphWidth, int glyphHeight, int atlasWidth,
