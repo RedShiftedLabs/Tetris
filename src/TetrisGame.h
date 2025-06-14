@@ -3,6 +3,7 @@
 #include "PieceGenerator.h"
 #include "TetrisCell.h"
 #include "Tetromino.h"
+#include <optional>
 
 class TetrisGame {
 public:
@@ -16,6 +17,7 @@ public:
   void MoveRight();
   PlaceResult MoveDown();
   void Rotate(bool clockwise = true);
+  void HoldPiece();
   PlaceResult Drop();
 
   void Reset();
@@ -26,6 +28,7 @@ public:
   void SetCenterPosition(float windowWidth, float windowHeight,
                          Renderer *renderer);
 
+  std::optional<Tetromino> GetHeldPiece() const { return m_heldPiece; }
   Tetromino GetNextPiece() const { return m_nextPiece; }
   const TetrisCell &GetCell() const { return m_cell; }
   Grid &GetGrid() { return m_grid; }
@@ -36,8 +39,10 @@ private:
   TetrisCell m_cell;
   Tetromino m_currentPiece;
   Tetromino m_nextPiece;
+  std::optional<Tetromino> m_heldPiece;
 
   bool m_gameOver;
+  bool m_canSwap;
   int m_score;
   int m_level;
   int m_totalLinesCleared;

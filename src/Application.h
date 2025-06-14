@@ -7,10 +7,13 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
 #include <string>
+#include <vector>
 
+// Forward declarations
 class Renderer;
 class TextRenderer;
 class GameStateManager;
+struct Button; // Forward declare Button struct
 
 class Application {
 public:
@@ -37,6 +40,7 @@ public:
             static_cast<float>(m_framebufferHeight)};
   }
   double GetDeltaTime() const { return m_deltaTime; }
+  bool IsVSyncEnabled() const { return m_vsyncEnabled; }
 
   // Input Getters
   bool IsKeyJustPressed(int key) const;
@@ -52,6 +56,7 @@ public:
   // Configuration
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
+  void ToggleExitPrompt();
 
 private:
   // Core components
@@ -83,15 +88,26 @@ private:
   bool m_mouseButtonsJustPressed[GLFW_MOUSE_BUTTON_LAST + 1] = {};
   glm::vec2 m_mousePos{0.0f, 0.0f};
 
+  // Exit Prompt state
+  bool m_isExitPromptActive = false;
+  float m_exitPromptAnimTimer = 0.0f;
+  std::vector<Button> m_exitPromptButtons;
+  int m_selectedExitButton = 0;
+
   // Initialization
   void InitializeGLFW();
   void InitializeOpenGL();
+  void SetupExitPrompt();
 
   // Main loop
   void UpdateTiming();
   void Update();
   void Render();
   void Shutdown();
+
+  // Exit Prompt methods
+  void HandleExitPromptInput();
+  void RenderExitPrompt();
 
   // Utilities
   void UpdateWindowSize();

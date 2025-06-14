@@ -4,9 +4,31 @@
 #include "MainMenuState.h"
 #include "Renderer.h"
 #include "TextRenderer.h"
+#include "UI/Button.h" // Include for the exit prompt buttons
 #include <GLFW/glfw3.h>
+#include <algorithm> // for std::clamp
 #include <iostream>
 #include <stdexcept>
+
+static float EaseOutBounce(float t) {
+  constexpr float n1 = 7.5625f;
+  constexpr float d1 = 2.75f;
+  t = std::clamp(t, 0.0f, 1.0f);
+
+  if (t < 1.0f / d1) {
+    return n1 * t * t;
+  }
+  if (t < 2.0f / d1) {
+    t -= 1.5f / d1;
+    return (n1 * t * t) + 0.75f;
+  }
+  if (t < 2.5f / d1) {
+    t -= 2.25f / d1;
+    return (n1 * t * t) + 0.9375f;
+  }
+  t -= 2.625f / d1;
+  return (n1 * t * t) + 0.984375f;
+}
 
 Application::Application()
     : m_window(nullptr, glfwDestroyWindow), m_windowTitle("Tetris Game"),
@@ -35,8 +57,6 @@ bool Application::Initialize() {
     m_textRenderer = std::make_unique<TextRenderer>();
     m_textRenderer->Initialize();
 
-    // Pre-load all fonts required by the application to avoid re-building the
-    // atlas later.
     std::cout << "Loading fonts..." << std::endl;
     m_textRenderer->LoadFont("Default", "data/fonts/JetBrainsMono-SemiBold.ttf",
                              FontType::REGULAR, 20);
@@ -48,8 +68,9 @@ bool Application::Initialize() {
     m_textRenderer->LoadFont("FontAwesome",
                              "data/fonts/fontawesome/fa-solid-900.ttf",
                              FontType::ICON, 18);
-    m_textRenderer
-        ->BuildAtlas(); // Build the atlas once after loading all fonts.
+    m_textRenderer->BuildAtlas();
+
+    SetupExitPrompt();
 
     m_gameStateManager = std::make_unique<GameStateManager>(this);
     m_gameStateManager->PushState(std::make_unique<MainMenuState>());
@@ -131,6 +152,39 @@ void Application::InitializeOpenGL() {
   glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
 }
 
+void Application::SetupExitPrompt() {
+  float fbWidth = static_cast<float>(m_framebufferWidth);
+  float fbHeight = static_cast<float>(m_framebufferHeight);
+  float panelWidth = 300.0f;
+  float panelHeight = 150.0f;
+  float panelX = (fbWidth - panelWidth) / 2.0f;
+  float panelY = (fbHeight - panelHeight) / 2.0f;
+
+  float buttonWidth = 120.0f;
+  float buttonHeight = 40.0f;
+  float buttonY = panelY + 20.0f;
+  float buttonSpacing = 20.0f;
+  float totalButtonsWidth = (buttonWidth * 2) + buttonSpacing;
+  float buttonStartX = panelX + ((panelWidth - totalButtonsWidth) / 2.0f);
+
+  // Define a "danger" style for the quit button
+  ButtonStyle dangerStyle;
+  dangerStyle.normalColor = {0.6f, 0.1f, 0.15f, 1.0f};   // Dark Red
+  dangerStyle.selectedColor = {0.8f, 0.2f, 0.25f, 1.0f}; // Brighter Red
+  dangerStyle.borderColor = {1.0f, 0.5f, 0.5f, 1.0f};    // Light Red border
+
+  m_exitPromptButtons.clear();
+  // "No" button uses the default style
+  m_exitPromptButtons.emplace_back("No, Stay", glm::vec2(buttonStartX, buttonY),
+                                   glm::vec2(buttonWidth, buttonHeight),
+                                   [this]() { ToggleExitPrompt(); });
+
+  // "Yes" button uses the new danger style
+  m_exitPromptButtons.emplace_back(
+      "Quit", glm::vec2(buttonStartX + buttonWidth + buttonSpacing, buttonY),
+      glm::vec2(buttonWidth, buttonHeight), [this]() { Quit(); }, dangerStyle);
+}
+
 void Application::Run() {
   while (m_isRunning && !m_gameStateManager->IsEmpty() &&
          (glfwWindowShouldClose(m_window.get()) == 0)) {
@@ -149,8 +203,18 @@ void Application::UpdateTiming() {
 void Application::Update() {
   glfwPollEvents();
   UpdateWindowSize();
-  m_gameStateManager->HandleInput();
-  m_gameStateManager->Update(static_cast<float>(m_deltaTime));
+
+  if (m_isExitPromptActive) {
+    HandleExitPromptInput();
+    if (m_exitPromptAnimTimer > 0.0f) {
+      m_exitPromptAnimTimer -= static_cast<float>(m_deltaTime) * 4.0f;
+      m_exitPromptAnimTimer = std::max(0.0f, m_exitPromptAnimTimer);
+    }
+  } else {
+    m_gameStateManager->HandleInput();
+    m_gameStateManager->Update(static_cast<float>(m_deltaTime));
+  }
+
   ResetInputFrameState();
 }
 
@@ -183,8 +247,116 @@ void Application::Render() {
   glClearColor(m_backgroundColor.r, m_backgroundColor.g, m_backgroundColor.b,
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  // Render the current game state first
   m_gameStateManager->Render(m_renderer.get());
+
+  // Render the exit prompt on top if active
+  if (m_isExitPromptActive) {
+    RenderExitPrompt();
+  }
+
   glfwSwapBuffers(m_window.get());
+}
+
+void Application::RenderExitPrompt() {
+  glm::vec2 fbSize = GetFramebufferDimensions();
+  glm::mat4 projection = glm::ortho(0.0f, fbSize.x, 0.0f, fbSize.y);
+
+  float animT = 1.0f - m_exitPromptAnimTimer;
+  float scale = EaseOutBounce(animT);
+  float alpha = animT;
+
+  // Draw semi-transparent scrim
+  m_renderer->DrawQuad({0, 0, 0}, fbSize, {0.0f, 0.0f, 0.0f, 0.5f * alpha});
+
+  // Panel dimensions
+  float panelWidth = 400.0f;
+  float panelHeight = 180.0f;
+  float panelX = (fbSize.x - panelWidth) / 2.0f;
+  float panelY = (fbSize.y - panelHeight) / 2.0f;
+  glm::vec2 panelCenter = {panelX + (panelWidth / 2.0f),
+                           panelY + (panelHeight / 2.0f)};
+
+  // Apply scale animation
+  glm::mat4 model = glm::mat4(1.0f);
+  model = glm::translate(model, glm::vec3(panelCenter, 0.0f));
+  model = glm::scale(model, glm::vec3(scale, scale, 1.0f));
+  model = glm::translate(model, glm::vec3(-panelCenter, 0.0f));
+  glm::mat4 finalProjection = projection * model;
+
+  // Render Panel
+  m_renderer->DrawRoundedPanel({panelX, panelY}, {panelWidth, panelHeight},
+                               {0.1f, 0.1f, 0.15f, 0.95f * alpha}, 8.0f, 2.0f,
+                               {0.3f, 0.3f, 0.4f, alpha}, finalProjection);
+
+  // Render Text
+  std::string title = "Are you sure you want to quit?";
+  glm::vec2 textSize = m_textRenderer->MeasureText("Default", title, 1.0f);
+  glm::vec2 textPos = {panelX + ((panelWidth - textSize.x) / 2.0f),
+                       panelY + panelHeight - 50.0f};
+  glm::vec4 textColor = {1.0f, 1.0f, 1.0f, alpha};
+  m_textRenderer->RenderText("Default", finalProjection, title, textPos.x,
+                             textPos.y, 1.0f, textColor);
+
+  // Render Buttons
+  for (size_t i = 0; i < m_exitPromptButtons.size(); ++i) {
+    bool isSelected = (static_cast<int>(i) == m_selectedExitButton);
+    m_exitPromptButtons[i].Render(m_renderer.get(), m_textRenderer.get(),
+                                  finalProjection, isSelected);
+  }
+}
+
+void Application::HandleExitPromptInput() {
+  // Keyboard navigation
+  if (IsKeyJustPressed(GLFW_KEY_LEFT) || IsKeyJustPressed(GLFW_KEY_A)) {
+    m_selectedExitButton = (m_selectedExitButton - 1 + 2) % 2;
+  }
+  if (IsKeyJustPressed(GLFW_KEY_RIGHT) || IsKeyJustPressed(GLFW_KEY_D)) {
+    m_selectedExitButton = (m_selectedExitButton + 1) % 2;
+  }
+  if (IsKeyJustPressed(GLFW_KEY_ENTER) || IsKeyJustPressed(GLFW_KEY_SPACE)) {
+    if (m_selectedExitButton >= 0 &&
+        m_selectedExitButton < static_cast<int>(m_exitPromptButtons.size())) {
+      m_exitPromptButtons[m_selectedExitButton].onClick();
+      return;
+    }
+  }
+
+  // Mouse navigation
+  glm::vec2 mousePos = GetMousePosition();
+  glm::vec2 windowSize = GetWindowDimensions();
+  glm::vec2 fbSize = GetFramebufferDimensions();
+
+  if (windowSize.x > 0.0f) {
+    mousePos.x *= (fbSize.x / windowSize.x);
+  }
+  if (windowSize.y > 0.0f) {
+    mousePos.y *= (fbSize.y / windowSize.y);
+  }
+  mousePos.y = fbSize.y - mousePos.y;
+
+  for (size_t i = 0; i < m_exitPromptButtons.size(); ++i) {
+    const auto &button = m_exitPromptButtons[i];
+    if (mousePos.x >= button.position.x &&
+        mousePos.x <= button.position.x + button.size.x &&
+        mousePos.y >= button.position.y &&
+        mousePos.y <= button.position.y + button.size.y) {
+      m_selectedExitButton = static_cast<int>(i);
+      if (IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+        button.onClick();
+        return;
+      }
+    }
+  }
+}
+
+void Application::ToggleExitPrompt() {
+  m_isExitPromptActive = !m_isExitPromptActive;
+  if (m_isExitPromptActive) {
+    m_exitPromptAnimTimer = 1.0f; // Start animation
+    m_selectedExitButton = 0;     // Default to "No"
+  }
 }
 
 void Application::Shutdown() {
@@ -240,7 +412,7 @@ void Application::KeyCallback(GLFWwindow *window, int key,
   }
 
   if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-    app->Quit();
+    app->ToggleExitPrompt();
   }
 }
 
@@ -292,6 +464,8 @@ void Application::FramebufferSizeCallback(GLFWwindow *window, int width,
 
     glViewport(0, 0, width, height);
 
+    app->SetupExitPrompt();
+
     if (app->m_gameStateManager && !app->m_gameStateManager->IsEmpty()) {
       app->m_gameStateManager->GetCurrentState()->OnResize(width, height);
     }
@@ -302,6 +476,8 @@ void Application::WindowCloseCallback(GLFWwindow *window) {
   Application *app =
       static_cast<Application *>(glfwGetWindowUserPointer(window));
   if (app != nullptr) {
-    app->Quit();
+    if (!app->m_isExitPromptActive) {
+      app->ToggleExitPrompt();
+    }
   }
 }

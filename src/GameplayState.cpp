@@ -12,10 +12,6 @@ void GameplayState::OnEnter(Application *app) {
   m_ui = std::make_unique<UI>();
   m_particleSystem = std::make_unique<ParticleSystem>();
 
-  // NOTE: UI initialization (font loading) is now handled globally in
-  // Application::Initialize to prevent re-loading and re-building the font
-  // atlas between states.
-
   auto dims = m_app->GetFramebufferDimensions();
   m_tetrisGame->SetCenterPosition(dims.x, dims.y, app->GetRenderer());
   if (m_ui) {
@@ -27,11 +23,8 @@ void GameplayState::OnEnter(Application *app) {
 
 void GameplayState::OnExit() {
   std::cout << "Exiting Gameplay State" << std::endl;
-  if (m_app) {
+  if (m_app != nullptr) {
     if (auto *renderer = m_app->GetRenderer()) {
-      // Clear textures that were created specifically for this gameplay
-      // session. This is crucial for preventing resource conflicts on state
-      // transitions or shutdown.
       renderer->ClearBlockTextureCache();
     }
   }
@@ -71,6 +64,9 @@ void GameplayState::HandleInput(Application *app) {
   }
   if (app->IsKeyJustPressed(GLFW_KEY_SPACE)) {
     TriggerTetrisEffect(m_tetrisGame->Drop());
+  }
+  if (app->IsKeyJustPressed(GLFW_KEY_C)) {
+    m_tetrisGame->HoldPiece();
   }
 }
 

@@ -51,6 +51,7 @@ void UI::Render(Renderer *renderer, TextRenderer *textRenderer,
 
   RenderStatsPanel(renderer, textRenderer, game, projection);
   RenderNextPiecePanel(renderer, textRenderer, game, projection);
+  RenderHoldPiecePanel(renderer, textRenderer, game, projection);
   RenderControlsPanel(renderer, textRenderer, projection);
 
   if (game.IsGameOver()) {
@@ -235,6 +236,60 @@ void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game) {
   }
 }
 
+void UI::RenderHoldPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
+                              const TetrisGame &game,
+                              const glm::mat4 &projection) {
+  RenderPanel(renderer, m_layout->holdPiecePanel, projection);
+
+  const float titleX = m_layout->holdPiecePanel.position.x + m_theme.padding;
+  const float titleY = m_layout->holdPiecePanel.position.y +
+                       m_layout->holdPiecePanel.size.y - m_theme.padding -
+                       20.0f;
+
+  textRenderer->RenderText("Default", projection, "HOLD", titleX, titleY, 1.0f,
+                           m_theme.secondaryText);
+
+  if (auto heldPieceOpt = game.GetHeldPiece()) {
+    const Tetromino &heldPiece = *heldPieceOpt;
+    const auto color = TetrisCell::GetColor(heldPiece.GetColor());
+    const float blockSize = game.GetCell().GetSize() * 0.8f;
+
+    GLuint textureID = renderer->GetOrCreateBlockTexture(color);
+    if (textureID == 0) {
+      return;
+    }
+
+    const Tetromino previewPiece(heldPiece.GetType(), 0, 0);
+    std::array<Position, Tetromino::BLOCKS_PER_PIECE> localPositions;
+    previewPiece.FillBlockPositions(localPositions);
+    const auto bounds = CalculatePieceBounds(localPositions);
+
+    const glm::vec2 panelCenter = m_layout->holdPiecePanel.position +
+                                  m_layout->holdPiecePanel.size * 0.5f;
+    const glm::vec2 adjustedCenter = {panelCenter.x, panelCenter.y - 15.0f};
+
+    const float centeringOriginX =
+        adjustedCenter.x - (bounds.width * blockSize / 2.0f);
+    const float centeringOriginY =
+        adjustedCenter.y + (bounds.height * blockSize / 2.0f);
+
+    for (const auto &localPos : localPositions) {
+      const float drawSize = blockSize * 0.9f;
+      const glm::vec2 blockCenter = {
+          centeringOriginX +
+              ((static_cast<float>(localPos.x) - bounds.minX + 0.5f) *
+               blockSize),
+          centeringOriginY -
+              ((static_cast<float>(localPos.y) - bounds.minY + 0.5f) *
+               blockSize)};
+      glm::mat4 model = glm::mat4(1.0f);
+      model = glm::translate(model, glm::vec3(blockCenter, 0.0f));
+      model = glm::scale(model, glm::vec3(drawSize, drawSize, 1.0f));
+      renderer->DrawTexturedQuad(model, glm::vec4(1.0f), textureID);
+    }
+  }
+}
+
 UI::PieceBounds UI::CalculatePieceBounds(
     const std::array<Position, Tetromino::BLOCKS_PER_PIECE> &positions) {
   PieceBounds bounds{
@@ -269,11 +324,12 @@ void UI::RenderControlsPanel(Renderer *renderer, TextRenderer *textRenderer,
                            0.9f, m_theme.secondaryText);
   currentY -= lineHeight + 4.0f;
 
-  const std::array<std::pair<std::string, std::string>, 5> controls = {
+  const std::array<std::pair<std::string, std::string>, 6> controls = {
       {{"A/D", "Move"},
        {"S", "Soft Drop"},
        {"W/UP", "Rotate"},
        {"SPACE", "Hard Drop"},
+       {"C", "Hold"},
        {"R", "Restart"}}};
 
   for (const auto &[key, action] : controls) {
@@ -441,16 +497,19 @@ UI::Layout::Layout(float screenWidth, float screenHeight)
                  {0.12f, 0.12f, 0.18f, 0.9f}),
       nextPiecePanel({screenWidth - 160.0f, screenHeight - 170.0f},
                      {140.0f, 150.0f}, {0.12f, 0.12f, 0.18f, 0.9f}),
+      holdPiecePanel({screenWidth - 160.0f, screenHeight - 340.0f},
+                     {140.0f, 150.0f}, {0.12f, 0.12f, 0.18f, 0.9f}),
       gameOverPanel(
           {(screenWidth * 0.5f) - 200.0f, (screenHeight * 0.5f) - 100.0f},
           {400.0f, 200.0f}, {0.1f, 0.1f, 0.15f, 0.95f}),
-      controlsPanel({20.0f, 20.0f}, {180.0f, 160.0f},
+      controlsPanel({20.0f, 20.0f}, {180.0f, 180.0f},
                     {0.12f, 0.12f, 0.18f, 0.85f}),
       lastWidth(screenWidth), lastHeight(screenHeight) {}
 
 void UI::Layout::Update(float screenWidth, float screenHeight) {
   statsPanel.position = {20.0f, screenHeight - 200.0f};
   nextPiecePanel.position = {screenWidth - 160.0f, screenHeight - 170.0f};
+  holdPiecePanel.position = {screenWidth - 160.0f, screenHeight - 340.0f};
   gameOverPanel.position = {(screenWidth * 0.5f) - 200.0f,
                             (screenHeight * 0.5f) - 100.0f};
   controlsPanel.position = {20.0f, 20.0f};

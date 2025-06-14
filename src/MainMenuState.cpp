@@ -5,6 +5,7 @@
 #include "GameStateManager.h"
 #include "GameplayState.h"
 #include "Renderer.h"
+#include "SettingsState.h"
 #include "TextRenderer.h"
 #include <iostream>
 
@@ -116,13 +117,15 @@ void MainMenuState::RecalculateLayout(float screenWidth, float screenHeight) {
   m_buttons.emplace_back(
       "Settings",
       glm::vec2(buttonStartX, startY - buttonHeight - buttonSpacing),
-      glm::vec2(buttonWidth, buttonHeight),
-      []() { std::cout << "Settings clicked! (State not implemented)\n"; });
+      glm::vec2(buttonWidth, buttonHeight), [this]() {
+        m_app->GetStateManager()->PushState(std::make_unique<SettingsState>());
+      });
 
   m_buttons.emplace_back(
       "Exit",
       glm::vec2(buttonStartX, startY - (2 * (buttonHeight + buttonSpacing))),
-      glm::vec2(buttonWidth, buttonHeight), [this]() { m_app->Quit(); });
+      glm::vec2(buttonWidth, buttonHeight),
+      [this]() { m_app->ToggleExitPrompt(); });
 
   if (m_selectedButton >= static_cast<int>(m_buttons.size())) {
     m_selectedButton = 0;

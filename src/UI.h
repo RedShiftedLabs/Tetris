@@ -72,6 +72,7 @@ private:
   struct Layout {
     UIPanel statsPanel;
     UIPanel nextPiecePanel;
+    UIPanel holdPiecePanel;
     UIPanel gameOverPanel;
     UIPanel controlsPanel;
 
@@ -101,6 +102,9 @@ private:
   void RenderStatsPanel(Renderer *renderer, TextRenderer *textRenderer,
                         const TetrisGame &game, const glm::mat4 &projection);
   void RenderNextPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
+                            const TetrisGame &game,
+                            const glm::mat4 &projection);
+  void RenderHoldPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
                             const TetrisGame &game,
                             const glm::mat4 &projection);
   void RenderGameOverPanel(Renderer *renderer, TextRenderer *textRenderer,

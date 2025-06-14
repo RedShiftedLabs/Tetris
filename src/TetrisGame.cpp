@@ -2,11 +2,13 @@
 #include "TetrisGame.h"
 #include "Renderer.h"
 #include <algorithm>
+#include <utility>
 
 TetrisGame::TetrisGame()
     : m_currentPiece(TetrominoType::I, 0, 0),
-      m_nextPiece(TetrominoType::I, 0, 0), m_gameOver(false), m_score(0),
-      m_level(1), m_totalLinesCleared(0), m_fallTimer(0.0f), m_fallSpeed(1.0f) {
+      m_nextPiece(TetrominoType::I, 0, 0), m_heldPiece(std::nullopt),
+      m_gameOver(false), m_canSwap(true), m_score(0), m_level(1),
+      m_totalLinesCleared(0), m_fallTimer(0.0f), m_fallSpeed(1.0f) {
 
   const float cellSize = 35.0f;
   m_cell.SetSize(cellSize);
@@ -154,6 +156,7 @@ PlaceResult TetrisGame::PlacePiece(const Tetromino &piece) {
 }
 
 void TetrisGame::SpawnNewPiece() {
+  m_canSwap = true;
   m_currentPiece = m_nextPiece;
   m_currentPiece.SetPosition(Grid::WIDTH / 2, 1);
   m_nextPiece = CreateRandomPiece();
@@ -232,6 +235,25 @@ PlaceResult TetrisGame::Drop() {
   return PlacePiece(m_currentPiece);
 }
 
+void TetrisGame::HoldPiece() {
+  if (!m_canSwap) {
+    return;
+  }
+  m_canSwap = false;
+
+  if (!m_heldPiece) {
+    m_heldPiece = m_currentPiece;
+    SpawnNewPiece();
+  } else {
+    std::swap(m_currentPiece, *m_heldPiece);
+    m_currentPiece.SetPosition(Grid::WIDTH / 2, 1);
+    m_currentPiece.SetRotation(0);
+    if (!CanPlacePiece(m_currentPiece)) {
+      m_gameOver = true;
+    }
+  }
+}
+
 Tetromino TetrisGame::GetGhostPiece() const {
   Tetromino ghostPiece = m_currentPiece;
   for (int i = 0; i < Grid::ACTUAL_HEIGHT; ++i) {
@@ -289,5 +311,7 @@ void TetrisGame::Reset() {
   m_fallTimer = 0.0f;
   m_fallSpeed = GetFallSpeedForLevel(m_level);
   m_pieceGenerator = PieceGenerator();
+  m_heldPiece.reset();
+  m_canSwap = true;
   SpawnNewPiece();
 }
