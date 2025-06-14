@@ -1,9 +1,12 @@
 #pragma once
 
+#include "GamePhase.h"
 #include "GameState.h"
 #include "ParticleSystem.h"
 #include "TetrisGame.h"
 #include "UI.h"
+#include "UI/Button.h"
+#include <vector>
 
 class GameplayState : public GameState {
 public:
@@ -19,6 +22,16 @@ private:
   std::unique_ptr<UI> m_ui;
   std::unique_ptr<ParticleSystem> m_particleSystem;
 
+  // Game Phase Management
+  GamePhase m_currentPhase = GamePhase::GetReady;
+  float m_getReadyTimer = 3.5f;
+
+  // UI Elements
+  std::vector<Button> m_pauseButtons;
+  int m_selectedPauseButton = 0;
+  std::vector<Button> m_gameOverButtons;
+  int m_selectedGameOverButton = 0;
+
   double m_horizontalMoveTimer = 0.0;
   double m_verticalMoveTimer = 0.0;
   double m_moveRepeatDelay = 0.15;
@@ -26,6 +39,24 @@ private:
 
   float m_screenShakeTimer = 0.0f;
   float m_screenShakeIntensity = 0.0f;
+
+  void ResetGame();
+  void PauseGame();
+  void ResumeGame();
+
+  void HandlePlayingInput(Application *app);
+  void HandleMenuInput(Application *app, std::vector<Button> &buttons,
+                       int &selectedButton);
+
+  void SetupPauseUI();
+  void SetupGameOverUI();
+
+  void RenderGetReadyOverlay(TextRenderer *textRenderer,
+                             const glm::mat4 &projection);
+  void RenderPauseOverlay(Renderer *renderer, TextRenderer *textRenderer,
+                          const glm::mat4 &projection);
+  void RenderGameOverButtons(Renderer *renderer, TextRenderer *textRenderer,
+                             const glm::mat4 &projection);
 
   void TriggerTetrisEffect(const PlaceResult &result);
   void EmitLineClearParticles(const PlaceResult &result);

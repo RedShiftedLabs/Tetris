@@ -53,6 +53,8 @@ public:
 
   void Reset();
 
+  UIPanel GetGameOverPanelLayout() const;
+
 private:
   UITheme m_theme;
 
@@ -132,9 +134,6 @@ private:
   void RenderFinalScore(TextRenderer *textRenderer, const TetrisGame &game,
                         const UIPanel &panel, float alpha,
                         const glm::mat4 &projection) const;
-  void RenderRestartInstruction(TextRenderer *textRenderer,
-                                const UIPanel &panel, float alpha,
-                                const glm::mat4 &projection) const;
 
   void TriggerScoreAnimation();
   void TriggerLevelUpAnimation();

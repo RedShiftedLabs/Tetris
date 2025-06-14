@@ -4,9 +4,9 @@
 #include "MainMenuState.h"
 #include "Renderer.h"
 #include "TextRenderer.h"
-#include "UI/Button.h" // Include for the exit prompt buttons
+#include "UI/Button.h"
 #include <GLFW/glfw3.h>
-#include <algorithm> // for std::clamp
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
@@ -167,19 +167,16 @@ void Application::SetupExitPrompt() {
   float totalButtonsWidth = (buttonWidth * 2) + buttonSpacing;
   float buttonStartX = panelX + ((panelWidth - totalButtonsWidth) / 2.0f);
 
-  // Define a "danger" style for the quit button
   ButtonStyle dangerStyle;
   dangerStyle.normalColor = {0.6f, 0.1f, 0.15f, 1.0f};   // Dark Red
   dangerStyle.selectedColor = {0.8f, 0.2f, 0.25f, 1.0f}; // Brighter Red
   dangerStyle.borderColor = {1.0f, 0.5f, 0.5f, 1.0f};    // Light Red border
 
   m_exitPromptButtons.clear();
-  // "No" button uses the default style
   m_exitPromptButtons.emplace_back("No, Stay", glm::vec2(buttonStartX, buttonY),
                                    glm::vec2(buttonWidth, buttonHeight),
                                    [this]() { ToggleExitPrompt(); });
 
-  // "Yes" button uses the new danger style
   m_exitPromptButtons.emplace_back(
       "Quit", glm::vec2(buttonStartX + buttonWidth + buttonSpacing, buttonY),
       glm::vec2(buttonWidth, buttonHeight), [this]() { Quit(); }, dangerStyle);
@@ -248,10 +245,8 @@ void Application::Render() {
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  // Render the current game state first
   m_gameStateManager->Render(m_renderer.get());
 
-  // Render the exit prompt on top if active
   if (m_isExitPromptActive) {
     RenderExitPrompt();
   }
@@ -267,10 +262,8 @@ void Application::RenderExitPrompt() {
   float scale = EaseOutBounce(animT);
   float alpha = animT;
 
-  // Draw semi-transparent scrim
   m_renderer->DrawQuad({0, 0, 0}, fbSize, {0.0f, 0.0f, 0.0f, 0.5f * alpha});
 
-  // Panel dimensions
   float panelWidth = 400.0f;
   float panelHeight = 180.0f;
   float panelX = (fbSize.x - panelWidth) / 2.0f;
@@ -278,19 +271,16 @@ void Application::RenderExitPrompt() {
   glm::vec2 panelCenter = {panelX + (panelWidth / 2.0f),
                            panelY + (panelHeight / 2.0f)};
 
-  // Apply scale animation
   glm::mat4 model = glm::mat4(1.0f);
   model = glm::translate(model, glm::vec3(panelCenter, 0.0f));
   model = glm::scale(model, glm::vec3(scale, scale, 1.0f));
   model = glm::translate(model, glm::vec3(-panelCenter, 0.0f));
   glm::mat4 finalProjection = projection * model;
 
-  // Render Panel
   m_renderer->DrawRoundedPanel({panelX, panelY}, {panelWidth, panelHeight},
                                {0.1f, 0.1f, 0.15f, 0.95f * alpha}, 8.0f, 2.0f,
                                {0.3f, 0.3f, 0.4f, alpha}, finalProjection);
 
-  // Render Text
   std::string title = "Are you sure you want to quit?";
   glm::vec2 textSize = m_textRenderer->MeasureText("Default", title, 1.0f);
   glm::vec2 textPos = {panelX + ((panelWidth - textSize.x) / 2.0f),
@@ -299,7 +289,6 @@ void Application::RenderExitPrompt() {
   m_textRenderer->RenderText("Default", finalProjection, title, textPos.x,
                              textPos.y, 1.0f, textColor);
 
-  // Render Buttons
   for (size_t i = 0; i < m_exitPromptButtons.size(); ++i) {
     bool isSelected = (static_cast<int>(i) == m_selectedExitButton);
     m_exitPromptButtons[i].Render(m_renderer.get(), m_textRenderer.get(),
@@ -308,7 +297,6 @@ void Application::RenderExitPrompt() {
 }
 
 void Application::HandleExitPromptInput() {
-  // Keyboard navigation
   if (IsKeyJustPressed(GLFW_KEY_LEFT) || IsKeyJustPressed(GLFW_KEY_A)) {
     m_selectedExitButton = (m_selectedExitButton - 1 + 2) % 2;
   }
@@ -323,7 +311,6 @@ void Application::HandleExitPromptInput() {
     }
   }
 
-  // Mouse navigation
   glm::vec2 mousePos = GetMousePosition();
   glm::vec2 windowSize = GetWindowDimensions();
   glm::vec2 fbSize = GetFramebufferDimensions();
@@ -354,8 +341,8 @@ void Application::HandleExitPromptInput() {
 void Application::ToggleExitPrompt() {
   m_isExitPromptActive = !m_isExitPromptActive;
   if (m_isExitPromptActive) {
-    m_exitPromptAnimTimer = 1.0f; // Start animation
-    m_selectedExitButton = 0;     // Default to "No"
+    m_exitPromptAnimTimer = 1.0f;
+    m_selectedExitButton = 0;
   }
 }
 

@@ -69,6 +69,11 @@ void UI::OnResize(float newWidth, float newHeight) {
 
 void UI::Reset() { m_anim = AnimationState{}; }
 
+UIPanel UI::GetGameOverPanelLayout() const {
+  return m_layout ? m_layout->gameOverPanel
+                  : UIPanel({0, 0}, {0, 0}, {0, 0, 0, 0});
+}
+
 void UI::UpdateAnimationStates(const TetrisGame &game) {
   if (game.GetScore() > m_anim.lastScore) {
     TriggerScoreAnimation();
@@ -324,12 +329,13 @@ void UI::RenderControlsPanel(Renderer *renderer, TextRenderer *textRenderer,
                            0.9f, m_theme.secondaryText);
   currentY -= lineHeight + 4.0f;
 
-  const std::array<std::pair<std::string, std::string>, 6> controls = {
+  const std::array<std::pair<std::string, std::string>, 7> controls = {
       {{"A/D", "Move"},
        {"S", "Soft Drop"},
        {"W/UP", "Rotate"},
        {"SPACE", "Hard Drop"},
        {"C", "Hold"},
+       {"P", "Pause"},
        {"R", "Restart"}}};
 
   for (const auto &[key, action] : controls) {
@@ -352,7 +358,6 @@ void UI::RenderGameOverPanel(Renderer *renderer, TextRenderer *textRenderer,
   RenderPanel(renderer, gameOverPanel, projection);
   RenderGameOverText(textRenderer, gameOverPanel, alpha, scale, projection);
   RenderFinalScore(textRenderer, game, gameOverPanel, alpha, projection);
-  RenderRestartInstruction(textRenderer, gameOverPanel, alpha, projection);
 }
 
 std::pair<float, float> UI::GetGameOverAnimationValues() const {
@@ -410,35 +415,13 @@ void UI::RenderFinalScore(TextRenderer *textRenderer, const TetrisGame &game,
       "Final Score: " + std::to_string(game.GetScore());
   const glm::vec2 scoreSize =
       textRenderer->MeasureText("Default", finalScoreText, 1.0f);
-  const glm::vec2 scorePos =
-      panel.position + (panel.size - scoreSize) * 0.5f - glm::vec2(0.0f, 10.0f);
+  const glm::vec2 scorePos = panel.position + (panel.size - scoreSize) * 0.5f;
 
   glm::vec4 finalScoreColor = m_theme.primaryText;
   finalScoreColor.a *= alpha;
 
   textRenderer->RenderText("Default", projection, finalScoreText, scorePos.x,
                            scorePos.y, 1.0f, finalScoreColor);
-}
-
-void UI::RenderRestartInstruction(TextRenderer *textRenderer,
-                                  const UIPanel &panel, float alpha,
-                                  const glm::mat4 &projection) const {
-  const std::string restartText = "Press 'R' to Restart";
-  const glm::vec2 restartSize =
-      textRenderer->MeasureText("Default", restartText, 0.8f);
-  const glm::vec2 restartPos = panel.position +
-                               (panel.size - restartSize) * 0.5f -
-                               glm::vec2(0.0f, 50.0f);
-
-  const float validPulseTime =
-      std::isfinite(m_anim.pulseTime) ? m_anim.pulseTime : 0.0f;
-  const float pulseAlpha = 0.8f + (0.2f * std::sin(validPulseTime * 3.0f));
-
-  glm::vec4 restartColor = m_theme.secondaryText;
-  restartColor.a = std::clamp(restartColor.a * alpha * pulseAlpha, 0.0f, 1.0f);
-
-  textRenderer->RenderText("Default", projection, restartText, restartPos.x,
-                           restartPos.y, 0.8f, restartColor);
 }
 
 void UI::TriggerScoreAnimation() { m_anim.scoreAnimTime = 0.5f; }
@@ -500,9 +483,9 @@ UI::Layout::Layout(float screenWidth, float screenHeight)
       holdPiecePanel({screenWidth - 160.0f, screenHeight - 340.0f},
                      {140.0f, 150.0f}, {0.12f, 0.12f, 0.18f, 0.9f}),
       gameOverPanel(
-          {(screenWidth * 0.5f) - 200.0f, (screenHeight * 0.5f) - 100.0f},
-          {400.0f, 200.0f}, {0.1f, 0.1f, 0.15f, 0.95f}),
-      controlsPanel({20.0f, 20.0f}, {180.0f, 180.0f},
+          {(screenWidth * 0.5f) - 200.0f, (screenHeight * 0.5f) - 125.0f},
+          {400.0f, 250.0f}, {0.1f, 0.1f, 0.15f, 0.95f}),
+      controlsPanel({20.0f, 20.0f}, {180.0f, 200.0f},
                     {0.12f, 0.12f, 0.18f, 0.85f}),
       lastWidth(screenWidth), lastHeight(screenHeight) {}
 
@@ -511,8 +494,9 @@ void UI::Layout::Update(float screenWidth, float screenHeight) {
   nextPiecePanel.position = {screenWidth - 160.0f, screenHeight - 170.0f};
   holdPiecePanel.position = {screenWidth - 160.0f, screenHeight - 340.0f};
   gameOverPanel.position = {(screenWidth * 0.5f) - 200.0f,
-                            (screenHeight * 0.5f) - 100.0f};
+                            (screenHeight * 0.5f) - 125.0f};
   controlsPanel.position = {20.0f, 20.0f};
+  controlsPanel.size = {180.0f, 200.f};
 
   lastWidth = screenWidth;
   lastHeight = screenHeight;
