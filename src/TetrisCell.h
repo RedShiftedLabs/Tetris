@@ -1,4 +1,5 @@
 #pragma once
+
 #include "Renderer.h"
 #include <array>
 #include <cstdint>
@@ -17,37 +18,25 @@ public:
     Count
   };
 
-  TetrisCell(float size = 30.0f);
+  explicit TetrisCell(float size = 30.0f);
 
   void DrawAt(Renderer *renderer, int gridX, int gridY, const glm::vec4 &color,
               const glm::vec4 &tint = glm::vec4(1.0f)) const;
 
-  static void DrawAtPixel(Renderer *renderer, float pixelX, float pixelY,
-                          float cellSize,
-                          const glm::vec4 &color = DefaultColor());
+  void SetSize(float size);
+  void SetGridOffset(float offsetX, float offsetY);
 
-  void SetSize(float size) { m_cellSize = size; }
-  void SetGridOffset(float offsetX, float offsetY) {
-    m_gridOffsetX = offsetX;
-    m_gridOffsetY = offsetY;
-  }
-
-  float GetSize() const { return m_cellSize; }
+  float GetSize() const;
+  glm::vec2 GetGridOffsets() const;
 
   static constexpr glm::vec4 GetColor(Color color) {
     return ColorMap[static_cast<size_t>(color)];
   }
 
-  static constexpr glm::vec4 DefaultColor() { return GetColor(Color::Blue); }
-
-  glm::vec2 GetGridOffsets() const {
-    return glm::vec2(m_gridOffsetX, m_gridOffsetY);
-  }
-
 private:
-  float m_cellSize = 30.0f;
-  float m_gridOffsetX = 0.0f;
-  float m_gridOffsetY = 0.0f;
+  float m_cellSize;
+  float m_gridOffsetX;
+  float m_gridOffsetY;
 
   static constexpr std::array<glm::vec4, static_cast<size_t>(Color::Count)>
       ColorMap = {{

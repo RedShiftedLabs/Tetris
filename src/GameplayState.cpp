@@ -159,8 +159,10 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   if (m_ui && m_tetrisGame) {
     glm::mat4 uiProjection =
         glm::ortho(0.0f, fbSize.x, 0.0f, fbSize.y, -1.0f, 1.0f);
+    renderer->BeginFrame(uiProjection);
     m_ui->Render(renderer, app->GetTextRenderer(), *m_tetrisGame, uiProjection,
                  fbSize.x, fbSize.y);
+    renderer->EndFrame();
   }
 }
 

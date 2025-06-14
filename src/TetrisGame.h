@@ -1,4 +1,3 @@
-// TetrisGame.h
 #pragma once
 #include "Grid.h"
 #include "PieceGenerator.h"
@@ -55,8 +54,6 @@ private:
   void CalculateScore(int linesCleared);
   void UpdateLevel();
   static float GetFallSpeedForLevel(int level);
-
   bool TryRotateWithWallKick(bool clockwise);
-
   Tetromino GetGhostPiece() const;
 };

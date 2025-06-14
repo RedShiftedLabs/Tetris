@@ -7,6 +7,7 @@ TetrisGame::TetrisGame()
     : m_currentPiece(TetrominoType::I, 0, 0),
       m_nextPiece(TetrominoType::I, 0, 0), m_gameOver(false), m_score(0),
       m_level(1), m_totalLinesCleared(0), m_fallTimer(0.0f), m_fallSpeed(1.0f) {
+
   const float cellSize = 35.0f;
   m_cell.SetSize(cellSize);
 
@@ -71,34 +72,27 @@ void TetrisGame::Render(Renderer *renderer) {
     return;
   }
 
-  // Draw background grid lines
   m_grid.RenderStaticGrid(renderer, glm::vec4(0.6f, 0.6f, 0.6f, 0.7f));
 
-  // --- NEW: Render all landed blocks ---
-  // This is now simple and fast enough to do every frame.
   for (int y = 0; y < Grid::ACTUAL_HEIGHT; ++y) {
     for (int x = 0; x < Grid::WIDTH; ++x) {
       int cellValue = m_grid.getCell(x, y);
-      if (cellValue != Grid::CELL_EMPTY) {
-        if (y >= Grid::BUFFER_ZONE) {
-          int screenY = y - Grid::BUFFER_ZONE;
-          auto color = TetrisCell::GetColor(
-              static_cast<TetrisCell::Color>(cellValue - 1));
-          m_cell.DrawAt(renderer, x, screenY, color);
-        }
+      if (cellValue != Grid::CELL_EMPTY && y >= Grid::BUFFER_ZONE) {
+        int screenY = y - Grid::BUFFER_ZONE;
+        auto color =
+            TetrisCell::GetColor(static_cast<TetrisCell::Color>(cellValue - 1));
+        m_cell.DrawAt(renderer, x, screenY, color);
       }
     }
   }
 
-  // --- Render Ghost Piece ---
   Tetromino ghostPiece = GetGhostPiece();
   if (ghostPiece.GetPosition().y != m_currentPiece.GetPosition().y) {
     auto color = TetrisCell::GetColor(ghostPiece.GetColor());
-    glm::vec4 tint =
-        glm::vec4(1.0f, 1.0f, 1.0f, 0.3f); // Use tint for transparency
-    std::array<Position, Tetromino::BLOCKS_PER_PIECE> blockPositions;
-    ghostPiece.FillBlockPositions(blockPositions);
-    for (const auto &pos : blockPositions) {
+    glm::vec4 tint = glm::vec4(1.0f, 1.0f, 1.0f, 0.3f);
+    std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
+    ghostPiece.FillBlockPositions(positions);
+    for (const auto &pos : positions) {
       if (pos.y >= Grid::BUFFER_ZONE && Grid::isValidPosition(pos.x, pos.y)) {
         int screenY = pos.y - Grid::BUFFER_ZONE;
         m_cell.DrawAt(renderer, pos.x, screenY, color, tint);
@@ -106,11 +100,10 @@ void TetrisGame::Render(Renderer *renderer) {
     }
   }
 
-  // --- Render Active Piece ---
-  std::array<Position, Tetromino::BLOCKS_PER_PIECE> blockPositions;
-  m_currentPiece.FillBlockPositions(blockPositions);
+  std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
+  m_currentPiece.FillBlockPositions(positions);
   auto currentColor = TetrisCell::GetColor(m_currentPiece.GetColor());
-  for (const auto &pos : blockPositions) {
+  for (const auto &pos : positions) {
     if (pos.y >= Grid::BUFFER_ZONE && Grid::isValidPosition(pos.x, pos.y)) {
       int screenY = pos.y - Grid::BUFFER_ZONE;
       m_cell.DrawAt(renderer, pos.x, screenY, currentColor);

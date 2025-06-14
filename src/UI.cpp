@@ -85,7 +85,6 @@ void UI::Render(Renderer *renderer, TextRenderer *textRenderer,
     OnResize(framebufferWidth, framebufferHeight);
   }
 
-  // Render UI components
   RenderStatsPanel(renderer, textRenderer, game, projection);
   RenderNextPiecePanel(renderer, textRenderer, game, projection);
   RenderControlsPanel(renderer, textRenderer, projection);
@@ -106,27 +105,22 @@ void UI::OnResize(float newWidth, float newHeight) {
 void UI::Reset() { m_anim = AnimationState{}; }
 
 void UI::UpdateAnimationStates(const TetrisGame &game) {
-  // Check for score increase
   if (game.GetScore() > m_anim.lastScore) {
     TriggerScoreAnimation();
   }
 
-  // Check for level increase
   if (game.GetLevel() > m_anim.lastLevel) {
     TriggerLevelUpAnimation();
   }
 
-  // Check for lines cleared
   if (game.GetLinesCleared() > m_anim.lastLines) {
     TriggerLineClearAnimation(game.GetLinesCleared() - m_anim.lastLines);
   }
 
-  // Check for game over state
   if (game.IsGameOver() && !m_anim.wasGameOver) {
     m_anim.gameOverAnimTime = 1.0f;
   }
 
-  // Update last known states
   m_anim.lastScore = game.GetScore();
   m_anim.lastLevel = game.GetLevel();
   m_anim.lastLines = game.GetLinesCleared();
@@ -145,25 +139,21 @@ void UI::RenderStatsPanel(Renderer *renderer, TextRenderer *textRenderer,
   float currentY = m_layout->statsPanel.position.y +
                    m_layout->statsPanel.size.y - padding - iconSize;
 
-  // Score display with animation
   RenderStatLine(textRenderer, projection, ICON_FA_TROPHY,
                  std::to_string(game.GetScore()), iconX, textX, currentY,
                  GetAnimatedScoreProperties());
   currentY -= lineHeight;
 
-  // Level display with animation
   RenderStatLine(textRenderer, projection, ICON_FA_LAYER_GROUP,
                  std::to_string(game.GetLevel()), iconX, textX, currentY,
                  GetAnimatedLevelProperties());
   currentY -= lineHeight;
 
-  // Lines cleared display
   RenderStatLine(textRenderer, projection, ICON_FA_BARS,
                  std::to_string(game.GetLinesCleared()), iconX, textX, currentY,
                  GetAnimatedLinesProperties());
   currentY -= lineHeight;
 
-  // Progress bar for next level
   RenderLevelProgressBar(renderer, game, iconX, currentY - 8.0f, projection);
 }
 
@@ -239,14 +229,18 @@ void UI::RenderNextPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
   textRenderer->RenderText("Default", projection, "NEXT", titleX, titleY, 1.0f,
                            m_theme.secondaryText);
 
-  RenderNextPiecePreview(renderer, game, projection);
+  RenderNextPiecePreview(renderer, game);
 }
 
-void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game,
-                                const glm::mat4 &projection) {
+void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game) {
   const Tetromino nextPiece = game.GetNextPiece();
   const auto color = TetrisCell::GetColor(nextPiece.GetColor());
   const float blockSize = game.GetCell().GetSize() * 0.8f;
+
+  GLuint textureID = renderer->GetOrCreateBlockTexture(color);
+  if (textureID == 0) {
+    return;
+  }
 
   const Tetromino previewPiece(nextPiece.GetType(), 0, 0);
   std::array<Position, Tetromino::BLOCKS_PER_PIECE> localPositions;
@@ -263,8 +257,17 @@ void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game,
       adjustedCenter.y + (bounds.height * blockSize / 2.0f);
 
   for (const auto &localPos : localPositions) {
-    RenderPreviewBlock(renderer, localPos, bounds, centeringOriginX,
-                       centeringOriginY, blockSize, color, projection);
+    const float drawSize = blockSize * 0.9f;
+    const glm::vec2 blockCenter = {
+        centeringOriginX +
+            ((static_cast<float>(localPos.x) - bounds.minX + 0.5f) * blockSize),
+        centeringOriginY -
+            ((static_cast<float>(localPos.y) - bounds.minY + 0.5f) *
+             blockSize)};
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(blockCenter, 0.0f));
+    model = glm::scale(model, glm::vec3(drawSize, drawSize, 1.0f));
+    renderer->DrawTexturedQuad(model, glm::vec4(1.0f), textureID);
   }
 }
 
@@ -290,44 +293,6 @@ UI::PieceBounds UI::CalculatePieceBounds(
   bounds.height = bounds.maxY - bounds.minY + 1.0f;
 
   return bounds;
-}
-
-void UI::RenderPreviewBlock(Renderer *renderer, const Position &localPos,
-                            const PieceBounds &bounds, float centeringOriginX,
-                            float centeringOriginY, float blockSize,
-                            const glm::vec4 &color,
-                            const glm::mat4 &projection) {
-  const float mainSize = blockSize * 0.9f;
-  const glm::vec2 drawPos = {
-      centeringOriginX +
-          ((static_cast<float>(localPos.x) - bounds.minX) * blockSize),
-      centeringOriginY -
-          ((static_cast<float>(localPos.y) - bounds.minY) * blockSize) -
-          (mainSize * 0.5f)};
-
-  renderer->DrawQuad(drawPos, {mainSize, mainSize}, color, projection);
-
-  RenderBlockHighlight(renderer, drawPos, mainSize, color, projection);
-}
-
-void UI::RenderBlockHighlight(Renderer *renderer, const glm::vec2 &drawPos,
-                              float mainSize, const glm::vec4 &color,
-                              const glm::mat4 &projection) {
-  const float highlightSize = mainSize / 7.0f;
-  const float alpha = std::min(color.a * 2.0f, 1.0f);
-  const glm::vec4 highlightColor = {1.0f, 1.0f, 1.0f, alpha};
-  const glm::vec2 blockCenter = drawPos + glm::vec2(mainSize * 0.5f);
-
-  const std::array<glm::vec2, 4> highlightOffsets = {
-      {{-highlightSize * 3.5f, 0.0f},
-       {-highlightSize * 2.5f, -highlightSize},
-       {-highlightSize * 2.5f, -highlightSize * 0.5f},
-       {-highlightSize * 1.5f, -highlightSize * 1.5f}}};
-
-  for (const auto &offset : highlightOffsets) {
-    renderer->DrawQuad(blockCenter + offset, {highlightSize, highlightSize},
-                       highlightColor, projection);
-  }
 }
 
 void UI::RenderControlsPanel(Renderer *renderer, TextRenderer *textRenderer,
@@ -364,21 +329,12 @@ void UI::RenderGameOverPanel(Renderer *renderer, TextRenderer *textRenderer,
                              const TetrisGame &game,
                              const glm::mat4 &projection) {
   const auto [alpha, scale] = GetGameOverAnimationValues();
-
   const glm::vec4 scrimColor = {0.0f, 0.0f, 0.0f, 0.5f * alpha};
-  renderer->DrawQuad({0, 0}, {800, 1200}, scrimColor, projection);
-
+  renderer->DrawQuad(glm::vec3(0, 0, 0), {800, 1200}, scrimColor);
   UIPanel gameOverPanel = m_layout->gameOverPanel;
-  glm::vec4 adjustedColor = gameOverPanel.color;
-  adjustedColor.a = std::clamp(adjustedColor.a * alpha, 0.0f, 1.0f);
-  gameOverPanel.color = adjustedColor;
   RenderPanel(renderer, gameOverPanel, projection);
-
-  RenderGameOverText(textRenderer, gameOverPanel, alpha, scale * 0.5,
-                     projection);
-
+  RenderGameOverText(textRenderer, gameOverPanel, alpha, scale, projection);
   RenderFinalScore(textRenderer, game, gameOverPanel, alpha, projection);
-
   RenderRestartInstruction(textRenderer, gameOverPanel, alpha, projection);
 }
 
@@ -401,56 +357,33 @@ std::pair<float, float> UI::GetGameOverAnimationValues() const {
 }
 
 void UI::RenderGameOverText(TextRenderer *textRenderer, const UIPanel &panel,
-                            float alpha, float scale,
+                            float alpha, float animationScale,
                             const glm::mat4 &projection) const {
   const std::string gameOverText = "GAME OVER";
 
-  if (alpha < 0.05f || scale < 0.05f) {
+  if (alpha < 0.05f) {
     return;
   }
-
-  const float clampedScale = std::clamp(scale, 0.1f, 3.0f);
-  const float finalScale = 1.5f * clampedScale;
-
-  if (!std::isfinite(finalScale) || finalScale <= 0.0f) {
-    return;
+  const float horizontalPadding = 40.0f;
+  const float maxTextWidth = panel.size.x - horizontalPadding;
+  const glm::vec2 baseTextSize =
+      textRenderer->MeasureText("Title", gameOverText, 1.0f);
+  float fittingScale = 1.0f;
+  if (baseTextSize.x > 0) {
+    fittingScale = maxTextWidth / baseTextSize.x;
   }
-
-  const glm::vec2 textSize =
+  const float finalScale = fittingScale * animationScale;
+  const glm::vec2 finalTextSize =
       textRenderer->MeasureText("Title", gameOverText, finalScale);
-
-  if (!std::isfinite(textSize.x) || !std::isfinite(textSize.y) ||
-      textSize.x <= 0.0f || textSize.y <= 0.0f) {
-    return;
-  }
-
-  const glm::vec2 panelCenter = panel.position + panel.size * 0.5f;
-  const glm::vec2 textPos = {panelCenter.x - (textSize.x * 0.5f),
-                             panelCenter.y - (textSize.y * 0.5f) + 40.0f};
-
-  if (!std::isfinite(textPos.x) || !std::isfinite(textPos.y)) {
-    return;
-  }
-
-  const float clampedAlpha = std::clamp(alpha, 0.0f, 1.0f);
-
+  const glm::vec2 panelCenter = panel.position + (panel.size * 0.5f);
+  const glm::vec2 textPos = {
+      panelCenter.x - (finalTextSize.x * 0.5f),
+      panelCenter.y - (finalTextSize.y * 0.5f) + 40.0f // Keep vertical offset
+  };
   glm::vec4 gameOverColor = m_theme.dangerColor;
-  gameOverColor.a = std::clamp(gameOverColor.a * clampedAlpha, 0.05f, 1.0f);
-
-  for (int i = 0; i < 4; ++i) {
-    if (!std::isfinite(gameOverColor[i]) || gameOverColor[i] < 0.0f) {
-      gameOverColor[i] = (i == 0 || i == 3) ? 1.0f : 0.0f;
-    }
-    if (i < 3) {
-      gameOverColor[i] = std::clamp(gameOverColor[i], 0.0f, 1.0f);
-    }
-  }
-  gameOverColor.a = std::clamp(gameOverColor.a, 0.05f, 1.0f);
-
-  if (gameOverColor.a > 0.05f && finalScale > 0.1f) {
-    textRenderer->RenderText("Title", projection, gameOverText, textPos.x,
-                             textPos.y, finalScale, gameOverColor);
-  }
+  gameOverColor.a = alpha;
+  textRenderer->RenderText("Title", projection, gameOverText, textPos.x,
+                           textPos.y, finalScale, gameOverColor);
 }
 
 void UI::RenderFinalScore(TextRenderer *textRenderer, const TetrisGame &game,
