@@ -283,8 +283,8 @@ void TextRenderer::RenderText(const std::string &fontName,
 
   if (!vertices.empty()) {
     glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(GLfloat) * vertices.size(),
-                    vertices.data());
+    glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * vertices.size(),
+                 vertices.data(), GL_DYNAMIC_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size() / 4));
   }
 

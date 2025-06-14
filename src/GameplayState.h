@@ -19,8 +19,8 @@ private:
   std::unique_ptr<UI> m_ui;
   std::unique_ptr<ParticleSystem> m_particleSystem;
 
-  double m_lastHorizontalMoveTime = 0.0;
-  double m_lastVerticalMoveTime = 0.0;
+  double m_horizontalMoveTimer = 0.0;
+  double m_verticalMoveTimer = 0.0;
   double m_moveRepeatDelay = 0.15;
   double m_moveRepeatRate = 0.05;
 
@@ -29,5 +29,7 @@ private:
 
   void TriggerTetrisEffect(const PlaceResult &result);
   void EmitLineClearParticles(const PlaceResult &result);
-  void ProcessGameplayInput(Application *app, double currentTime);
+
+  void ProcessSustainedInput(Application *app, float deltaTime);
+  void UpdateScreenShake(float deltaTime);
 };

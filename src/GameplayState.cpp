@@ -42,21 +42,86 @@ void GameplayState::HandleInput(Application *app) {
     return;
   }
 
-  ProcessGameplayInput(app, glfwGetTime());
+  if (app->IsKeyJustPressed(GLFW_KEY_A) ||
+      app->IsKeyJustPressed(GLFW_KEY_LEFT)) {
+    m_tetrisGame->MoveLeft();
+    m_horizontalMoveTimer = m_moveRepeatDelay;
+  }
+  if (app->IsKeyJustPressed(GLFW_KEY_D) ||
+      app->IsKeyJustPressed(GLFW_KEY_RIGHT)) {
+    m_tetrisGame->MoveRight();
+    m_horizontalMoveTimer = m_moveRepeatDelay;
+  }
+  if (app->IsKeyJustPressed(GLFW_KEY_S) ||
+      app->IsKeyJustPressed(GLFW_KEY_DOWN)) {
+    TriggerTetrisEffect(m_tetrisGame->MoveDown());
+    m_verticalMoveTimer = m_moveRepeatDelay;
+  }
+  if (app->IsKeyJustPressed(GLFW_KEY_W) || app->IsKeyJustPressed(GLFW_KEY_UP)) {
+    m_tetrisGame->Rotate();
+  }
+  if (app->IsKeyJustPressed(GLFW_KEY_SPACE)) {
+    TriggerTetrisEffect(m_tetrisGame->Drop());
+  }
 }
 
-void GameplayState::Update([[maybe_unused]] Application *app, float deltaTime) {
-  if (m_tetrisGame && !m_tetrisGame->IsGameOver()) {
-    PlaceResult result = m_tetrisGame->Update(deltaTime);
-    TriggerTetrisEffect(result);
+void GameplayState::Update(Application *app, float deltaTime) {
+  if (!m_tetrisGame || m_tetrisGame->IsGameOver()) {
+    if (m_ui && m_tetrisGame) {
+      m_ui->Update(deltaTime, *m_tetrisGame);
+    }
+    return;
   }
 
-  if (m_ui) {
-    m_ui->Update(deltaTime, *m_tetrisGame); // FIX: Dereference the unique_ptr
-  }
+  PlaceResult result = m_tetrisGame->Update(deltaTime);
+  TriggerTetrisEffect(result);
 
+  ProcessSustainedInput(app, deltaTime);
+
+  UpdateScreenShake(deltaTime);
   m_particleSystem->Update(deltaTime);
 
+  m_ui->Update(deltaTime, *m_tetrisGame);
+}
+
+void GameplayState::ProcessSustainedInput(Application *app, float deltaTime) {
+  bool leftPressed =
+      app->GetKeysPressed()[GLFW_KEY_A] || app->GetKeysPressed()[GLFW_KEY_LEFT];
+  bool rightPressed = app->GetKeysPressed()[GLFW_KEY_D] ||
+                      app->GetKeysPressed()[GLFW_KEY_RIGHT];
+  bool downPressed =
+      app->GetKeysPressed()[GLFW_KEY_S] || app->GetKeysPressed()[GLFW_KEY_DOWN];
+
+  if (!leftPressed && !rightPressed) {
+    m_horizontalMoveTimer = 0.0;
+  }
+  if (!downPressed) {
+    m_verticalMoveTimer = 0.0;
+  }
+
+  if (m_horizontalMoveTimer > 0) {
+    m_horizontalMoveTimer -= deltaTime;
+    if (m_horizontalMoveTimer <= 0) {
+      if (leftPressed && !rightPressed) {
+        m_tetrisGame->MoveLeft();
+        m_horizontalMoveTimer = m_moveRepeatRate;
+      } else if (rightPressed && !leftPressed) {
+        m_tetrisGame->MoveRight();
+        m_horizontalMoveTimer = m_moveRepeatRate;
+      }
+    }
+  }
+
+  if (downPressed && m_verticalMoveTimer > 0) {
+    m_verticalMoveTimer -= deltaTime;
+    if (m_verticalMoveTimer <= 0) {
+      TriggerTetrisEffect(m_tetrisGame->MoveDown());
+      m_verticalMoveTimer = m_moveRepeatRate;
+    }
+  }
+}
+
+void GameplayState::UpdateScreenShake(float deltaTime) {
   if (m_screenShakeTimer > 0.0f) {
     m_screenShakeTimer -= deltaTime;
     m_screenShakeIntensity =
@@ -99,66 +164,21 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   }
 }
 
-void GameplayState::ProcessGameplayInput(Application *app, double currentTime) {
-  if (app->IsKeyJustPressed(GLFW_KEY_W) || app->IsKeyJustPressed(GLFW_KEY_UP)) {
-    m_tetrisGame->Rotate();
-  }
-  if (app->IsKeyJustPressed(GLFW_KEY_SPACE)) {
-    TriggerTetrisEffect(m_tetrisGame->Drop());
-  }
-  bool leftPressed =
-      app->GetKeysPressed()[GLFW_KEY_A] || app->GetKeysPressed()[GLFW_KEY_LEFT];
-  bool rightPressed = app->GetKeysPressed()[GLFW_KEY_D] ||
-                      app->GetKeysPressed()[GLFW_KEY_RIGHT];
-
-  if (app->IsKeyJustPressed(GLFW_KEY_A) ||
-      app->IsKeyJustPressed(GLFW_KEY_LEFT)) {
-    m_tetrisGame->MoveLeft();
-    m_lastHorizontalMoveTime = currentTime + m_moveRepeatDelay;
-  } else if (app->IsKeyJustPressed(GLFW_KEY_D) ||
-             app->IsKeyJustPressed(GLFW_KEY_RIGHT)) {
-    m_tetrisGame->MoveRight();
-    m_lastHorizontalMoveTime = currentTime + m_moveRepeatDelay;
-  }
-  if (currentTime > m_lastHorizontalMoveTime) {
-    if (leftPressed && !rightPressed) {
-      m_tetrisGame->MoveLeft();
-      m_lastHorizontalMoveTime = currentTime + m_moveRepeatRate;
-    } else if (rightPressed && !leftPressed) {
-      m_tetrisGame->MoveRight();
-      m_lastHorizontalMoveTime = currentTime + m_moveRepeatRate;
-    }
-  }
-  bool downPressed =
-      app->GetKeysPressed()[GLFW_KEY_S] || app->GetKeysPressed()[GLFW_KEY_DOWN];
-
-  if (app->IsKeyJustPressed(GLFW_KEY_S) ||
-      app->IsKeyJustPressed(GLFW_KEY_DOWN)) {
-    PlaceResult result = m_tetrisGame->MoveDown();
-    TriggerTetrisEffect(result);
-    m_lastVerticalMoveTime = currentTime + m_moveRepeatDelay;
-  }
-
-  if (downPressed && currentTime > m_lastVerticalMoveTime) {
-    PlaceResult result = m_tetrisGame->MoveDown();
-    TriggerTetrisEffect(result);
-    m_lastVerticalMoveTime = currentTime + m_moveRepeatRate;
-  }
-}
-
 void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
   if (result.linesCleared == 0) {
     return;
   }
+
   EmitLineClearParticles(result);
-  if (result.linesCleared >= 4) {
+
+  if (result.linesCleared >= 4) { // Tetris!
     m_screenShakeTimer = 0.3f;
     m_screenShakeIntensity = 10.0f;
   }
 }
 
 void GameplayState::EmitLineClearParticles(const PlaceResult &result) {
-  if (result.linesCleared == 0) {
+  if (result.linesCleared == 0 || !m_tetrisGame || !m_particleSystem) {
     return;
   }
 
@@ -170,25 +190,19 @@ void GameplayState::EmitLineClearParticles(const PlaceResult &result) {
     float screenY = gridOffset.y +
                     ((lineIndex - Grid::BUFFER_ZONE) * cellSize) +
                     (cellSize / 2.0f);
-
     int numParticlesPerLine = 40;
-
     for (int i = 0; i < numParticlesPerLine; ++i) {
       Particle props;
-
       float screenX =
           gridOffset.x + Random::Float(0.0f, Grid::WIDTH * cellSize);
       props.position = {screenX, screenY};
-
       props.velocity = {Random::Float(-40.0f, 40.0f),
                         Random::Float(-80.0f, -20.0f)};
-
       props.color = {Random::Float(0.8f, 1.0f), Random::Float(0.8f, 1.0f),
                      Random::Float(0.8f, 1.0f), 1.0f};
       props.size = Random::Float(2.0f, 5.0f);
       props.life = Random::Float(0.5f, 1.2f);
       props.angularVelocity = Random::Float(-270.0f, 270.0f);
-
       m_particleSystem->Emit(props);
     }
   }
@@ -200,7 +214,6 @@ void GameplayState::OnResize(int newWidth, int newHeight) {
                                     static_cast<float>(newHeight),
                                     m_app->GetRenderer());
   }
-
   if (m_ui) {
     m_ui->OnResize(static_cast<float>(newWidth), static_cast<float>(newHeight));
   }

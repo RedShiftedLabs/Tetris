@@ -170,27 +170,10 @@ void Application::UpdateWindowSize() {
 }
 
 void Application::Render() {
-  int newFbWidth;
-  int newFbHeight;
-  glfwGetFramebufferSize(m_window.get(), &newFbWidth, &newFbHeight);
-
-  if (newFbWidth != m_framebufferWidth || newFbHeight != m_framebufferHeight) {
-    m_framebufferWidth = newFbWidth;
-    m_framebufferHeight = newFbHeight;
-    glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
-
-    if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
-      m_gameStateManager->GetCurrentState()->OnResize(newFbWidth, newFbHeight);
-    }
-  }
-
   glClearColor(m_backgroundColor.r, m_backgroundColor.g, m_backgroundColor.b,
                m_backgroundColor.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
   m_gameStateManager->Render(m_renderer.get());
-
-  // Swap buffers
   glfwSwapBuffers(m_window.get());
 }
 
@@ -289,9 +272,21 @@ void Application::CursorPosCallback(GLFWwindow *window, double xpos,
   app->m_mousePos.y = static_cast<float>(ypos);
 }
 
-void Application::FramebufferSizeCallback([[maybe_unused]] GLFWwindow *window,
-                                          [[maybe_unused]] int width,
-                                          [[maybe_unused]] int height) {}
+void Application::FramebufferSizeCallback(GLFWwindow *window, int width,
+                                          int height) {
+  Application *app =
+      static_cast<Application *>(glfwGetWindowUserPointer(window));
+  if (app != nullptr) {
+    app->m_framebufferWidth = width;
+    app->m_framebufferHeight = height;
+
+    glViewport(0, 0, width, height);
+
+    if (app->m_gameStateManager && !app->m_gameStateManager->IsEmpty()) {
+      app->m_gameStateManager->GetCurrentState()->OnResize(width, height);
+    }
+  }
+}
 
 void Application::WindowCloseCallback(GLFWwindow *window) {
   Application *app =
