@@ -32,11 +32,7 @@ void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
 
   GLuint textureID = renderer->GetOrCreateBlockTexture(color);
 
-  // FIX: Check for a valid texture ID. If texture creation fails, it returns 0.
-  // Using texture ID 0 in a textured draw call causes the "unloadable" error on
-  // macOS.
   if (textureID == 0) {
-    // Fallback: draw a simple, untextured quad with the desired color.
     renderer->DrawQuad(model, color * tint);
   } else {
     renderer->DrawTexturedQuad(model, tint, textureID);

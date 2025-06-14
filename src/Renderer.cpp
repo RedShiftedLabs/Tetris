@@ -122,6 +122,32 @@ static const char *simpleColorFragmentShaderSrc = R"(
     }
 )";
 
+static const char *batchVertexShaderSrc = R"(
+    #version 410 core
+    layout (location = 0) in vec3 aPosition;
+    layout (location = 1) in vec4 aColor;
+
+    out vec4 v_Color;
+
+    uniform mat4 uProjection;
+    uniform mat4 uView;
+
+    void main() {
+        gl_Position = uProjection * uView * vec4(aPosition, 1.0);
+        v_Color = aColor;
+    }
+)";
+
+static const char *batchFragmentShaderSrc = R"(
+    #version 410 core
+    in vec4 v_Color;
+    out vec4 FragColor;
+
+    void main() {
+        FragColor = v_Color;
+    }
+)";
+
 struct Vec4Compare {
   bool operator()(const glm::vec4 &a, const glm::vec4 &b) const {
     if (a.r != b.r) {
@@ -152,6 +178,7 @@ struct Renderer::RenderData {
   GLuint batchVAO = 0, batchVBO = 0;
   GLuint renderFBO = 0;
   std::unique_ptr<Shader> basicShader;
+  std::unique_ptr<Shader> batchShader;
   std::unique_ptr<Shader> uiShapeShader;
   std::unique_ptr<Shader> fboShader;
   std::unique_ptr<Shader> simpleColorShader;
@@ -516,6 +543,12 @@ bool Renderer::CreateShaders() {
     std::cerr << "Failed to create Basic shader" << std::endl;
     return false;
   }
+  m_data->batchShader = std::make_unique<Shader>();
+  if (!m_data->batchShader->LoadFromSource(batchVertexShaderSrc,
+                                           batchFragmentShaderSrc)) {
+    std::cerr << "Failed to create Batch shader" << std::endl;
+    return false;
+  }
   m_data->uiShapeShader = std::make_unique<Shader>();
   if (!m_data->uiShapeShader->LoadFromSource(uiShapeVertexShader,
                                              uiShapeFragmentShader)) {
@@ -567,12 +600,9 @@ void Renderer::EndBatchQuads() {
     m_data->quadBatchActive = false;
     return;
   }
-  m_data->basicShader->Use();
-  m_data->basicShader->SetMat4("uProjection", m_data->projectionMatrix);
-  m_data->basicShader->SetMat4("uView", m_data->viewMatrix);
-  m_data->basicShader->SetMat4("uModel", glm::mat4(1.0f));
-  m_data->basicShader->SetBool("uUseTexture", false);
-  m_data->basicShader->SetBool("uUseUniformColor", false);
+  m_data->batchShader->Use();
+  m_data->batchShader->SetMat4("uProjection", m_data->projectionMatrix);
+  m_data->batchShader->SetMat4("uView", m_data->viewMatrix);
   glBindVertexArray(m_data->batchVAO);
   glBindBuffer(GL_ARRAY_BUFFER, m_data->batchVBO);
   glBufferData(GL_ARRAY_BUFFER,
