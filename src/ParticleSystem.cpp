@@ -28,6 +28,8 @@ void ParticleSystem::Update(float deltaTime) {
 }
 
 void ParticleSystem::Render(Renderer *renderer) {
+  renderer->BeginBatchQuads();
+
   for (size_t i = 0; i < m_activeParticleCount; ++i) {
     const auto &particle = m_particlePool[i];
 
@@ -37,8 +39,10 @@ void ParticleSystem::Render(Renderer *renderer) {
                         glm::vec3(0.0f, 0.0f, 1.0f));
     model = glm::scale(model, glm::vec3(particle.size, particle.size, 1.0f));
 
-    renderer->DrawQuad(model, particle.color);
+    renderer->AddQuadToBatch(model, particle.color);
   }
+
+  renderer->EndBatchQuads();
 }
 
 void ParticleSystem::Emit(const Particle &particleProperties) {

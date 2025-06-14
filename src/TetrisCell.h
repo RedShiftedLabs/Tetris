@@ -19,8 +19,8 @@ public:
 
   TetrisCell(float size = 30.0f);
 
-  void DrawAt(Renderer *renderer, int gridX, int gridY,
-              const glm::vec4 &color = DefaultColor()) const;
+  void DrawAt(Renderer *renderer, int gridX, int gridY, const glm::vec4 &color,
+              const glm::vec4 &tint = glm::vec4(1.0f)) const;
 
   static void DrawAtPixel(Renderer *renderer, float pixelX, float pixelY,
                           float cellSize,

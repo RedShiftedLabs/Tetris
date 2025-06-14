@@ -1,12 +1,15 @@
 #include "Renderer.h"
+#include "TetrisCell.h"
 #include <iostream>
 
 static const char *basicVertexShader = R"(
     #version 410 core
     layout (location = 0) in vec3 aPosition;
-    layout (location = 1) in vec4 aColor; // Now ALWAYS accept a color attribute
+    layout (location = 1) in vec4 aColor;
+    layout (location = 2) in vec2 aTexCoord;
 
-    out vec4 v_Color; // Always pass color to fragment shader
+    out vec2 v_TexCoord;
+    out vec4 v_Color; // For simple quads
 
     uniform mat4 uProjection;
     uniform mat4 uView;
@@ -14,25 +17,28 @@ static const char *basicVertexShader = R"(
 
     void main() {
         gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
-        v_Color = aColor; // Pass the vertex color through
+        v_TexCoord = aTexCoord;
+        v_Color = aColor;
     }
 )";
 
+// Correct fragment shader. It draws a texture (tinted by uObjectColor)
+// OR it draws a simple, untextured quad (using uObjectColor directly).
 static const char *basicFragmentShader = R"(
     #version 410 core
-    in vec4 v_Color; // The color from the vertex
+    in vec2 v_TexCoord;
+    in vec4 v_Color;
     out vec4 color;
-    
-    uniform vec4 uObjectColor; // A uniform for overriding vertex color
-    uniform bool uUseUniformColor; // A flag to control which color to use
+
+    uniform sampler2D uTexture;
+    uniform bool uUseTexture;
+    uniform vec4 uObjectColor;
 
     void main() {
-        if (uUseUniformColor) {
-            // Used for objects like the active piece that have one solid color
-            color = uObjectColor;
+        if (uUseTexture) {
+            color = texture(uTexture, v_TexCoord) * uObjectColor;
         } else {
-            // Used for objects like the batched grid with per-vertex colors
-            color = v_Color;
+            color = uObjectColor;
         }
     }
 )";
@@ -115,6 +121,8 @@ bool Renderer::Initialize() {
     CreateLineMesh();
     CreateBatchMesh();
 
+    glGenFramebuffers(1, &m_data->renderFBO);
+
     std::cout << "Renderer initialized successfully" << std::endl;
     return true;
   } catch (const std::exception &e) {
@@ -147,7 +155,36 @@ void Renderer::Shutdown() {
       glDeleteVertexArrays(1, &m_data->batchVAO);
       glDeleteBuffers(1, &m_data->batchVBO);
     }
+    for (const auto &pair : m_data->blockTextureCache) {
+      glDeleteTextures(1, &pair.second);
+    }
+    m_data->blockTextureCache.clear();
+    if (m_data->renderFBO != 0) {
+      glDeleteFramebuffers(1, &m_data->renderFBO);
+    }
   }
+}
+
+void drawSimpleQuadInternal(Renderer *renderer, const glm::mat4 &projection,
+                            const glm::vec3 &position, const glm::vec2 &size,
+                            const glm::vec4 &color) {
+  Shader *shader = renderer->GetBasicShader();
+  shader->Use();
+
+  // Set uniforms for a simple, untextured draw call.
+  shader->SetBool("uUseTexture", false);
+  shader->SetMat4("uProjection", projection);
+  shader->SetMat4("uView", glm::mat4(1.0f));
+  shader->SetVec4("uObjectColor", color);
+
+  glm::mat4 model = glm::mat4(1.0f);
+  model = glm::translate(model, position);
+  model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
+  shader->SetMat4("uModel", model);
+
+  // We can't use the public DrawQuad, so we do the GL calls directly.
+  // Assuming a quadVAO is bound outside this function.
+  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 }
 
 bool Renderer::CreateShaders() {
@@ -170,11 +207,11 @@ bool Renderer::CreateShaders() {
 
 void Renderer::CreateQuadMesh() {
   float quadVertices[] = {
-      // positions        // colors
-      -0.5f, -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, // bottom-left
-      0.5f,  -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, // bottom-right
-      0.5f,  0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f, // top-right
-      -0.5f, 0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f  // top-left
+      // positions         // colors                  // texture coords
+      -0.5f, -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, // bottom-left
+      0.5f,  -0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, // bottom-right
+      0.5f,  0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, // top-right
+      -0.5f, 0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f  // top-left
   };
 
   uint32_t quadIndices[] = {0, 1, 2, 2, 3, 0};
@@ -193,7 +230,7 @@ void Renderer::CreateQuadMesh() {
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(quadIndices), quadIndices,
                GL_STATIC_DRAW);
 
-  const int stride = 7 * sizeof(float);
+  const int stride = 9 * sizeof(float);
 
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
   glEnableVertexAttribArray(0);
@@ -201,6 +238,10 @@ void Renderer::CreateQuadMesh() {
   glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride,
                         (void *)(3 * sizeof(float)));
   glEnableVertexAttribArray(1);
+
+  glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride,
+                        (void *)(7 * sizeof(float)));
+  glEnableVertexAttribArray(2);
 
   glBindVertexArray(0);
 }
@@ -251,32 +292,16 @@ void Renderer::EndFrame() {
 }
 
 void Renderer::DrawQuad(const glm::vec3 &position, const glm::vec2 &size,
-                        const glm::vec4 &color, bool useUniformColor) {
+                        const glm::vec4 &color, bool useUniformColor,
+                        bool useProceduralBlock) {
   glm::mat4 model = glm::mat4(1.0f);
   model = glm::translate(model, position);
   model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
-  DrawQuad(model, color, useUniformColor);
+  // Call the main implementation with its (now ignored) extra parameters
+  DrawQuad(model, color, useUniformColor, useProceduralBlock);
 }
 
-void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color,
-                        bool useUniformColor) {
-  m_data->basicShader->Use();
-  m_data->basicShader->SetMat4("uProjection", m_data->projectionMatrix);
-  m_data->basicShader->SetMat4("uView", m_data->viewMatrix);
-
-  if (!m_data->isFrameActive || !m_data->basicShader) {
-    return;
-  }
-
-  m_data->basicShader->SetMat4("uModel", transform);
-  m_data->basicShader->SetVec4("uObjectColor", color);
-  m_data->basicShader->SetBool("uUseUniformColor", useUniformColor);
-
-  glBindVertexArray(m_data->quadVAO);
-  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
-  glBindVertexArray(0);
-}
-
+// Overload for UI with a separate projection matrix (also used by UI)
 void Renderer::DrawQuad(const glm::vec2 &position, const glm::vec2 &size,
                         const glm::vec4 &color, const glm::mat4 &projection) {
   if (!m_data->basicShader) {
@@ -284,7 +309,11 @@ void Renderer::DrawQuad(const glm::vec2 &position, const glm::vec2 &size,
   }
 
   m_data->basicShader->Use();
+  m_data->basicShader->SetBool("uUseTexture",
+                               false); // Important for simple quads
   m_data->basicShader->SetMat4("uProjection", projection);
+  // Restore the main view matrix in case it was changed
+  m_data->basicShader->SetMat4("uView", m_data->viewMatrix);
 
   glm::vec3 centerPos = glm::vec3(position.x + (size.x * 0.5f),
                                   position.y + (size.y * 0.5f), 0.0f);
@@ -294,6 +323,23 @@ void Renderer::DrawQuad(const glm::vec2 &position, const glm::vec2 &size,
   model = glm::scale(model, glm::vec3(size.x, size.y, 1.0f));
 
   m_data->basicShader->SetMat4("uModel", model);
+  m_data->basicShader->SetVec4("uObjectColor", color);
+
+  glBindVertexArray(m_data->quadVAO);
+  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  glBindVertexArray(0);
+}
+
+void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color,
+                        bool /*useUniformColor*/, bool /*useProceduralBlock*/) {
+  if (!m_data->isFrameActive || !m_data->basicShader) {
+    return;
+  }
+  m_data->basicShader->Use();
+
+  // Set uniforms for a simple, UNTEXTURED draw
+  m_data->basicShader->SetBool("uUseTexture", false);
+  m_data->basicShader->SetMat4("uModel", transform);
   m_data->basicShader->SetVec4("uObjectColor", color);
 
   glBindVertexArray(m_data->quadVAO);
@@ -473,4 +519,167 @@ void Renderer::EnableWireframe(bool enable) {
   } else {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
   }
+}
+
+void Renderer::BeginBatchQuads() {
+  if (m_data->quadBatchActive) {
+    EndBatchQuads();
+  }
+  m_data->quadBatchVertices.clear();
+  m_data->quadBatchActive = true;
+}
+
+void Renderer::AddQuadToBatch(const glm::mat4 &transform,
+                              const glm::vec4 &color) {
+  if (!m_data->quadBatchActive) {
+    return;
+  }
+
+  constexpr glm::vec3 quadPositions[4] = {{-0.5f, -0.5f, 0.0f},
+                                          {0.5f, -0.5f, 0.0f},
+                                          {0.5f, 0.5f, 0.0f},
+                                          {-0.5f, 0.5f, 0.0f}};
+
+  m_data->quadBatchVertices.push_back(
+      {transform * glm::vec4(quadPositions[0], 1.0f), color});
+  m_data->quadBatchVertices.push_back(
+      {transform * glm::vec4(quadPositions[3], 1.0f), color});
+  m_data->quadBatchVertices.push_back(
+      {transform * glm::vec4(quadPositions[1], 1.0f), color});
+
+  m_data->quadBatchVertices.push_back(
+      {transform * glm::vec4(quadPositions[1], 1.0f), color});
+  m_data->quadBatchVertices.push_back(
+      {transform * glm::vec4(quadPositions[3], 1.0f), color});
+  m_data->quadBatchVertices.push_back(
+      {transform * glm::vec4(quadPositions[2], 1.0f), color});
+}
+
+void Renderer::EndBatchQuads() {
+  if (!m_data->quadBatchActive || m_data->quadBatchVertices.empty()) {
+    return;
+  }
+
+  m_data->basicShader->Use();
+  m_data->basicShader->SetMat4("uProjection", m_data->projectionMatrix);
+  m_data->basicShader->SetMat4("uView", m_data->viewMatrix);
+  m_data->basicShader->SetMat4("uModel", glm::mat4(1.0f));
+  m_data->basicShader->SetBool("uUseUniformColor", false);
+
+  glBindVertexArray(m_data->batchVAO);
+  glBindBuffer(GL_ARRAY_BUFFER, m_data->batchVBO);
+  glBufferData(GL_ARRAY_BUFFER,
+               m_data->quadBatchVertices.size() * sizeof(QuadVertex),
+               m_data->quadBatchVertices.data(), GL_DYNAMIC_DRAW);
+
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(QuadVertex),
+                        (void *)offsetof(QuadVertex, Position));
+  glEnableVertexAttribArray(1);
+  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(QuadVertex),
+                        (void *)offsetof(QuadVertex, Color));
+
+  glDrawArrays(GL_TRIANGLES, 0, (GLsizei)m_data->quadBatchVertices.size());
+
+  m_data->quadBatchVertices.clear();
+  m_data->quadBatchActive = false;
+}
+GLuint Renderer::GetOrCreateBlockTexture(const glm::vec4 &color) {
+  auto it = m_data->blockTextureCache.find(color);
+  if (it != m_data->blockTextureCache.end()) {
+    return it->second;
+  }
+
+  // Remember current state to restore it later
+  GLint last_viewport[4];
+  glGetIntegerv(GL_VIEWPORT, last_viewport);
+  GLuint last_fbo;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, (GLint *)&last_fbo);
+
+  const int TEXTURE_SIZE = 64;
+  GLuint textureID;
+  glGenTextures(1, &textureID);
+  glBindTexture(GL_TEXTURE_2D, textureID);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, TEXTURE_SIZE, TEXTURE_SIZE, 0,
+               GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, m_data->renderFBO);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         textureID, 0);
+
+  glViewport(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
+  glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+
+  // Temporary projection for our off-screen texture.
+  glm::mat4 ortho =
+      glm::ortho(0.0f, (float)TEXTURE_SIZE, 0.0f, (float)TEXTURE_SIZE);
+
+  float pixelX = TEXTURE_SIZE / 2.0f;
+  float pixelY = TEXTURE_SIZE / 2.0f;
+  float cellSize = TEXTURE_SIZE;
+
+  glBindVertexArray(m_data->quadVAO);
+  // --- YOUR DRAWING LOGIC, USING THE INTERNAL HELPER ---
+  float mainSize = cellSize * 0.9f;
+  drawSimpleQuadInternal(this, ortho, glm::vec3(pixelX, pixelY, 0.0f),
+                         glm::vec2(mainSize, mainSize), color);
+
+  float highlightSize = mainSize / 7.0f;
+  float alpha = color.a * 2.0f;
+  drawSimpleQuadInternal(this, ortho,
+                         glm::vec3(pixelX - (highlightSize * 3),
+                                   pixelY - (highlightSize * 3), 0.0f),
+                         glm::vec2(highlightSize, highlightSize),
+                         glm::vec4(1.0f, 1.0f, 1.0f, alpha));
+  drawSimpleQuadInternal(this, ortho,
+                         glm::vec3(pixelX - (highlightSize * 2),
+                                   pixelY - (highlightSize * 2), 0.0f),
+                         glm::vec2(highlightSize, highlightSize),
+                         glm::vec4(1.0f, 1.0f, 1.0f, alpha));
+  drawSimpleQuadInternal(this, ortho,
+                         glm::vec3(pixelX - (highlightSize * 2),
+                                   pixelY - (highlightSize * 1), 0.0f),
+                         glm::vec2(highlightSize, highlightSize),
+                         glm::vec4(1.0f, 1.0f, 1.0f, alpha));
+  drawSimpleQuadInternal(this, ortho,
+                         glm::vec3(pixelX - (highlightSize * 1),
+                                   pixelY - (highlightSize * 2), 0.0f),
+                         glm::vec2(highlightSize, highlightSize),
+                         glm::vec4(1.0f, 1.0f, 1.0f, alpha));
+  glBindVertexArray(0);
+
+  // Restore previous OpenGL state
+  glBindFramebuffer(GL_FRAMEBUFFER, last_fbo);
+  glViewport(last_viewport[0], last_viewport[1], last_viewport[2],
+             last_viewport[3]);
+
+  m_data->blockTextureCache[color] = textureID;
+  return textureID;
+}
+
+// CORRECTED DrawTexturedQuad
+void Renderer::DrawTexturedQuad(const glm::mat4 &transform,
+                                const glm::vec4 &tint, GLuint textureID) {
+  m_data->basicShader->Use();
+  m_data->basicShader->SetMat4("uProjection", m_data->projectionMatrix);
+  m_data->basicShader->SetMat4("uView", m_data->viewMatrix);
+  m_data->basicShader->SetMat4("uModel", transform);
+
+  // These uniforms now match the shader exactly.
+  m_data->basicShader->SetVec4("uObjectColor", tint);
+  m_data->basicShader->SetBool("uUseTexture", true);
+  m_data->basicShader->SetInt("uTexture", 0);
+
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, textureID);
+
+  glBindVertexArray(m_data->quadVAO);
+  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  glBindVertexArray(0);
+
+  // Reset state for non-textured quads
+  m_data->basicShader->SetBool("uUseTexture", false);
 }

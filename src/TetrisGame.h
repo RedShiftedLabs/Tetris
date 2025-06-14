@@ -59,8 +59,4 @@ private:
   bool TryRotateWithWallKick(bool clockwise);
 
   Tetromino GetGhostPiece() const;
-  GLuint m_gridVAO = 0;
-  GLuint m_gridVBO = 0;
-  uint32_t m_gridVertexCount = 0;
-  void RebuildGridMesh();
 };
