@@ -3,18 +3,16 @@
 #include "GameStateManager.h"
 #include "Renderer.h"
 #include "TextRenderer.h"
-#include <iostream>
+#include <print>
 
 void SettingsState::OnEnter(Application *app) {
   m_app = app;
   auto dims = app->GetFramebufferDimensions();
   RecalculateLayout(dims.x, dims.y);
-  std::cout << "Entered Settings State" << std::endl;
+  std::println("Entered Settings State");
 }
 
-void SettingsState::OnExit() {
-  std::cout << "Exiting Settings State" << std::endl;
-}
+void SettingsState::OnExit() { std::println("Exiting Settings State"); }
 
 void SettingsState::HandleInput(Application *app) {
   // Keyboard navigation

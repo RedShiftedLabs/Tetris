@@ -1,6 +1,6 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "AudioManager.h"
-#include <iostream>
+#include <print>
 
 AudioManager::AudioManager() {
   // Constructor is intentionally light
@@ -15,7 +15,7 @@ bool AudioManager::Initialize() {
 
   ma_engine_config engineConfig = ma_engine_config_init();
   if (ma_engine_init(&engineConfig, &m_engine) != MA_SUCCESS) {
-    std::cerr << "AUDIO ERROR: Failed to initialize audio engine." << std::endl;
+    std::println("AUDIO ERROR: Failed to initialize audio engine.");
     return false;
   }
 
@@ -27,12 +27,12 @@ bool AudioManager::Initialize() {
   LoadAudioFiles();
 
   m_isInitialized = true;
-  std::cout << "Audio Manager initialized successfully." << std::endl;
+  std::print("Audio Manager initialized successfully.");
   return true;
 }
 
 void AudioManager::LoadAudioFiles() {
-  std::cout << "Loading audio files..." << std::endl;
+  std::print("Loading audio files...");
   // SFX
   LoadSound(SFX_ID::Move, "data/Audios/SFX/move_in_sideways.wav");
   LoadSound(SFX_ID::Rotate, "data/Audios/SFX/rotate_piece.wav");
@@ -64,8 +64,8 @@ bool AudioManager::LoadSound(SFX_ID id, const std::string &path) {
       ma_sound_init_from_file(&m_engine, path.c_str(), MA_SOUND_FLAG_DECODE,
                               &m_sfxGroup, nullptr, sound.get());
   if (result != MA_SUCCESS) {
-    std::cerr << "AUDIO ERROR: Failed to load sound " << path
-              << " (Error code: " << result << ")" << std::endl;
+    std::println("AUDIO ERROR: Failed to load sound {} (Error code: {})", path,
+                 static_cast<int>(result));
     return false;
   }
   m_sfx[id] = std::move(sound);
@@ -79,8 +79,8 @@ bool AudioManager::LoadMusic(Music_ID id, const std::string &path) {
       ma_sound_init_from_file(&m_engine, path.c_str(), MA_SOUND_FLAG_STREAM,
                               &m_musicGroup, nullptr, music.get());
   if (result != MA_SUCCESS) {
-    std::cerr << "AUDIO ERROR: Failed to load music " << path
-              << " (Error code: " << result << ")" << std::endl;
+    std::println("AUDIO ERROR: Failed to load sound {} (Error code: {})", path,
+                 static_cast<int>(result));
     return false;
   }
   m_music[id] = std::move(music);
@@ -88,8 +88,9 @@ bool AudioManager::LoadMusic(Music_ID id, const std::string &path) {
 }
 
 void AudioManager::Shutdown() {
-  if (!m_isInitialized)
+  if (!m_isInitialized) {
     return;
+  }
 
   // Un-init sounds to free memory
   for (auto const &[id, sound] : m_sfx) {
@@ -106,44 +107,50 @@ void AudioManager::Shutdown() {
 }
 
 void AudioManager::Play(SFX_ID id) {
-  if (!m_isInitialized || !m_sfx.contains(id))
+  if (!m_isInitialized || !m_sfx.contains(id)) {
     return;
+  }
   ma_sound_seek_to_pcm_frame(m_sfx[id].get(), 0);
   ma_sound_start(m_sfx[id].get());
 }
 
 void AudioManager::Play(Music_ID id, bool loop) {
-  if (!m_isInitialized || !m_music.contains(id))
+  if (!m_isInitialized || !m_music.contains(id)) {
     return;
+  }
 
   StopMusic(); // Stop any currently playing music
 
   m_currentMusic = id;
   ma_sound *pMusic = m_music[m_currentMusic].get();
-  ma_sound_set_looping(pMusic, loop);
+  ma_sound_set_looping(pMusic, static_cast<ma_bool32>(loop));
   ma_sound_start(pMusic);
 }
 
 void AudioManager::StopMusic() {
-  if (!m_isInitialized || !m_music.contains(m_currentMusic))
+  if (!m_isInitialized || !m_music.contains(m_currentMusic)) {
     return;
+  }
   ma_sound_stop(m_music[m_currentMusic].get());
 }
 
 void AudioManager::SetMasterVolume(float volume) {
-  if (!m_isInitialized)
+  if (!m_isInitialized) {
     return;
+  }
   ma_sound_group_set_volume(&m_masterGroup, volume);
 }
 
 void AudioManager::SetMusicVolume(float volume) {
-  if (!m_isInitialized)
+  if (!m_isInitialized) {
     return;
+  }
   ma_sound_group_set_volume(&m_musicGroup, volume);
 }
 
 void AudioManager::SetSfxVolume(float volume) {
-  if (!m_isInitialized)
+  if (!m_isInitialized) {
     return;
+  }
   ma_sound_group_set_volume(&m_sfxGroup, volume);
 }

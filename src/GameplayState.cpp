@@ -9,7 +9,6 @@
 #include "TetrisGame.h"
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 
 void GameplayState::OnEnter(Application *app) {
   m_app = app;
@@ -20,13 +19,10 @@ void GameplayState::OnEnter(Application *app) {
   ResetGame();
 
   m_app->GetAudioManager()->Play(Music_ID::GameBGM);
-
-  std::cout << "Entered Gameplay State" << std::endl;
 }
 
 void GameplayState::OnExit() {
   m_app->GetAudioManager()->StopMusic();
-  std::cout << "Exiting Gameplay State" << std::endl;
   if (m_app != nullptr) {
     if (auto *renderer = m_app->GetRenderer()) {
       renderer->ClearBlockTextureCache();
@@ -376,7 +372,6 @@ void GameplayState::ResetGame() {
   SetupPauseUI();
   SetupGameOverUI();
   SetupHudUI();
-  std::cout << "Game Reset!" << std::endl;
 }
 
 void GameplayState::PauseGame() {
@@ -384,7 +379,6 @@ void GameplayState::PauseGame() {
     m_currentPhase = GamePhase::Paused;
     m_selectedPauseButton = 0;
     m_app->GetAudioManager()->Play(SFX_ID::Pause);
-    std::cout << "Game Paused" << std::endl;
   }
 }
 
@@ -392,7 +386,6 @@ void GameplayState::ResumeGame() {
   if (m_currentPhase == GamePhase::Paused) {
     m_currentPhase = GamePhase::Playing;
     m_app->GetAudioManager()->Play(SFX_ID::Resume);
-    std::cout << "Game Resumed" << std::endl;
   }
 }
 void GameplayState::SetupPauseUI() {

@@ -1,19 +1,19 @@
 #include "Application.h"
-#include <iostream>
+#include <print>
 
 int main() {
   try {
     Application app;
 
     if (!app.Initialize()) {
-      std::cerr << "Failed to initialize application" << std::endl;
+      std::println("Failed to initialize application");
       return -1;
     }
 
     app.Run();
     return 0;
   } catch (const std::exception &e) {
-    std::cerr << "Application error: " << e.what() << std::endl;
+    std::println("Application error: {}", e.what());
     return -1;
   }
 }

@@ -7,7 +7,7 @@
 #include "UI/Button.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
-#include <iostream>
+#include <print>
 #include <stdexcept>
 
 static float EaseOutBounce(float t) {
@@ -48,7 +48,7 @@ void Application::Quit() {
 }
 
 void Application::LoadFonts() {
-  std::cout << "Loading fonts..." << std::endl;
+  std::println("Loading fonts...");
 
   // Default UI Font (JetBrains Mono)
   m_textRenderer->LoadFont("Default", FontWeight::REGULAR,
@@ -115,11 +115,12 @@ bool Application::Initialize() {
     m_gameStateManager->PushState(std::make_unique<MainMenuState>());
 
     m_isRunning = true;
-    std::cout << "Tetris Game initialized successfully" << std::endl;
-    std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
+    std::println("Tetris Game initialized successfully");
+    std::println("OpenGL Version: {}",
+                 reinterpret_cast<const char *>(glGetString(GL_VERSION)));
     return true;
   } catch (const std::exception &e) {
-    std::cerr << "Initialization failed: " << e.what() << std::endl;
+    std::println("Initialization failed: {}", e.what());
     Shutdown();
     return false;
   }
@@ -415,7 +416,7 @@ void Application::SetVSync(bool enabled) {
 }
 
 void Application::ErrorCallback(int error, const char *description) {
-  std::cerr << "GLFW Error (" << error << "): " << description << std::endl;
+  std::println("GLFW Error ('{}'): {}", error, description);
 }
 
 void Application::KeyCallback(GLFWwindow *window, int key,

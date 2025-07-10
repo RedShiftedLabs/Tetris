@@ -4,7 +4,7 @@
 #include FT_FREETYPE_H
 #include <algorithm>
 #include <filesystem>
-#include <iostream>
+#include <print>
 #include <vector>
 
 static const char *textVertexShaderSrc = R"(
@@ -41,7 +41,7 @@ void TextRenderer::Initialize() {
 
   m_shader = std::make_unique<Shader>();
   if (!m_shader->LoadFromSource(textVertexShaderSrc, textFragmentShaderSrc)) {
-    std::cerr << "ERROR::TEXTRENDERER: Failed to load text shader" << std::endl;
+    std::println("ERROR::TEXTRENDERER: Failed to load text shader");
     return;
   }
 
@@ -65,7 +65,7 @@ bool TextRenderer::LoadFont(const std::string &fontFamilyName,
     Initialize();
   }
   if (!std::filesystem::exists(fontPath)) {
-    std::cerr << "Font file not found: " << fontPath << std::endl;
+    std::println("Font file not found: {}", fontPath);
     return false;
   }
 
@@ -210,8 +210,7 @@ void TextRenderer::BuildAtlas() {
 
   FT_Library ft;
   if (FT_Init_FreeType(&ft) != 0) {
-    std::cerr << "ERROR::FREETYPE: Could not init FreeType Library"
-              << std::endl;
+    std::println("ERROR::FREETYPE: Could not init FreeType Library");
     return;
   }
 
@@ -227,7 +226,7 @@ void TextRenderer::BuildAtlas() {
 
   FT_Done_FreeType(ft);
   m_atlasNeedsRebuild = false;
-  std::cout << "Font atlas rebuilt successfully." << std::endl;
+  std::print("Font atlas rebuilt successfully.");
 }
 
 void TextRenderer::RenderText(const std::string &fontFamilyName,
@@ -395,8 +394,8 @@ uint32_t TextRenderer::DecodeUTF8(std::string::const_iterator &it,
 void TextRenderer::CheckGLError(const std::string &operation) {
   const GLenum error = glGetError();
   if (error != GL_NO_ERROR) {
-    std::cerr << "OpenGL Error after " << operation << ": 0x" << std::hex
-              << error << std::dec << std::endl;
+    std::println("OpenGL Error after {} : 0x{:X} (dec: {})", operation, error,
+                 error);
   }
 }
 
