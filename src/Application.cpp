@@ -177,18 +177,19 @@ void Application::InitializeOpenGL() {
     throw std::runtime_error("Failed to initialize GLAD");
   }
 
-  // Get initial window size (not pixel size for high-DPI)
+  // Get logical window size
   SDL_GetWindowSize(m_window, &m_windowWidth, &m_windowHeight);
-  // Use window size as framebuffer size for consistent scaling
-  m_framebufferWidth = m_windowWidth;
-  m_framebufferHeight = m_windowHeight;
+  
+  // Get pixel size for framebuffer (matches GLFW's glfwGetFramebufferSize behavior)
+  // On Retina/high-DPI displays, this will be 2x the window size
+  SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
 
   // Enable OpenGL features
   glEnable(GL_MULTISAMPLE); // Enable MSAA
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-  // Set initial viewport
+  // Set viewport to pixel dimensions
   glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
 }
 
@@ -467,9 +468,14 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       break;
 
     case SDL_EVENT_WINDOW_RESIZED:
-      m_framebufferWidth = event.window.data1;
-      m_framebufferHeight = event.window.data2;
+      // Update logical window size
+      m_windowWidth = event.window.data1;
+      m_windowHeight = event.window.data2;
+      
+      // Get pixel dimensions for framebuffer (matches GLFW behavior)
+      SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
       glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
+      
       SetupExitPrompt();
       if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
         m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth, m_framebufferHeight);
