@@ -16,10 +16,10 @@ struct Button;
 
 class Application {
 public:
-  static constexpr int DEFAULT_WIDTH = 400;
-  static constexpr int DEFAULT_HEIGHT = 600;
-  static constexpr int MIN_WIDTH = 260;
-  static constexpr int MIN_HEIGHT = 560;
+  static constexpr int DEFAULT_WIDTH = 800;
+  static constexpr int DEFAULT_HEIGHT = 1200;
+  static constexpr int MIN_WIDTH = 400;
+  static constexpr int MIN_HEIGHT = 600;
 
   Application();
   ~Application();
