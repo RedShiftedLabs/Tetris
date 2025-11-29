@@ -180,8 +180,8 @@ void Application::InitializeOpenGL() {
   // Get logical window size
   SDL_GetWindowSize(m_window, &m_windowWidth, &m_windowHeight);
   
-  // Get pixel size for framebuffer (matches GLFW's glfwGetFramebufferSize behavior)
-  // On Retina/high-DPI displays, this will be 2x the window size
+  // Use pixel dimensions for framebuffer - matches GLFW's glfwGetFramebufferSize
+  // This is the actual rendering resolution (2x on Retina displays)
   SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
 
   // Enable OpenGL features
@@ -189,7 +189,7 @@ void Application::InitializeOpenGL() {
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-  // Set viewport to pixel dimensions
+  // Set viewport to same pixel dimensions
   glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
 }
 
@@ -472,7 +472,7 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       m_windowWidth = event.window.data1;
       m_windowHeight = event.window.data2;
       
-      // Get pixel dimensions for framebuffer (matches GLFW behavior)
+      // Use pixel dimensions for framebuffer - matches GLFW behavior
       SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
       glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
       
