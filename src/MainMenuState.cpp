@@ -7,7 +7,7 @@
 #include "Renderer.h"
 #include "SettingsState.h"
 #include "TextRenderer.h"
-#include <print>
+#include <iostream>
 
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
@@ -15,7 +15,7 @@ void MainMenuState::OnEnter(Application *app) {
   RecalculateLayout(dims.x, dims.y);
 }
 
-void MainMenuState::OnExit() { std::println("Exiting Main Menu State"); }
+void MainMenuState::OnExit() { std::cout << "Exiting Main Menu State" << std::endl; }
 
 void MainMenuState::HandleInput(Application *app) {
   if (app->IsKeyJustPressed(GLFW_KEY_DOWN) ||

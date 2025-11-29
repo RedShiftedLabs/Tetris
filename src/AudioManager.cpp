@@ -1,6 +1,6 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "AudioManager.h"
-#include <print>
+#include <iostream>
 
 AudioManager::AudioManager() {
   // Constructor is intentionally light
@@ -15,7 +15,7 @@ bool AudioManager::Initialize() {
 
   ma_engine_config engineConfig = ma_engine_config_init();
   if (ma_engine_init(&engineConfig, &m_engine) != MA_SUCCESS) {
-    std::println("AUDIO ERROR: Failed to initialize audio engine.");
+    std::cerr << "Failed to initialize miniaudio engine" << std::endl;
     return false;
   }
 
@@ -27,12 +27,12 @@ bool AudioManager::Initialize() {
   LoadAudioFiles();
 
   m_isInitialized = true;
-  std::print("Audio Manager initialized successfully.");
+  std::cout << "Audio initialized successfully" << std::endl;
   return true;
 }
 
 void AudioManager::LoadAudioFiles() {
-  std::print("Loading audio files...");
+  std::cout << "Loading audio files..." << std::endl;
   // SFX
   LoadSound(SFX_ID::Move, "data/Audios/SFX/move_in_sideways.wav");
   LoadSound(SFX_ID::Rotate, "data/Audios/SFX/rotate_piece.wav");
@@ -64,8 +64,7 @@ bool AudioManager::LoadSound(SFX_ID id, const std::string &path) {
       ma_sound_init_from_file(&m_engine, path.c_str(), MA_SOUND_FLAG_DECODE,
                               &m_sfxGroup, nullptr, sound.get());
   if (result != MA_SUCCESS) {
-    std::println("AUDIO ERROR: Failed to load sound {} (Error code: {})", path,
-                 static_cast<int>(result));
+    std::cerr << "AUDIO ERROR: Failed to load sound " << path << " (Error code: " << static_cast<int>(result) << ")" << std::endl;
     return false;
   }
   m_sfx[id] = std::move(sound);
@@ -79,8 +78,7 @@ bool AudioManager::LoadMusic(Music_ID id, const std::string &path) {
       ma_sound_init_from_file(&m_engine, path.c_str(), MA_SOUND_FLAG_STREAM,
                               &m_musicGroup, nullptr, music.get());
   if (result != MA_SUCCESS) {
-    std::println("AUDIO ERROR: Failed to load sound {} (Error code: {})", path,
-                 static_cast<int>(result));
+    std::cerr << "AUDIO ERROR: Failed to load sound " << path << " (Error code: " << static_cast<int>(result) << ")" << std::endl;
     return false;
   }
   m_music[id] = std::move(music);

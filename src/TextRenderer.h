@@ -8,7 +8,7 @@
 #include <map>
 #include <memory>
 #include <string>
-#include <unordered_map>
+
 
 class Shader;
 
@@ -63,7 +63,7 @@ public:
   bool HasFont(const std::string &fontFamilyName) const;
 
 private:
-  std::unordered_map<std::string, FontFamilyInfo> m_fontFamilies;
+  std::map<std::string, FontFamilyInfo> m_fontFamilies;
   std::unique_ptr<Shader> m_shader;
   GLuint m_VAO = 0;
   GLuint m_VBO = 0;

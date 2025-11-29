@@ -1,6 +1,6 @@
 #include "Renderer.h"
 #include <map>
-#include <print>
+#include <iostream>
 #include <vector>
 
 static const char *basicVertexShader = R"(
@@ -199,7 +199,7 @@ Renderer::~Renderer() { Shutdown(); }
 bool Renderer::Initialize() {
   try {
     if (!CreateShaders()) {
-      std::println("Failed to create shaders");
+      std::cerr << "Failed to create shaders" << std::endl;
       return false;
     }
 
@@ -209,10 +209,10 @@ bool Renderer::Initialize() {
     glGenFramebuffers(1, &m_data->renderFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    std::print("Renderer initialized successfully");
+    std::cout << "Renderer initialized successfully" << std::endl;
     return true;
   } catch (const std::exception &e) {
-    std::println("Renderer initialization failed: {}", e.what());
+    std::cerr << "Renderer initialization failed: " << e.what() << std::endl;
     return false;
   }
 }
@@ -471,7 +471,7 @@ GLuint Renderer::GetOrCreateBlockTexture(const glm::vec4 &color) {
                          textureID, 0);
 
   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-    std::println("Framebuffer incomplete for texture generation!");
+    std::cerr << "Framebuffer incomplete for texture generation!" << std::endl;
     glBindFramebuffer(GL_FRAMEBUFFER, last_fbo);
     glDeleteTextures(1, &textureID);
     return 0;
@@ -540,31 +540,31 @@ bool Renderer::CreateShaders() {
   m_data->basicShader = std::make_unique<Shader>();
   if (!m_data->basicShader->LoadFromSource(basicVertexShader,
                                            basicFragmentShader)) {
-    std::println("Failed to create Basic shader");
+    std::cerr << "Failed to create Basic shader" << std::endl;
     return false;
   }
   m_data->batchShader = std::make_unique<Shader>();
   if (!m_data->batchShader->LoadFromSource(batchVertexShaderSrc,
                                            batchFragmentShaderSrc)) {
-    std::println("Failed to create Batch shader");
+    std::cerr << "Failed to create Batch shader" << std::endl;
     return false;
   }
   m_data->uiShapeShader = std::make_unique<Shader>();
   if (!m_data->uiShapeShader->LoadFromSource(uiShapeVertexShader,
                                              uiShapeFragmentShader)) {
-    std::println("Failed to create UI Shape shader");
+    std::cerr << "Failed to create UI Shape shader" << std::endl;
     return false;
   }
   m_data->fboShader = std::make_unique<Shader>();
   if (!m_data->fboShader->LoadFromSource(fboVertexShaderSrc,
                                          fboFragmentShaderSrc)) {
-    std::println("Failed to create FBO shader");
+    std::cerr << "Failed to create FBO shader" << std::endl;
     return false;
   }
   m_data->simpleColorShader = std::make_unique<Shader>();
   if (!m_data->simpleColorShader->LoadFromSource(
           simpleColorVertexShaderSrc, simpleColorFragmentShaderSrc)) {
-    std::println("Failed to create Simple Color shader");
+    std::cerr << "Failed to create Simple Color shader" << std::endl;
     return false;
   }
   return true;

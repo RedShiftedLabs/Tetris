@@ -1,7 +1,7 @@
 // Shader.cpp
 #include "Shader.h"
 #include <fstream>
-#include <print>
+#include <iostream>
 #include <sstream>
 
 Shader::Shader() : m_program(0) {}
@@ -36,7 +36,7 @@ bool Shader::LoadFromFiles(const std::string &vertexPath,
   std::string fragmentSource = ReadFile(fragmentPath);
 
   if (vertexSource.empty() || fragmentSource.empty()) {
-    std::println("Failed to read shader files");
+    std::cerr << "Failed to read shader files" << std::endl;
     return false;
   }
 
@@ -92,7 +92,7 @@ bool Shader::CompileShader(GLuint shader, const std::string &source,
   if (success == 0) {
     GLchar infoLog[1024];
     glGetShaderInfoLog(shader, 1024, nullptr, infoLog);
-    std::println("Shader compilation error ({}): {}, ", type, infoLog);
+    std::cerr << "Shader compilation error (" << type << "): " << infoLog << std::endl;
     return false;
   }
 
@@ -111,7 +111,7 @@ bool Shader::LinkProgram(GLuint vertexShader, GLuint fragmentShader) {
   if (success == 0) {
     GLchar infoLog[1024];
     glGetProgramInfoLog(m_program, 1024, nullptr, infoLog);
-    std::print("Shader linking error: {}", infoLog);
+    std::cerr << "Shader linking error: " << infoLog << std::endl;
     glDeleteProgram(m_program);
     m_program = 0;
     return false;
@@ -123,7 +123,7 @@ bool Shader::LinkProgram(GLuint vertexShader, GLuint fragmentShader) {
 std::string Shader::ReadFile(const std::string &filepath) {
   std::ifstream file(filepath);
   if (!file.is_open()) {
-    std::println("Failed to open file: {}", filepath);
+    std::cerr << "Failed to open file: " << filepath << std::endl;
     return "";
   }
 
@@ -142,7 +142,7 @@ GLint Shader::GetUniformLocation(const std::string &name) const {
   m_uniformCache[name] = location;
 
   if (location == -1) {
-    std::println("Warning: Uniform '{}' not found in shader", name);
+    std::cerr << "Warning: Uniform '" << name << "' not found in shader" << std::endl;
   }
 
   return location;
