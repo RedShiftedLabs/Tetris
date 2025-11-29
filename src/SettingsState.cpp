@@ -1,36 +1,37 @@
 #include "SettingsState.h"
 #include "Application.h"
 #include "GameStateManager.h"
+#include "Keys.h"
 #include "Renderer.h"
 #include "TextRenderer.h"
-#include <iostream>
+#include <print>
 
 void SettingsState::OnEnter(Application *app) {
   m_app = app;
   auto dims = app->GetFramebufferDimensions();
   RecalculateLayout(dims.x, dims.y);
-  std::cout << "Entering Settings State" << std::endl;
+  std::println("Entered Settings State");
 }
 
-void SettingsState::OnExit() { std::cout << "Exiting Settings State" << std::endl; }
+void SettingsState::OnExit() { std::println("Exiting Settings State"); }
 
 void SettingsState::HandleInput(Application *app) {
   // Keyboard navigation
-  if (app->IsKeyJustPressed(GLFW_KEY_DOWN) ||
-      app->IsKeyJustPressed(GLFW_KEY_S)) {
+  if (app->IsKeyJustPressed(Keys::DOWN) ||
+      app->IsKeyJustPressed(Keys::S)) {
     if (!m_buttons.empty()) {
       m_selectedButton = (m_selectedButton + 1) % m_buttons.size();
     }
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_UP) || app->IsKeyJustPressed(GLFW_KEY_W)) {
+  if (app->IsKeyJustPressed(Keys::UP) || app->IsKeyJustPressed(Keys::W)) {
     if (!m_buttons.empty()) {
       m_selectedButton =
           (m_selectedButton - 1 + m_buttons.size()) % m_buttons.size();
     }
   }
 
-  if (app->IsKeyJustPressed(GLFW_KEY_ENTER) ||
-      app->IsKeyJustPressed(GLFW_KEY_SPACE)) {
+  if (app->IsKeyJustPressed(Keys::ENTER) ||
+      app->IsKeyJustPressed(Keys::SPACE)) {
     if (m_selectedButton >= 0 &&
         static_cast<size_t>(m_selectedButton) < m_buttons.size()) {
       m_buttons[m_selectedButton].onClick();
@@ -60,7 +61,7 @@ void SettingsState::HandleInput(Application *app) {
 
       m_selectedButton = static_cast<int>(i);
 
-      if (app->IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+      if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
         button.onClick();
         break;
       }

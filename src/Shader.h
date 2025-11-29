@@ -6,7 +6,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <string>
-#include <map>
+#include <unordered_map>
 
 class Shader {
 public:
@@ -43,7 +43,7 @@ public:
 
 private:
   GLuint m_program;
-  mutable std::map<std::string, GLint> m_uniformCache;
+  mutable std::unordered_map<std::string, GLint> m_uniformCache;
 
   GLint GetUniformLocation(const std::string &name) const;
   static bool CompileShader(GLuint shader, const std::string &source,

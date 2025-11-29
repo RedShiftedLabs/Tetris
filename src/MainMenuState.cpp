@@ -4,10 +4,11 @@
 #include "Application.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
+#include "Keys.h"
 #include "Renderer.h"
 #include "SettingsState.h"
 #include "TextRenderer.h"
-#include <iostream>
+#include <print>
 
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
@@ -15,24 +16,26 @@ void MainMenuState::OnEnter(Application *app) {
   RecalculateLayout(dims.x, dims.y);
 }
 
-void MainMenuState::OnExit() { std::cout << "Exiting Main Menu State" << std::endl; }
+void MainMenuState::OnExit() { std::println("Exiting Main Menu State"); }
 
 void MainMenuState::HandleInput(Application *app) {
-  if (app->IsKeyJustPressed(GLFW_KEY_DOWN) ||
-      app->IsKeyJustPressed(GLFW_KEY_S)) {
+  if (app->IsKeyJustPressed(Keys::DOWN) ||
+      app->IsKeyJustPressed(Keys::S)) {
     if (!m_buttons.empty()) {
       m_selectedButton = (m_selectedButton + 1) % m_buttons.size();
+      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
     }
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_UP) || app->IsKeyJustPressed(GLFW_KEY_W)) {
+  if (app->IsKeyJustPressed(Keys::UP) || app->IsKeyJustPressed(Keys::W)) {
     if (!m_buttons.empty()) {
       m_selectedButton =
           (m_selectedButton - 1 + m_buttons.size()) % m_buttons.size();
+      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
     }
   }
 
-  if (app->IsKeyJustPressed(GLFW_KEY_ENTER) ||
-      app->IsKeyJustPressed(GLFW_KEY_SPACE)) {
+  if (app->IsKeyJustPressed(Keys::ENTER) ||
+      app->IsKeyJustPressed(Keys::SPACE)) {
     if (m_selectedButton >= 0 &&
         static_cast<size_t>(m_selectedButton) < m_buttons.size()) {
       m_buttons[m_selectedButton].onClick();

@@ -1,6 +1,7 @@
 #include "GameplayState.h"
 #include "Application.h"
 #include "GameStateManager.h"
+#include "Keys.h"
 #include "Icons.h"
 #include "MainMenuState.h"
 #include "Random.h"
@@ -38,7 +39,7 @@ void GameplayState::HandleInput(Application *app) {
     HandlePlayingInput(app);
     break;
   case GamePhase::Paused:
-    if (app->IsKeyJustPressed(GLFW_KEY_P)) {
+    if (app->IsKeyJustPressed(Keys::P)) {
       ResumeGame();
       return;
     }
@@ -54,36 +55,36 @@ void GameplayState::HandleInput(Application *app) {
 }
 
 void GameplayState::HandlePlayingInput(Application *app) {
-  if (app->IsKeyJustPressed(GLFW_KEY_P)) {
+  if (app->IsKeyJustPressed(Keys::P)) {
     PauseGame();
     return;
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_R)) {
+  if (app->IsKeyJustPressed(Keys::R)) {
     ResetGame();
     return;
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_A) ||
-      app->IsKeyJustPressed(GLFW_KEY_LEFT)) {
+  if (app->IsKeyJustPressed(Keys::A) ||
+      app->IsKeyJustPressed(Keys::LEFT)) {
     m_tetrisGame->MoveLeft();
     m_horizontalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_D) ||
-      app->IsKeyJustPressed(GLFW_KEY_RIGHT)) {
+  if (app->IsKeyJustPressed(Keys::D) ||
+      app->IsKeyJustPressed(Keys::RIGHT)) {
     m_tetrisGame->MoveRight();
     m_horizontalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_S) ||
-      app->IsKeyJustPressed(GLFW_KEY_DOWN)) {
+  if (app->IsKeyJustPressed(Keys::S) ||
+      app->IsKeyJustPressed(Keys::DOWN)) {
     TriggerTetrisEffect(m_tetrisGame->MoveDown());
     m_verticalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_W) || app->IsKeyJustPressed(GLFW_KEY_UP)) {
+  if (app->IsKeyJustPressed(Keys::W) || app->IsKeyJustPressed(Keys::UP)) {
     m_tetrisGame->Rotate();
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_SPACE)) {
+  if (app->IsKeyJustPressed(Keys::SPACE)) {
     TriggerTetrisEffect(m_tetrisGame->Drop());
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_C)) {
+  if (app->IsKeyJustPressed(Keys::C)) {
     m_tetrisGame->HoldPiece();
   }
 }
@@ -91,19 +92,19 @@ void GameplayState::HandlePlayingInput(Application *app) {
 void GameplayState::HandleMenuInput(Application *app,
                                     std::vector<Button> &buttons,
                                     int &selectedButton) {
-  if (app->IsKeyJustPressed(GLFW_KEY_DOWN) ||
-      app->IsKeyJustPressed(GLFW_KEY_S)) {
+  if (app->IsKeyJustPressed(Keys::DOWN) ||
+      app->IsKeyJustPressed(Keys::S)) {
     if (!buttons.empty()) {
       selectedButton = (selectedButton + 1) % buttons.size();
     }
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_UP) || app->IsKeyJustPressed(GLFW_KEY_W)) {
+  if (app->IsKeyJustPressed(Keys::UP) || app->IsKeyJustPressed(Keys::W)) {
     if (!buttons.empty()) {
       selectedButton = (selectedButton - 1 + buttons.size()) % buttons.size();
     }
   }
-  if (app->IsKeyJustPressed(GLFW_KEY_ENTER) ||
-      app->IsKeyJustPressed(GLFW_KEY_SPACE)) {
+  if (app->IsKeyJustPressed(Keys::ENTER) ||
+      app->IsKeyJustPressed(Keys::SPACE)) {
     if (selectedButton >= 0 &&
         static_cast<size_t>(selectedButton) < buttons.size()) {
       buttons[selectedButton].onClick();
@@ -252,16 +253,16 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
 
 void GameplayState::ProcessSustainedInput(Application *app, float deltaTime) {
   bool leftPressed =
-      app->GetKeysPressed()[GLFW_KEY_A] || app->GetKeysPressed()[GLFW_KEY_LEFT];
-  bool rightPressed = app->GetKeysPressed()[GLFW_KEY_D] ||
-                      app->GetKeysPressed()[GLFW_KEY_RIGHT];
-  bool downPressed =
-      app->GetKeysPressed()[GLFW_KEY_S] || app->GetKeysPressed()[GLFW_KEY_DOWN];
+      app->GetKeysPressed()[Keys::A] || app->GetKeysPressed()[Keys::LEFT];
+  bool rightPressed = app->GetKeysPressed()[Keys::D] ||
+                      app->GetKeysPressed()[Keys::RIGHT];
+  bool softDropPressed =
+      app->GetKeysPressed()[Keys::S] || app->GetKeysPressed()[Keys::DOWN];
 
   if (!leftPressed && !rightPressed) {
     m_horizontalMoveTimer = 0.0;
   }
-  if (!downPressed) {
+  if (!softDropPressed) {
     m_verticalMoveTimer = 0.0;
   }
 

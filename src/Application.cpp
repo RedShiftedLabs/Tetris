@@ -1,13 +1,14 @@
 // Application.cpp
 #include "Application.h"
 #include "GameStateManager.h"
+#include "Keys.h"
 #include "MainMenuState.h"
 #include "Renderer.h"
 #include "TextRenderer.h"
 #include "UI/Button.h"
-#include <GLFW/glfw3.h>
+#include <SDL.h>
 #include <algorithm>
-#include <iostream>
+#include <print>
 #include <stdexcept>
 
 static float EaseOutBounce(float t) {
@@ -31,7 +32,7 @@ static float EaseOutBounce(float t) {
 }
 
 Application::Application()
-    : m_window(nullptr, glfwDestroyWindow), m_windowTitle("Tetris Game"),
+    : m_window(nullptr), m_glContext(nullptr), m_windowTitle("Tetris Game"),
       m_isRunning(false), m_vsyncEnabled(true),
       m_backgroundColor(0.05f, 0.05f, 0.08f, 1.0f),
       m_windowWidth(DEFAULT_WIDTH), m_windowHeight(DEFAULT_HEIGHT),
@@ -48,7 +49,7 @@ void Application::Quit() {
 }
 
 void Application::LoadFonts() {
-  std::cout << "Loading menu state..." << std::endl;
+  std::println("Loading fonts...");
 
   // Default UI Font (JetBrains Mono)
   m_textRenderer->LoadFont("Default", FontWeight::REGULAR,
@@ -89,10 +90,10 @@ void Application::LoadFonts() {
 
 bool Application::Initialize() {
   try {
-    InitializeGLFW();
+    InitializeSDL();
     InitializeOpenGL();
 
-    m_lastFrameTime = glfwGetTime();
+    m_lastFrameTime = SDL_GetTicks() / 1000.0;
 
     m_renderer = std::make_unique<Renderer>();
     if (!m_renderer->Initialize()) {
@@ -104,7 +105,8 @@ bool Application::Initialize() {
 
     m_audioManager = std::make_unique<AudioManager>();
     if (!m_audioManager->Initialize()) {
-      std::cerr << "Failed to initialize audio system" << std::endl;
+      std::println("Failed to initialize audio system");
+      std::println("Continuing without audio...");
       throw std::runtime_error("Failed to initialize audio system");
     }
 
@@ -116,72 +118,68 @@ bool Application::Initialize() {
     m_gameStateManager->PushState(std::make_unique<MainMenuState>());
 
     m_isRunning = true;
-    std::cout << "Audio system initialized successfully" << std::endl;
-    std::cout << "OpenGL Version: " << reinterpret_cast<const char *>(glGetString(GL_VERSION)) << std::endl;
+    std::println("Tetris Game initialized successfully");
+    std::println("OpenGL Version: {}",
+                 reinterpret_cast<const char *>(glGetString(GL_VERSION)));
     return true;
   } catch (const std::exception &e) {
-    std::cerr << "Initialization failed: " << e.what() << std::endl;
+    std::println("Initialization failed: {}", e.what());
     Shutdown();
     return false;
   }
 }
 
-void Application::InitializeGLFW() {
-  glfwSetErrorCallback(ErrorCallback);
-
-  if (glfwInit() == 0) {
-    throw std::runtime_error("Failed to initialize GLFW");
+void Application::InitializeSDL() {
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) < 0) {
+    throw std::runtime_error(std::string("Failed to initialize SDL: ") + SDL_GetError());
   }
 
-  // Set OpenGL context hints
-  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
-  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-  glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-  glfwWindowHint(GLFW_SAMPLES, 4); // 4x MSAA
+  // Set OpenGL context attributes
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4); // 4x MSAA
 
 #ifdef __APPLE__
-  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
 #endif
 
   // Create window
-  GLFWwindow *window = glfwCreateWindow(
-      m_windowWidth, m_windowHeight, m_windowTitle.c_str(), nullptr, nullptr);
+  m_window = SDL_CreateWindow(
+      m_windowTitle.c_str(),
+      SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+      m_windowWidth, m_windowHeight,
+      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN
+  );
 
-  if (window == nullptr) {
-    glfwTerminate();
-    throw std::runtime_error("Failed to create GLFW window");
+  if (m_window == nullptr) {
+    SDL_Quit();
+    throw std::runtime_error(std::string("Failed to create SDL window: ") + SDL_GetError());
   }
 
-  m_window.reset(window);
+  // Set window minimum size
+  SDL_SetWindowMinimumSize(m_window, MIN_WIDTH, MIN_HEIGHT);
 
-  // Set window limits
-  glfwSetWindowSizeLimits(window, MIN_WIDTH, MIN_HEIGHT, GLFW_DONT_CARE,
-                          GLFW_DONT_CARE);
-
-  // Make context current and set user pointer
-  glfwMakeContextCurrent(window);
-  glfwSetWindowUserPointer(window, this);
-
-  // Set up callbacks
-  glfwSetKeyCallback(window, KeyCallback);
-  glfwSetMouseButtonCallback(window, MouseButtonCallback);
-  glfwSetCursorPosCallback(window, CursorPosCallback);
-  glfwSetFramebufferSizeCallback(window, FramebufferSizeCallback);
-  glfwSetWindowCloseCallback(window, WindowCloseCallback);
+  // Create OpenGL context
+  m_glContext = SDL_GL_CreateContext(m_window);
+  if (m_glContext == nullptr) {
+    SDL_DestroyWindow(m_window);
+    SDL_Quit();
+    throw std::runtime_error(std::string("Failed to create OpenGL context: ") + SDL_GetError());
+  }
 
   // Set VSync
-  glfwSwapInterval(m_vsyncEnabled ? 1 : 0);
+  SDL_GL_SetSwapInterval(m_vsyncEnabled ? 1 : 0);
 }
 
 void Application::InitializeOpenGL() {
-  if (gladLoadGLLoader((GLADloadproc)glfwGetProcAddress) == 0) {
+  if (gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress) == 0) {
     throw std::runtime_error("Failed to initialize GLAD");
   }
 
   // Get initial framebuffer size
-  glfwGetFramebufferSize(m_window.get(), &m_framebufferWidth,
-                         &m_framebufferHeight);
+  SDL_GL_GetDrawableSize(m_window, &m_framebufferWidth, &m_framebufferHeight);
 
   // Enable OpenGL features
   glEnable(GL_MULTISAMPLE); // Enable MSAA
@@ -223,8 +221,13 @@ void Application::SetupExitPrompt() {
 }
 
 void Application::Run() {
-  while (m_isRunning && !m_gameStateManager->IsEmpty() &&
-         (glfwWindowShouldClose(m_window.get()) == 0)) {
+  SDL_Event event;
+  while (m_isRunning && !m_gameStateManager->IsEmpty()) {
+    // Process events
+    while (SDL_PollEvent(&event)) {
+      HandleSDLEvent(event);
+    }
+    
     UpdateTiming();
     Update();
     Render();
@@ -232,13 +235,12 @@ void Application::Run() {
 }
 
 void Application::UpdateTiming() {
-  double currentTime = glfwGetTime();
+  double currentTime = SDL_GetTicks() / 1000.0;
   m_deltaTime = currentTime - m_lastFrameTime;
   m_lastFrameTime = currentTime;
 }
 
 void Application::Update() {
-  glfwPollEvents();
   UpdateWindowSize();
 
   if (m_isExitPromptActive) {
@@ -256,15 +258,16 @@ void Application::Update() {
 }
 
 bool Application::IsKeyJustPressed(int key) const {
-  if (key >= 0 && key <= GLFW_KEY_LAST) {
+  if (key >= 0 && key < SDL_NUM_SCANCODES) {
     return m_keysJustPressed[key];
   }
   return false;
 }
 
 bool Application::IsMouseButtonJustPressed(int button) const {
-  if (button >= 0 && button <= GLFW_MOUSE_BUTTON_LAST) {
-    return m_mouseButtonsJustPressed[button];
+  // SDL mouse buttons are 1-5, we store them as 0-4
+  if (button >= 1 && button <= 5) {
+    return m_mouseButtonsJustPressed[button - 1];
   }
   return false;
 }
@@ -272,7 +275,7 @@ bool Application::IsMouseButtonJustPressed(int button) const {
 void Application::UpdateWindowSize() {
   int newWidth;
   int newHeight;
-  glfwGetWindowSize(m_window.get(), &newWidth, &newHeight);
+  SDL_GetWindowSize(m_window, &newWidth, &newHeight);
 
   if (newWidth != m_windowWidth || newHeight != m_windowHeight) {
     m_windowWidth = newWidth;
@@ -291,7 +294,7 @@ void Application::Render() {
     RenderExitPrompt();
   }
 
-  glfwSwapBuffers(m_window.get());
+  SDL_GL_SwapWindow(m_window);
 }
 
 void Application::RenderExitPrompt() {
@@ -337,13 +340,13 @@ void Application::RenderExitPrompt() {
 }
 
 void Application::HandleExitPromptInput() {
-  if (IsKeyJustPressed(GLFW_KEY_LEFT) || IsKeyJustPressed(GLFW_KEY_A)) {
+  if (IsKeyJustPressed(Keys::LEFT) || IsKeyJustPressed(Keys::A)) {
     m_selectedExitButton = (m_selectedExitButton - 1 + 2) % 2;
   }
-  if (IsKeyJustPressed(GLFW_KEY_RIGHT) || IsKeyJustPressed(GLFW_KEY_D)) {
+  if (IsKeyJustPressed(Keys::RIGHT) || IsKeyJustPressed(Keys::D)) {
     m_selectedExitButton = (m_selectedExitButton + 1) % 2;
   }
-  if (IsKeyJustPressed(GLFW_KEY_ENTER) || IsKeyJustPressed(GLFW_KEY_SPACE)) {
+  if (IsKeyJustPressed(Keys::ENTER) || IsKeyJustPressed(Keys::SPACE)) {
     if (m_selectedExitButton >= 0 &&
         m_selectedExitButton < static_cast<int>(m_exitPromptButtons.size())) {
       m_exitPromptButtons[m_selectedExitButton].onClick();
@@ -370,7 +373,7 @@ void Application::HandleExitPromptInput() {
         mousePos.y >= button.position.y &&
         mousePos.y <= button.position.y + button.size.y) {
       m_selectedExitButton = static_cast<int>(i);
-      if (IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+      if (IsMouseButtonJustPressed(MouseButtons::LEFT)) {
         button.onClick();
         return;
       }
@@ -392,16 +395,87 @@ void Application::Shutdown() {
   m_textRenderer.reset();
   m_renderer.reset();
 
-  if (m_window) {
-    m_window.reset();
+  if (m_glContext) {
+    SDL_GL_DeleteContext(m_glContext);
+    m_glContext = nullptr;
   }
 
-  glfwTerminate();
+  if (m_window) {
+    SDL_DestroyWindow(m_window);
+    m_window = nullptr;
+  }
+
+  SDL_Quit();
 }
 
 glm::vec2 Application::GetWindowDimensions() const {
   return glm::vec2(static_cast<float>(m_windowWidth),
                    static_cast<float>(m_windowHeight));
+}
+
+void Application::HandleSDLEvent(const SDL_Event &event) {
+  switch (event.type) {
+    case SDL_QUIT:
+      if (!m_isExitPromptActive) {
+        ToggleExitPrompt();
+      }
+      break;
+
+    case SDL_KEYDOWN:
+      if (event.key.repeat == 0 && event.key.keysym.scancode < SDL_NUM_SCANCODES) {
+        if (!m_keysPressed[event.key.keysym.scancode]) {
+          m_keysJustPressed[event.key.keysym.scancode] = true;
+        }
+        m_keysPressed[event.key.keysym.scancode] = true;
+      }
+      // Handle ESC key
+      if (event.key.keysym.scancode == SDL_SCANCODE_ESCAPE && event.key.repeat == 0) {
+        ToggleExitPrompt();
+      }
+      break;
+
+    case SDL_KEYUP:
+      if (event.key.keysym.scancode < SDL_NUM_SCANCODES) {
+        m_keysPressed[event.key.keysym.scancode] = false;
+      }
+      break;
+
+    case SDL_MOUSEBUTTONDOWN: {
+      int button = event.button.button;
+      if (button >= 1 && button <= 5) {
+        if (!m_mouseButtonsPressed[button - 1]) {
+          m_mouseButtonsJustPressed[button - 1] = true;
+        }
+        m_mouseButtonsPressed[button - 1] = true;
+      }
+      break;
+    }
+
+    case SDL_MOUSEBUTTONUP: {
+      int button = event.button.button;
+      if (button >= 1 && button <= 5) {
+        m_mouseButtonsPressed[button - 1] = false;
+      }
+      break;
+    }
+
+    case SDL_MOUSEMOTION:
+      m_mousePos.x = static_cast<float>(event.motion.x);
+      m_mousePos.y = static_cast<float>(event.motion.y);
+      break;
+
+    case SDL_WINDOWEVENT:
+      if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+        m_framebufferWidth = event.window.data1;
+        m_framebufferHeight = event.window.data2;
+        glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
+        SetupExitPrompt();
+        if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
+          m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth, m_framebufferHeight);
+        }
+      }
+      break;
+  }
 }
 
 void Application::SetBackgroundColor(const glm::vec4 &color) {
@@ -411,36 +485,7 @@ void Application::SetBackgroundColor(const glm::vec4 &color) {
 void Application::SetVSync(bool enabled) {
   m_vsyncEnabled = enabled;
   if (m_window) {
-    glfwSwapInterval(enabled ? 1 : 0);
-  }
-}
-
-void Application::ErrorCallback(int error, const char *description) {
-  std::cerr << "GLFW Error (" << error << "): " << description << std::endl;
-}
-
-void Application::KeyCallback(GLFWwindow *window, int key,
-                              [[maybe_unused]] int scancode, int action,
-                              [[maybe_unused]] int mods) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if (app == nullptr) {
-    return;
-  }
-
-  if (key >= 0 && key <= GLFW_KEY_LAST) {
-    if (action == GLFW_PRESS) {
-      if (!app->m_keysPressed[key]) {
-        app->m_keysJustPressed[key] = true;
-      }
-      app->m_keysPressed[key] = true;
-    } else if (action == GLFW_RELEASE) {
-      app->m_keysPressed[key] = false;
-    }
-  }
-
-  if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-    app->ToggleExitPrompt();
+    SDL_GL_SetSwapInterval(enabled ? 1 : 0);
   }
 }
 
@@ -450,62 +495,6 @@ void Application::ResetInputFrameState() {
             std::end(m_mouseButtonsJustPressed), false);
 }
 
-void Application::MouseButtonCallback(GLFWwindow *window, int button,
-                                      int action, [[maybe_unused]] int mods) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if (app == nullptr) {
-    return;
-  }
-
-  if (button >= 0 && button <= GLFW_MOUSE_BUTTON_LAST) {
-    if (action == GLFW_PRESS) {
-      if (!app->m_mouseButtonsPressed[button]) {
-        app->m_mouseButtonsJustPressed[button] = true;
-      }
-      app->m_mouseButtonsPressed[button] = true;
-    } else if (action == GLFW_RELEASE) {
-      app->m_mouseButtonsPressed[button] = false;
-    }
-  }
-}
-
-void Application::CursorPosCallback(GLFWwindow *window, double xpos,
-                                    double ypos) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if (app == nullptr) {
-    return;
-  }
-
-  app->m_mousePos.x = static_cast<float>(xpos);
-  app->m_mousePos.y = static_cast<float>(ypos);
-}
-
-void Application::FramebufferSizeCallback(GLFWwindow *window, int width,
-                                          int height) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if (app != nullptr) {
-    app->m_framebufferWidth = width;
-    app->m_framebufferHeight = height;
-
-    glViewport(0, 0, width, height);
-
-    app->SetupExitPrompt();
-
-    if (app->m_gameStateManager && !app->m_gameStateManager->IsEmpty()) {
-      app->m_gameStateManager->GetCurrentState()->OnResize(width, height);
-    }
-  }
-}
-
-void Application::WindowCloseCallback(GLFWwindow *window) {
-  Application *app =
-      static_cast<Application *>(glfwGetWindowUserPointer(window));
-  if (app != nullptr) {
-    if (!app->m_isExitPromptActive) {
-      app->ToggleExitPrompt();
-    }
-  }
+void Application::ErrorCallback(int error, const char *description) {
+  std::println("SDL Error ('{}'): {}", error, description);
 }
