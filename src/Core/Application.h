@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioManager.h"
+#include "InputManager.h"
 #include <SDL3/SDL.h>
 #include <glad/glad.h>
 #include <glm/glm.hpp>
@@ -39,15 +40,11 @@ public:
   double GetDeltaTime() const { return m_deltaTime; }
   bool IsVSyncEnabled() const { return m_vsyncEnabled; }
 
-  bool IsKeyJustPressed(int key) const;
-  bool IsMouseButtonJustPressed(int button) const;
-  glm::vec2 GetMousePosition() const { return m_mousePos; }
+  InputManager *GetInputManager() const { return m_inputManager.get(); }
 
   Renderer *GetRenderer() const { return m_renderer.get(); }
   TextRenderer *GetTextRenderer() const { return m_textRenderer.get(); }
   GameStateManager *GetStateManager() const { return m_gameStateManager.get(); }
-
-  const bool *GetKeysPressed() const { return m_keysPressed; }
 
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
@@ -76,16 +73,14 @@ private:
   double m_lastFrameTime;
   double m_deltaTime;
 
-  bool m_keysPressed[SDL_SCANCODE_COUNT] = {};
-  bool m_keysJustPressed[SDL_SCANCODE_COUNT] = {};
-  bool m_mouseButtonsPressed[5] = {};
-  bool m_mouseButtonsJustPressed[5] = {};
-  glm::vec2 m_mousePos{0.0f, 0.0f};
+  std::unique_ptr<InputManager> m_inputManager;
 
   bool m_isExitPromptActive = false;
   float m_exitPromptAnimTimer = 0.0f;
   std::vector<Button> m_exitPromptButtons;
   int m_selectedExitButton = 0;
+
+  // Helper to get input manager (for internal use if needed, or public)
 
   void InitializeSDL();
   void InitializeOpenGL();

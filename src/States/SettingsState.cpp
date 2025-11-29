@@ -1,7 +1,7 @@
 #include "SettingsState.h"
 #include "Application.h"
 #include "GameStateManager.h"
-#include "InputUtils.h"
+
 #include "RenderUtils.h"
 #include "Renderer.h"
 #include "TextRenderer.h"
@@ -17,7 +17,10 @@ void SettingsState::OnEnter(Application *app) {
 void SettingsState::OnExit() { std::println("Exiting Settings State"); }
 
 void SettingsState::HandleInput(Application *app) {
-  InputUtils::HandleMenuNavigation(app, m_buttons, m_selectedButton);
+  auto dims = app->GetFramebufferDimensions();
+  auto winDims = app->GetWindowDimensions();
+  app->GetInputManager()->HandleMenuNavigation(m_buttons, m_selectedButton,
+                                               winDims, dims);
 }
 
 void SettingsState::Update([[maybe_unused]] Application *app,

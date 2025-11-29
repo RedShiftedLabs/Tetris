@@ -110,6 +110,8 @@ bool Application::Initialize() {
       throw std::runtime_error("Failed to initialize audio system");
     }
 
+    m_inputManager = std::make_unique<InputManager>();
+
     LoadFonts();
 
     SetupExitPrompt();
@@ -131,7 +133,8 @@ bool Application::Initialize() {
 
 void Application::InitializeSDL() {
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
-    throw std::runtime_error(std::string("Failed to initialize SDL: ") + SDL_GetError());
+    throw std::runtime_error(std::string("Failed to initialize SDL: ") +
+                             SDL_GetError());
   }
 
   // Set OpenGL context attributes
@@ -142,19 +145,19 @@ void Application::InitializeSDL() {
   SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4); // 4x MSAA
 
 #ifdef __APPLE__
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS,
+                      SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
 #endif
 
   // Create window (SDL3 removed SDL_WINDOW_SHOWN flag)
-  m_window = SDL_CreateWindow(
-      m_windowTitle.c_str(),
-      m_windowWidth, m_windowHeight,
-      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE
-  );
+  m_window =
+      SDL_CreateWindow(m_windowTitle.c_str(), m_windowWidth, m_windowHeight,
+                       SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
 
   if (m_window == nullptr) {
     SDL_Quit();
-    throw std::runtime_error(std::string("Failed to create SDL window: ") + SDL_GetError());
+    throw std::runtime_error(std::string("Failed to create SDL window: ") +
+                             SDL_GetError());
   }
 
   // Set window minimum size
@@ -165,7 +168,8 @@ void Application::InitializeSDL() {
   if (m_glContext == nullptr) {
     SDL_DestroyWindow(m_window);
     SDL_Quit();
-    throw std::runtime_error(std::string("Failed to create OpenGL context: ") + SDL_GetError());
+    throw std::runtime_error(std::string("Failed to create OpenGL context: ") +
+                             SDL_GetError());
   }
 
   // Set VSync
@@ -179,10 +183,12 @@ void Application::InitializeOpenGL() {
 
   // Get logical window size
   SDL_GetWindowSize(m_window, &m_windowWidth, &m_windowHeight);
-  
-  // Use pixel dimensions for framebuffer - matches GLFW's glfwGetFramebufferSize
-  // This is the actual rendering resolution (2x on Retina displays)
-  SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
+
+  // Use pixel dimensions for framebuffer - matches GLFW's
+  // glfwGetFramebufferSize This is the actual rendering resolution (2x on
+  // Retina displays)
+  SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth,
+                            &m_framebufferHeight);
 
   // Enable OpenGL features
   glEnable(GL_MULTISAMPLE); // Enable MSAA
@@ -230,7 +236,7 @@ void Application::Run() {
     while (SDL_PollEvent(&event)) {
       HandleSDLEvent(event);
     }
-    
+
     UpdateTiming();
     Update();
     Render();
@@ -258,21 +264,6 @@ void Application::Update() {
   }
 
   ResetInputFrameState();
-}
-
-bool Application::IsKeyJustPressed(int key) const {
-  if (key >= 0 && key < SDL_SCANCODE_COUNT) {
-    return m_keysJustPressed[key];
-  }
-  return false;
-}
-
-bool Application::IsMouseButtonJustPressed(int button) const {
-  // SDL mouse buttons are 1-5, we store them as 0-4
-  if (button >= 1 && button <= 5) {
-    return m_mouseButtonsJustPressed[button - 1];
-  }
-  return false;
 }
 
 void Application::UpdateWindowSize() {
@@ -343,13 +334,16 @@ void Application::RenderExitPrompt() {
 }
 
 void Application::HandleExitPromptInput() {
-  if (IsKeyJustPressed(Keys::LEFT) || IsKeyJustPressed(Keys::A)) {
+  if (m_inputManager->IsKeyJustPressed(Keys::LEFT) ||
+      m_inputManager->IsKeyJustPressed(Keys::A)) {
     m_selectedExitButton = (m_selectedExitButton - 1 + 2) % 2;
   }
-  if (IsKeyJustPressed(Keys::RIGHT) || IsKeyJustPressed(Keys::D)) {
+  if (m_inputManager->IsKeyJustPressed(Keys::RIGHT) ||
+      m_inputManager->IsKeyJustPressed(Keys::D)) {
     m_selectedExitButton = (m_selectedExitButton + 1) % 2;
   }
-  if (IsKeyJustPressed(Keys::ENTER) || IsKeyJustPressed(Keys::SPACE)) {
+  if (m_inputManager->IsKeyJustPressed(Keys::ENTER) ||
+      m_inputManager->IsKeyJustPressed(Keys::SPACE)) {
     if (m_selectedExitButton >= 0 &&
         m_selectedExitButton < static_cast<int>(m_exitPromptButtons.size())) {
       m_exitPromptButtons[m_selectedExitButton].onClick();
@@ -357,7 +351,7 @@ void Application::HandleExitPromptInput() {
     }
   }
 
-  glm::vec2 mousePos = GetMousePosition();
+  glm::vec2 mousePos = m_inputManager->GetMousePosition();
   glm::vec2 windowSize = GetWindowDimensions();
   glm::vec2 fbSize = GetFramebufferDimensions();
 
@@ -376,7 +370,7 @@ void Application::HandleExitPromptInput() {
         mousePos.y >= button.position.y &&
         mousePos.y <= button.position.y + button.size.y) {
       m_selectedExitButton = static_cast<int>(i);
-      if (IsMouseButtonJustPressed(MouseButtons::LEFT)) {
+      if (m_inputManager->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
         button.onClick();
         return;
       }
@@ -417,70 +411,40 @@ glm::vec2 Application::GetWindowDimensions() const {
 }
 
 void Application::HandleSDLEvent(const SDL_Event &event) {
+  if (m_inputManager) {
+    m_inputManager->HandleEvent(event);
+  }
+
   switch (event.type) {
-    case SDL_EVENT_QUIT:
-      if (!m_isExitPromptActive) {
-        ToggleExitPrompt();
-      }
-      break;
-
-    case SDL_EVENT_KEY_DOWN:
-      if (event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT) {
-        if (!m_keysPressed[event.key.scancode]) {
-          m_keysJustPressed[event.key.scancode] = true;
-        }
-        m_keysPressed[event.key.scancode] = true;
-      }
-      // Handle ESC key
-      if (event.key.scancode == SDL_SCANCODE_ESCAPE && event.key.repeat == 0) {
-        ToggleExitPrompt();
-      }
-      break;
-
-    case SDL_EVENT_KEY_UP:
-      if (event.key.scancode < SDL_SCANCODE_COUNT) {
-        m_keysPressed[event.key.scancode] = false;
-      }
-      break;
-
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
-      int button = event.button.button;
-      if (button >= 1 && button <= 5) {
-        if (!m_mouseButtonsPressed[button - 1]) {
-          m_mouseButtonsJustPressed[button - 1] = true;
-        }
-        m_mouseButtonsPressed[button - 1] = true;
-      }
-      break;
+  case SDL_EVENT_QUIT:
+    if (!m_isExitPromptActive) {
+      ToggleExitPrompt();
     }
+    break;
 
-    case SDL_EVENT_MOUSE_BUTTON_UP: {
-      int button = event.button.button;
-      if (button >= 1 && button <= 5) {
-        m_mouseButtonsPressed[button - 1] = false;
-      }
-      break;
+  case SDL_EVENT_KEY_DOWN:
+    // Handle ESC key
+    if (event.key.scancode == SDL_SCANCODE_ESCAPE && event.key.repeat == 0) {
+      ToggleExitPrompt();
     }
+    break;
 
-    case SDL_EVENT_MOUSE_MOTION:
-      m_mousePos.x = static_cast<float>(event.motion.x);
-      m_mousePos.y = static_cast<float>(event.motion.y);
-      break;
+  case SDL_EVENT_WINDOW_RESIZED:
+    // Update logical window size
+    m_windowWidth = event.window.data1;
+    m_windowHeight = event.window.data2;
 
-    case SDL_EVENT_WINDOW_RESIZED:
-      // Update logical window size
-      m_windowWidth = event.window.data1;
-      m_windowHeight = event.window.data2;
-      
-      // Use pixel dimensions for framebuffer - matches GLFW behavior
-      SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
-      glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
-      
-      SetupExitPrompt();
-      if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
-        m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth, m_framebufferHeight);
-      }
-      break;
+    // Use pixel dimensions for framebuffer - matches GLFW behavior
+    SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth,
+                              &m_framebufferHeight);
+    glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
+
+    SetupExitPrompt();
+    if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
+      m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth,
+                                                      m_framebufferHeight);
+    }
+    break;
   }
 }
 
@@ -496,9 +460,9 @@ void Application::SetVSync(bool enabled) {
 }
 
 void Application::ResetInputFrameState() {
-  std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
-  std::fill(std::begin(m_mouseButtonsJustPressed),
-            std::end(m_mouseButtonsJustPressed), false);
+  if (m_inputManager) {
+    m_inputManager->ResetFrameState();
+  }
 }
 
 void Application::ErrorCallback(int error, const char *description) {

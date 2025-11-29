@@ -27,6 +27,11 @@ struct Button {
       : text(std::move(txt)), position(pos), size(sz),
         onClick(std::move(action)), style(std::move(btnStyle)), isIcon(icon) {}
 
+  bool IsHovered(const glm::vec2 &mousePos) const {
+    return mousePos.x >= position.x && mousePos.x <= position.x + size.x &&
+           mousePos.y >= position.y && mousePos.y <= position.y + size.y;
+  }
+
   void Render(Renderer *renderer, TextRenderer *textRenderer,
               const glm::mat4 &projection, bool isSelected) const {
     glm::vec4 bgColor = isSelected ? style.selectedColor : style.normalColor;

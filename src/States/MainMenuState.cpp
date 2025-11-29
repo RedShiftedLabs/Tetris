@@ -4,7 +4,7 @@
 #include "Application.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
-#include "InputUtils.h"
+
 #include "RenderUtils.h"
 #include "Renderer.h"
 #include "SettingsState.h"
@@ -20,7 +20,10 @@ void MainMenuState::OnEnter(Application *app) {
 void MainMenuState::OnExit() { std::println("Exiting Main Menu State"); }
 
 void MainMenuState::HandleInput(Application *app) {
-  InputUtils::HandleMenuNavigation(app, m_buttons, m_selectedButton);
+  auto dims = app->GetFramebufferDimensions();
+  auto winDims = app->GetWindowDimensions();
+  app->GetInputManager()->HandleMenuNavigation(m_buttons, m_selectedButton,
+                                               winDims, dims);
 }
 
 void MainMenuState::Update([[maybe_unused]] Application *app, float deltaTime) {

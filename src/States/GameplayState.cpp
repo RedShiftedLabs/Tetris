@@ -2,7 +2,7 @@
 #include "Application.h"
 #include "GameStateManager.h"
 #include "Icons.h"
-#include "InputUtils.h"
+
 #include "Keys.h"
 #include "MainMenuState.h"
 #include "Random.h"
@@ -40,7 +40,7 @@ void GameplayState::HandleInput(Application *app) {
     HandlePlayingInput(app);
     break;
   case GamePhase::Paused:
-    if (app->IsKeyJustPressed(Keys::P)) {
+    if (app->GetInputManager()->IsKeyJustPressed(Keys::P)) {
       ResumeGame();
       return;
     }
@@ -56,33 +56,37 @@ void GameplayState::HandleInput(Application *app) {
 }
 
 void GameplayState::HandlePlayingInput(Application *app) {
-  if (app->IsKeyJustPressed(Keys::P)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::P)) {
     PauseGame();
     return;
   }
-  if (app->IsKeyJustPressed(Keys::R)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::R)) {
     ResetGame();
     return;
   }
-  if (app->IsKeyJustPressed(Keys::A) || app->IsKeyJustPressed(Keys::LEFT)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::A) ||
+      app->GetInputManager()->IsKeyJustPressed(Keys::LEFT)) {
     m_tetrisGame->MoveLeft();
     m_horizontalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(Keys::D) || app->IsKeyJustPressed(Keys::RIGHT)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::D) ||
+      app->GetInputManager()->IsKeyJustPressed(Keys::RIGHT)) {
     m_tetrisGame->MoveRight();
     m_horizontalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(Keys::S) || app->IsKeyJustPressed(Keys::DOWN)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::S) ||
+      app->GetInputManager()->IsKeyJustPressed(Keys::DOWN)) {
     TriggerTetrisEffect(m_tetrisGame->MoveDown());
     m_verticalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(Keys::W) || app->IsKeyJustPressed(Keys::UP)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::W) ||
+      app->GetInputManager()->IsKeyJustPressed(Keys::UP)) {
     m_tetrisGame->Rotate();
   }
-  if (app->IsKeyJustPressed(Keys::SPACE)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::SPACE)) {
     TriggerTetrisEffect(m_tetrisGame->Drop());
   }
-  if (app->IsKeyJustPressed(Keys::C)) {
+  if (app->GetInputManager()->IsKeyJustPressed(Keys::C)) {
     m_tetrisGame->HoldPiece();
   }
 }
@@ -90,23 +94,26 @@ void GameplayState::HandlePlayingInput(Application *app) {
 void GameplayState::HandleMenuInput(Application *app,
                                     std::vector<Button> &buttons,
                                     int &selectedButton) {
-  InputUtils::HandleMenuNavigation(app, buttons, selectedButton);
+  auto dims = app->GetFramebufferDimensions();
+  auto winDims = app->GetWindowDimensions();
+  app->GetInputManager()->HandleMenuNavigation(buttons, selectedButton, winDims,
+                                               dims);
 }
 
 void GameplayState::HandleHudInput(Application *app) {
-  glm::vec2 mousePos = app->GetMousePosition();
   glm::vec2 windowSize = app->GetWindowDimensions();
   glm::vec2 fbSize = app->GetFramebufferDimensions();
 
   glm::vec2 convertedMousePos =
-      InputUtils::ConvertMouseToFramebufferCoords(mousePos, windowSize, fbSize);
+      app->GetInputManager()->GetMousePositionInFramebuffer(windowSize, fbSize);
 
   m_selectedHudButton = -1; // Reset selection
   for (size_t i = 0; i < m_hudButtons.size(); ++i) {
     const auto &button = m_hudButtons[i];
-    if (InputUtils::IsButtonHovered(convertedMousePos, button)) {
+    if (button.IsHovered(convertedMousePos)) {
       m_selectedHudButton = static_cast<int>(i);
-      if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
+      if (app->GetInputManager()->IsMouseButtonJustPressed(
+              MouseButtons::LEFT)) {
         button.onClick();
         break;
       }
@@ -200,12 +207,13 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
 }
 
 void GameplayState::ProcessSustainedInput(Application *app, float deltaTime) {
+  auto *input = app->GetInputManager();
   bool leftPressed =
-      app->GetKeysPressed()[Keys::A] || app->GetKeysPressed()[Keys::LEFT];
+      input->IsKeyPressed(Keys::A) || input->IsKeyPressed(Keys::LEFT);
   bool rightPressed =
-      app->GetKeysPressed()[Keys::D] || app->GetKeysPressed()[Keys::RIGHT];
+      input->IsKeyPressed(Keys::D) || input->IsKeyPressed(Keys::RIGHT);
   bool softDropPressed =
-      app->GetKeysPressed()[Keys::S] || app->GetKeysPressed()[Keys::DOWN];
+      input->IsKeyPressed(Keys::S) || input->IsKeyPressed(Keys::DOWN);
 
   if (!leftPressed && !rightPressed) {
     m_horizontalMoveTimer = 0.0;
