@@ -2,7 +2,7 @@
 // This file defines the key constants used throughout the game
 #pragma once
 
-#include <SDL_scancode.h>
+#include <SDL3/SDL_scancode.h>
 
 // Map common keys to SDL scancodes
 namespace Keys {

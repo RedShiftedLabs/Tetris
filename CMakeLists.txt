@@ -83,8 +83,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 # Base libraries (common to all platforms)
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    SDL2::SDL2main
-    SDL2::SDL2
+    SDL3::SDL3
     OpenGL::GL
     freetype
 )

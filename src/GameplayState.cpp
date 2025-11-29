@@ -130,7 +130,7 @@ void GameplayState::HandleMenuInput(Application *app,
         mousePos.y >= button.position.y &&
         mousePos.y <= button.position.y + button.size.y) {
       selectedButton = static_cast<int>(i);
-      if (app->IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+      if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
         button.onClick();
         break;
       }
@@ -158,7 +158,7 @@ void GameplayState::HandleHudInput(Application *app) {
         mousePos.y >= button.position.y &&
         mousePos.y <= button.position.y + button.size.y) {
       m_selectedHudButton = static_cast<int>(i);
-      if (app->IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+      if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
         button.onClick();
         break;
       }
@@ -279,7 +279,7 @@ void GameplayState::ProcessSustainedInput(Application *app, float deltaTime) {
     }
   }
 
-  if (downPressed && m_verticalMoveTimer > 0) {
+  if (softDropPressed && m_verticalMoveTimer > 0) {
     m_verticalMoveTimer -= deltaTime;
     if (m_verticalMoveTimer <= 0) {
       TriggerTetrisEffect(m_tetrisGame->MoveDown());

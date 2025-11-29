@@ -64,7 +64,7 @@ void MainMenuState::HandleInput(Application *app) {
 
       m_selectedButton = static_cast<int>(i);
 
-      if (app->IsMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+      if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
         button.onClick();
         break;
       }

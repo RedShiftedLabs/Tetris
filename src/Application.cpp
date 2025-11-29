@@ -6,7 +6,7 @@
 #include "Renderer.h"
 #include "TextRenderer.h"
 #include "UI/Button.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <algorithm>
 #include <print>
 #include <stdexcept>
@@ -130,7 +130,7 @@ bool Application::Initialize() {
 }
 
 void Application::InitializeSDL() {
-  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) < 0) {
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
     throw std::runtime_error(std::string("Failed to initialize SDL: ") + SDL_GetError());
   }
 
@@ -145,12 +145,11 @@ void Application::InitializeSDL() {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
 #endif
 
-  // Create window
+  // Create window (SDL3 removed SDL_WINDOW_SHOWN flag)
   m_window = SDL_CreateWindow(
       m_windowTitle.c_str(),
-      SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
       m_windowWidth, m_windowHeight,
-      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN
+      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE
   );
 
   if (m_window == nullptr) {
@@ -178,8 +177,8 @@ void Application::InitializeOpenGL() {
     throw std::runtime_error("Failed to initialize GLAD");
   }
 
-  // Get initial framebuffer size
-  SDL_GL_GetDrawableSize(m_window, &m_framebufferWidth, &m_framebufferHeight);
+  // Get initial framebuffer size (SDL3 renamed function)
+  SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
 
   // Enable OpenGL features
   glEnable(GL_MULTISAMPLE); // Enable MSAA
@@ -258,7 +257,7 @@ void Application::Update() {
 }
 
 bool Application::IsKeyJustPressed(int key) const {
-  if (key >= 0 && key < SDL_NUM_SCANCODES) {
+  if (key >= 0 && key < SDL_SCANCODE_COUNT) {
     return m_keysJustPressed[key];
   }
   return false;
@@ -396,7 +395,7 @@ void Application::Shutdown() {
   m_renderer.reset();
 
   if (m_glContext) {
-    SDL_GL_DeleteContext(m_glContext);
+    SDL_GL_DestroyContext(m_glContext);
     m_glContext = nullptr;
   }
 
@@ -415,32 +414,32 @@ glm::vec2 Application::GetWindowDimensions() const {
 
 void Application::HandleSDLEvent(const SDL_Event &event) {
   switch (event.type) {
-    case SDL_QUIT:
+    case SDL_EVENT_QUIT:
       if (!m_isExitPromptActive) {
         ToggleExitPrompt();
       }
       break;
 
-    case SDL_KEYDOWN:
-      if (event.key.repeat == 0 && event.key.keysym.scancode < SDL_NUM_SCANCODES) {
-        if (!m_keysPressed[event.key.keysym.scancode]) {
-          m_keysJustPressed[event.key.keysym.scancode] = true;
+    case SDL_EVENT_KEY_DOWN:
+      if (event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT) {
+        if (!m_keysPressed[event.key.scancode]) {
+          m_keysJustPressed[event.key.scancode] = true;
         }
-        m_keysPressed[event.key.keysym.scancode] = true;
+        m_keysPressed[event.key.scancode] = true;
       }
       // Handle ESC key
-      if (event.key.keysym.scancode == SDL_SCANCODE_ESCAPE && event.key.repeat == 0) {
+      if (event.key.scancode == SDL_SCANCODE_ESCAPE && event.key.repeat == 0) {
         ToggleExitPrompt();
       }
       break;
 
-    case SDL_KEYUP:
-      if (event.key.keysym.scancode < SDL_NUM_SCANCODES) {
-        m_keysPressed[event.key.keysym.scancode] = false;
+    case SDL_EVENT_KEY_UP:
+      if (event.key.scancode < SDL_SCANCODE_COUNT) {
+        m_keysPressed[event.key.scancode] = false;
       }
       break;
 
-    case SDL_MOUSEBUTTONDOWN: {
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
       int button = event.button.button;
       if (button >= 1 && button <= 5) {
         if (!m_mouseButtonsPressed[button - 1]) {
@@ -451,7 +450,7 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       break;
     }
 
-    case SDL_MOUSEBUTTONUP: {
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
       int button = event.button.button;
       if (button >= 1 && button <= 5) {
         m_mouseButtonsPressed[button - 1] = false;
@@ -459,20 +458,18 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       break;
     }
 
-    case SDL_MOUSEMOTION:
+    case SDL_EVENT_MOUSE_MOTION:
       m_mousePos.x = static_cast<float>(event.motion.x);
       m_mousePos.y = static_cast<float>(event.motion.y);
       break;
 
-    case SDL_WINDOWEVENT:
-      if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
-        m_framebufferWidth = event.window.data1;
-        m_framebufferHeight = event.window.data2;
-        glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
-        SetupExitPrompt();
-        if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
-          m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth, m_framebufferHeight);
-        }
+    case SDL_EVENT_WINDOW_RESIZED:
+      m_framebufferWidth = event.window.data1;
+      m_framebufferHeight = event.window.data2;
+      glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
+      SetupExitPrompt();
+      if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
+        m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth, m_framebufferHeight);
       }
       break;
   }
