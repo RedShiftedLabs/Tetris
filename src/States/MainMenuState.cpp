@@ -5,9 +5,8 @@
 #include "GameStateManager.h"
 #include "GameplayState.h"
 #include "InputUtils.h"
-#include "Keys.h"
-#include "Renderer.h"
 #include "RenderUtils.h"
+#include "Renderer.h"
 #include "SettingsState.h"
 #include "TextRenderer.h"
 #include <print>

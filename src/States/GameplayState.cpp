@@ -1,9 +1,9 @@
 #include "GameplayState.h"
 #include "Application.h"
 #include "GameStateManager.h"
+#include "Icons.h"
 #include "InputUtils.h"
 #include "Keys.h"
-#include "Icons.h"
 #include "MainMenuState.h"
 #include "Random.h"
 #include "Renderer.h"
@@ -64,18 +64,15 @@ void GameplayState::HandlePlayingInput(Application *app) {
     ResetGame();
     return;
   }
-  if (app->IsKeyJustPressed(Keys::A) ||
-      app->IsKeyJustPressed(Keys::LEFT)) {
+  if (app->IsKeyJustPressed(Keys::A) || app->IsKeyJustPressed(Keys::LEFT)) {
     m_tetrisGame->MoveLeft();
     m_horizontalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(Keys::D) ||
-      app->IsKeyJustPressed(Keys::RIGHT)) {
+  if (app->IsKeyJustPressed(Keys::D) || app->IsKeyJustPressed(Keys::RIGHT)) {
     m_tetrisGame->MoveRight();
     m_horizontalMoveTimer = m_moveRepeatDelay;
   }
-  if (app->IsKeyJustPressed(Keys::S) ||
-      app->IsKeyJustPressed(Keys::DOWN)) {
+  if (app->IsKeyJustPressed(Keys::S) || app->IsKeyJustPressed(Keys::DOWN)) {
     TriggerTetrisEffect(m_tetrisGame->MoveDown());
     m_verticalMoveTimer = m_moveRepeatDelay;
   }
@@ -100,8 +97,9 @@ void GameplayState::HandleHudInput(Application *app) {
   glm::vec2 mousePos = app->GetMousePosition();
   glm::vec2 windowSize = app->GetWindowDimensions();
   glm::vec2 fbSize = app->GetFramebufferDimensions();
-  
-  glm::vec2 convertedMousePos = InputUtils::ConvertMouseToFramebufferCoords(mousePos, windowSize, fbSize);
+
+  glm::vec2 convertedMousePos =
+      InputUtils::ConvertMouseToFramebufferCoords(mousePos, windowSize, fbSize);
 
   m_selectedHudButton = -1; // Reset selection
   for (size_t i = 0; i < m_hudButtons.size(); ++i) {
@@ -204,8 +202,8 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
 void GameplayState::ProcessSustainedInput(Application *app, float deltaTime) {
   bool leftPressed =
       app->GetKeysPressed()[Keys::A] || app->GetKeysPressed()[Keys::LEFT];
-  bool rightPressed = app->GetKeysPressed()[Keys::D] ||
-                      app->GetKeysPressed()[Keys::RIGHT];
+  bool rightPressed =
+      app->GetKeysPressed()[Keys::D] || app->GetKeysPressed()[Keys::RIGHT];
   bool softDropPressed =
       app->GetKeysPressed()[Keys::S] || app->GetKeysPressed()[Keys::DOWN];
 

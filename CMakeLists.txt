@@ -75,6 +75,12 @@ copy_data_to_target(${PROJECT_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/data")
 # Include directories
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Graphics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Logic"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/States"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/UI"
     "${CMAKE_CURRENT_SOURCE_DIR}/deps"
     "${CMAKE_CURRENT_SOURCE_DIR}/deps/glad/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/deps/freetype/include"

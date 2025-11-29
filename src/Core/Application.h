@@ -1,8 +1,8 @@
 #pragma once
 
 #include "AudioManager.h"
-#include <glad/glad.h>
 #include <SDL3/SDL.h>
+#include <glad/glad.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
@@ -78,7 +78,7 @@ private:
 
   bool m_keysPressed[SDL_SCANCODE_COUNT] = {};
   bool m_keysJustPressed[SDL_SCANCODE_COUNT] = {};
-  bool m_mouseButtonsPressed[5] = {}; // SDL supports 5 mouse buttons commonly
+  bool m_mouseButtonsPressed[5] = {};
   bool m_mouseButtonsJustPressed[5] = {};
   glm::vec2 m_mousePos{0.0f, 0.0f};
 
@@ -104,6 +104,5 @@ private:
   void ResetInputFrameState();
 
   static void ErrorCallback(int error, const char *description);
-  // SDL event handling (no callbacks, handled in Poll method)
   void HandleSDLEvent(const SDL_Event &event);
 };
