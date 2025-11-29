@@ -177,8 +177,11 @@ void Application::InitializeOpenGL() {
     throw std::runtime_error("Failed to initialize GLAD");
   }
 
-  // Get initial framebuffer size (SDL3 renamed function)
-  SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth, &m_framebufferHeight);
+  // Get initial window size (not pixel size for high-DPI)
+  SDL_GetWindowSize(m_window, &m_windowWidth, &m_windowHeight);
+  // Use window size as framebuffer size for consistent scaling
+  m_framebufferWidth = m_windowWidth;
+  m_framebufferHeight = m_windowHeight;
 
   // Enable OpenGL features
   glEnable(GL_MULTISAMPLE); // Enable MSAA
