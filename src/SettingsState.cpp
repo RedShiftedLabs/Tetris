@@ -1,8 +1,10 @@
 #include "SettingsState.h"
 #include "Application.h"
 #include "GameStateManager.h"
+#include "InputUtils.h"
 #include "Keys.h"
 #include "Renderer.h"
+#include "RenderUtils.h"
 #include "TextRenderer.h"
 #include <print>
 
@@ -16,57 +18,7 @@ void SettingsState::OnEnter(Application *app) {
 void SettingsState::OnExit() { std::println("Exiting Settings State"); }
 
 void SettingsState::HandleInput(Application *app) {
-  // Keyboard navigation
-  if (app->IsKeyJustPressed(Keys::DOWN) ||
-      app->IsKeyJustPressed(Keys::S)) {
-    if (!m_buttons.empty()) {
-      m_selectedButton = (m_selectedButton + 1) % m_buttons.size();
-    }
-  }
-  if (app->IsKeyJustPressed(Keys::UP) || app->IsKeyJustPressed(Keys::W)) {
-    if (!m_buttons.empty()) {
-      m_selectedButton =
-          (m_selectedButton - 1 + m_buttons.size()) % m_buttons.size();
-    }
-  }
-
-  if (app->IsKeyJustPressed(Keys::ENTER) ||
-      app->IsKeyJustPressed(Keys::SPACE)) {
-    if (m_selectedButton >= 0 &&
-        static_cast<size_t>(m_selectedButton) < m_buttons.size()) {
-      m_buttons[m_selectedButton].onClick();
-      return;
-    }
-  }
-
-  // Mouse navigation
-  glm::vec2 mousePos = app->GetMousePosition();
-  glm::vec2 windowSize = app->GetWindowDimensions();
-  glm::vec2 fbSize = app->GetFramebufferDimensions();
-
-  if (windowSize.x > 0.0f) {
-    mousePos.x *= (fbSize.x / windowSize.x);
-  }
-  if (windowSize.y > 0.0f) {
-    mousePos.y *= (fbSize.y / windowSize.y);
-  }
-  mousePos.y = fbSize.y - mousePos.y; // Invert Y for UI space
-
-  for (size_t i = 0; i < m_buttons.size(); ++i) {
-    const auto &button = m_buttons[i];
-    if (mousePos.x >= button.position.x &&
-        mousePos.x <= button.position.x + button.size.x &&
-        mousePos.y >= button.position.y &&
-        mousePos.y <= button.position.y + button.size.y) {
-
-      m_selectedButton = static_cast<int>(i);
-
-      if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
-        button.onClick();
-        break;
-      }
-    }
-  }
+  InputUtils::HandleMenuNavigation(app, m_buttons, m_selectedButton);
 }
 
 void SettingsState::Update([[maybe_unused]] Application *app,
@@ -76,7 +28,7 @@ void SettingsState::Update([[maybe_unused]] Application *app,
 
 void SettingsState::Render(Application *app, Renderer *renderer) {
   auto fbSize = app->GetFramebufferDimensions();
-  glm::mat4 projection = glm::ortho(0.0f, fbSize.x, 0.0f, fbSize.y);
+  glm::mat4 projection = RenderUtils::CreateUIProjection(fbSize);
   TextRenderer *textRenderer = app->GetTextRenderer();
 
   // Use the new "Heading" font (RussoOne-Regular.ttf)

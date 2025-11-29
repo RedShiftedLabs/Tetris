@@ -1,6 +1,7 @@
 #include "GameplayState.h"
 #include "Application.h"
 #include "GameStateManager.h"
+#include "InputUtils.h"
 #include "Keys.h"
 #include "Icons.h"
 #include "MainMenuState.h"
@@ -92,71 +93,20 @@ void GameplayState::HandlePlayingInput(Application *app) {
 void GameplayState::HandleMenuInput(Application *app,
                                     std::vector<Button> &buttons,
                                     int &selectedButton) {
-  if (app->IsKeyJustPressed(Keys::DOWN) ||
-      app->IsKeyJustPressed(Keys::S)) {
-    if (!buttons.empty()) {
-      selectedButton = (selectedButton + 1) % buttons.size();
-    }
-  }
-  if (app->IsKeyJustPressed(Keys::UP) || app->IsKeyJustPressed(Keys::W)) {
-    if (!buttons.empty()) {
-      selectedButton = (selectedButton - 1 + buttons.size()) % buttons.size();
-    }
-  }
-  if (app->IsKeyJustPressed(Keys::ENTER) ||
-      app->IsKeyJustPressed(Keys::SPACE)) {
-    if (selectedButton >= 0 &&
-        static_cast<size_t>(selectedButton) < buttons.size()) {
-      buttons[selectedButton].onClick();
-      return;
-    }
-  }
-
-  glm::vec2 mousePos = app->GetMousePosition();
-  glm::vec2 windowSize = app->GetWindowDimensions();
-  glm::vec2 fbSize = app->GetFramebufferDimensions();
-  if (windowSize.x > 0.0f) {
-    mousePos.x *= (fbSize.x / windowSize.x);
-  }
-  if (windowSize.y > 0.0f) {
-    mousePos.y *= (fbSize.y / windowSize.y);
-  }
-  mousePos.y = fbSize.y - mousePos.y;
-
-  for (size_t i = 0; i < buttons.size(); ++i) {
-    const auto &button = buttons[i];
-    if (mousePos.x >= button.position.x &&
-        mousePos.x <= button.position.x + button.size.x &&
-        mousePos.y >= button.position.y &&
-        mousePos.y <= button.position.y + button.size.y) {
-      selectedButton = static_cast<int>(i);
-      if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
-        button.onClick();
-        break;
-      }
-    }
-  }
+  InputUtils::HandleMenuNavigation(app, buttons, selectedButton);
 }
 
 void GameplayState::HandleHudInput(Application *app) {
   glm::vec2 mousePos = app->GetMousePosition();
   glm::vec2 windowSize = app->GetWindowDimensions();
   glm::vec2 fbSize = app->GetFramebufferDimensions();
-  if (windowSize.x > 0.0f) {
-    mousePos.x *= (fbSize.x / windowSize.x);
-  }
-  if (windowSize.y > 0.0f) {
-    mousePos.y *= (fbSize.y / windowSize.y);
-  }
-  mousePos.y = fbSize.y - mousePos.y;
+  
+  glm::vec2 convertedMousePos = InputUtils::ConvertMouseToFramebufferCoords(mousePos, windowSize, fbSize);
 
   m_selectedHudButton = -1; // Reset selection
   for (size_t i = 0; i < m_hudButtons.size(); ++i) {
     const auto &button = m_hudButtons[i];
-    if (mousePos.x >= button.position.x &&
-        mousePos.x <= button.position.x + button.size.x &&
-        mousePos.y >= button.position.y &&
-        mousePos.y <= button.position.y + button.size.y) {
+    if (InputUtils::IsButtonHovered(convertedMousePos, button)) {
       m_selectedHudButton = static_cast<int>(i);
       if (app->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
         button.onClick();

@@ -92,11 +92,6 @@ private:
     float scale;
   };
 
-  struct PieceBounds {
-    float minX, maxX, minY, maxY;
-    float width = 0.0f;
-    float height = 0.0f;
-  };
 
   void UpdateAnimationStates(const TetrisGame &game);
 
@@ -125,8 +120,6 @@ private:
   StatProperties GetAnimatedLinesProperties() const;
 
   void RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game);
-  static PieceBounds CalculatePieceBounds(
-      const std::array<Position, Tetromino::BLOCKS_PER_PIECE> &positions);
 
   std::pair<float, float> GetGameOverAnimationValues() const;
   void RenderGameOverText(TextRenderer *textRenderer, const UIPanel &panel,

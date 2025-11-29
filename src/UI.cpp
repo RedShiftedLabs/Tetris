@@ -1,5 +1,6 @@
 #include "UI.h"
 #include "Icons.h"
+#include "RenderUtils.h"
 #include "Tetromino.h"
 #include <algorithm>
 #include <cmath>
@@ -210,41 +211,11 @@ void UI::RenderNextPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
 }
 void UI::RenderNextPiecePreview(Renderer *renderer, const TetrisGame &game) {
   const Tetromino nextPiece = game.GetNextPiece();
-  const auto color = TetrisCell::GetColor(nextPiece.GetColor());
   const float blockSize = game.GetCell().GetSize() * 0.8f;
-
-  GLuint textureID = renderer->GetOrCreateBlockTexture(color);
-  if (textureID == 0) {
-    return;
-  }
-
-  const Tetromino previewPiece(nextPiece.GetType(), 0, 0);
-  std::array<Position, Tetromino::BLOCKS_PER_PIECE> localPositions;
-  previewPiece.FillBlockPositions(localPositions);
-  const auto bounds = CalculatePieceBounds(localPositions);
-
   const glm::vec2 panelCenter =
       m_layout->nextPiecePanel.position + m_layout->nextPiecePanel.size * 0.5f;
-  const glm::vec2 adjustedCenter = {panelCenter.x, panelCenter.y - 15.0f};
-
-  const float centeringOriginX =
-      adjustedCenter.x - (bounds.width * blockSize / 2.0f);
-  const float centeringOriginY =
-      adjustedCenter.y + (bounds.height * blockSize / 2.0f);
-
-  for (const auto &localPos : localPositions) {
-    const float drawSize = blockSize * 0.9f;
-    const glm::vec2 blockCenter = {
-        centeringOriginX +
-            ((static_cast<float>(localPos.x) - bounds.minX + 0.5f) * blockSize),
-        centeringOriginY -
-            ((static_cast<float>(localPos.y) - bounds.minY + 0.5f) *
-             blockSize)};
-    glm::mat4 model = glm::mat4(1.0f);
-    model = glm::translate(model, glm::vec3(blockCenter, 0.0f));
-    model = glm::scale(model, glm::vec3(drawSize, drawSize, 1.0f));
-    renderer->DrawTexturedQuad(model, glm::vec4(1.0f), textureID);
-  }
+  
+  RenderUtils::RenderPiecePreview(renderer, nextPiece, panelCenter, blockSize);
 }
 
 void UI::RenderHoldPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
@@ -263,64 +234,14 @@ void UI::RenderHoldPiecePanel(Renderer *renderer, TextRenderer *textRenderer,
 
   if (auto heldPieceOpt = game.GetHeldPiece()) {
     const Tetromino &heldPiece = *heldPieceOpt;
-    const auto color = TetrisCell::GetColor(heldPiece.GetColor());
     const float blockSize = game.GetCell().GetSize() * 0.8f;
-
-    GLuint textureID = renderer->GetOrCreateBlockTexture(color);
-    if (textureID == 0) {
-      return;
-    }
-
-    const Tetromino previewPiece(heldPiece.GetType(), 0, 0);
-    std::array<Position, Tetromino::BLOCKS_PER_PIECE> localPositions;
-    previewPiece.FillBlockPositions(localPositions);
-    const auto bounds = CalculatePieceBounds(localPositions);
-
     const glm::vec2 panelCenter = m_layout->holdPiecePanel.position +
                                   m_layout->holdPiecePanel.size * 0.5f;
-    const glm::vec2 adjustedCenter = {panelCenter.x, panelCenter.y - 15.0f};
-
-    const float centeringOriginX =
-        adjustedCenter.x - (bounds.width * blockSize / 2.0f);
-    const float centeringOriginY =
-        adjustedCenter.y + (bounds.height * blockSize / 2.0f);
-
-    for (const auto &localPos : localPositions) {
-      const float drawSize = blockSize * 0.9f;
-      const glm::vec2 blockCenter = {
-          centeringOriginX +
-              ((static_cast<float>(localPos.x) - bounds.minX + 0.5f) *
-               blockSize),
-          centeringOriginY -
-              ((static_cast<float>(localPos.y) - bounds.minY + 0.5f) *
-               blockSize)};
-      glm::mat4 model = glm::mat4(1.0f);
-      model = glm::translate(model, glm::vec3(blockCenter, 0.0f));
-      model = glm::scale(model, glm::vec3(drawSize, drawSize, 1.0f));
-      renderer->DrawTexturedQuad(model, glm::vec4(1.0f), textureID);
-    }
+    
+    RenderUtils::RenderPiecePreview(renderer, heldPiece, panelCenter, blockSize);
   }
 }
 
-UI::PieceBounds UI::CalculatePieceBounds(
-    const std::array<Position, Tetromino::BLOCKS_PER_PIECE> &positions) {
-  PieceBounds bounds{
-      static_cast<float>(positions[0].x), static_cast<float>(positions[0].x),
-      static_cast<float>(positions[0].y), static_cast<float>(positions[0].y)};
-
-  for (size_t i = 1; i < positions.size(); ++i) {
-    const auto &pos = positions[i];
-    bounds.minX = std::min(bounds.minX, static_cast<float>(pos.x));
-    bounds.maxX = std::max(bounds.maxX, static_cast<float>(pos.x));
-    bounds.minY = std::min(bounds.minY, static_cast<float>(pos.y));
-    bounds.maxY = std::max(bounds.maxY, static_cast<float>(pos.y));
-  }
-
-  bounds.width = bounds.maxX - bounds.minX + 1.0f;
-  bounds.height = bounds.maxY - bounds.minY + 1.0f;
-
-  return bounds;
-}
 
 void UI::RenderControlsPanel(Renderer *renderer, TextRenderer *textRenderer,
                              const glm::mat4 &projection) {
