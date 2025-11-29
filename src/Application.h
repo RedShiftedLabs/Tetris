@@ -2,8 +2,7 @@
 
 #include "AudioManager.h"
 #include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include <SDL.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
@@ -30,7 +29,8 @@ public:
   void Quit();
 
   bool IsRunning() const { return m_isRunning; }
-  GLFWwindow *GetWindow() const { return m_window.get(); }
+  SDL_Window *GetWindow() const { return m_window; }
+  SDL_GLContext GetGLContext() const { return m_glContext; }
   glm::vec2 GetWindowDimensions() const;
   glm::vec2 GetFramebufferDimensions() const {
     return {static_cast<float>(m_framebufferWidth),
@@ -56,7 +56,8 @@ public:
   AudioManager *GetAudioManager() const { return m_audioManager.get(); }
 
 private:
-  std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> m_window;
+  SDL_Window *m_window = nullptr;
+  SDL_GLContext m_glContext = nullptr;
   std::unique_ptr<Renderer> m_renderer;
   std::unique_ptr<TextRenderer> m_textRenderer;
   std::unique_ptr<GameStateManager> m_gameStateManager;
@@ -75,10 +76,10 @@ private:
   double m_lastFrameTime;
   double m_deltaTime;
 
-  bool m_keysPressed[GLFW_KEY_LAST + 1] = {};
-  bool m_keysJustPressed[GLFW_KEY_LAST + 1] = {};
-  bool m_mouseButtonsPressed[GLFW_MOUSE_BUTTON_LAST + 1] = {};
-  bool m_mouseButtonsJustPressed[GLFW_MOUSE_BUTTON_LAST + 1] = {};
+  bool m_keysPressed[SDL_NUM_SCANCODES] = {};
+  bool m_keysJustPressed[SDL_NUM_SCANCODES] = {};
+  bool m_mouseButtonsPressed[5] = {}; // SDL supports 5 mouse buttons commonly
+  bool m_mouseButtonsJustPressed[5] = {};
   glm::vec2 m_mousePos{0.0f, 0.0f};
 
   bool m_isExitPromptActive = false;
@@ -86,7 +87,7 @@ private:
   std::vector<Button> m_exitPromptButtons;
   int m_selectedExitButton = 0;
 
-  void InitializeGLFW();
+  void InitializeSDL();
   void InitializeOpenGL();
   void SetupExitPrompt();
   void LoadFonts();
@@ -103,10 +104,8 @@ private:
   void ResetInputFrameState();
 
   static void ErrorCallback(int error, const char *description);
-  static void KeyCallback(GLFWwindow *window, int key, int scancode, int action,
-                          int mods);
-  static void MouseButtonCallback(GLFWwindow *window, int button, int action,
-                                  int mods);
+  // SDL event handling (no callbacks, handled in Poll method)
+  void HandleSDLEvent(const SDL_Event &event);
   static void CursorPosCallback(GLFWwindow *window, double xpos, double ypos);
   static void FramebufferSizeCallback(GLFWwindow *window, int width,
                                       int height);

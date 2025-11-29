@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum OS X deployment version")
 project(Tetris)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
 # Platform detection
@@ -39,8 +39,8 @@ function(copy_data_to_target TARGET_NAME SOURCE_DIR)
     )
 endfunction()
 
-# Add GLFW subdirectory
-add_subdirectory(deps/glfw)
+# Add SDL2 subdirectory
+add_subdirectory(deps/sdl2)
 
 # Find required packages
 find_package(OpenGL REQUIRED)
@@ -83,7 +83,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 # Base libraries (common to all platforms)
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    glfw
+    SDL2::SDL2main
+    SDL2::SDL2
     OpenGL::GL
     freetype
 )
@@ -92,11 +93,27 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 if(PLATFORM_WINDOWS)
 # Windows-specific libraries (if needed)
 elseif(PLATFORM_MACOS)
-    target_link_libraries(${PROJECT_NAME} PRIVATE
-        "-framework Cocoa"
-        "-framework IOKit"
-        "-framework CoreFoundation"
-    )
+    # Check if we are using Homebrew LLVM
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER MATCHES "/opt/homebrew/opt/llvm")
+        link_directories("/opt/homebrew/opt/llvm/lib/c++")
+        target_link_libraries(${PROJECT_NAME} PRIVATE
+            "-framework Cocoa"
+            "-framework IOKit"
+            "-framework CoreFoundation"
+            "/opt/homebrew/opt/llvm/lib/c++/libc++.dylib"
+        )
+        # Add rpath to ensure the dylib is found at runtime
+        set_target_properties(${PROJECT_NAME} PROPERTIES
+            BUILD_RPATH "/opt/homebrew/opt/llvm/lib/c++"
+            INSTALL_RPATH "/opt/homebrew/opt/llvm/lib/c++"
+        )
+    else()
+        target_link_libraries(${PROJECT_NAME} PRIVATE
+            "-framework Cocoa"
+            "-framework IOKit"
+            "-framework CoreFoundation"
+        )
+    endif()
 elseif(PLATFORM_LINUX)
     target_link_libraries(${PROJECT_NAME} PRIVATE
         ${CMAKE_DL_LIBS} # For dynamic linking
