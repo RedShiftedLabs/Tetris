@@ -21,6 +21,7 @@ constexpr std::array descriptions{
 } // namespace
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
+  m_runs = app->runs.List(app->GetAudioManager());
   Layout();
 }
 void MainMenuState::Open(Page page, int selected) {
@@ -31,11 +32,22 @@ void MainMenuState::Open(Page page, int selected) {
 bool MainMenuState::Back() {
   if (m_page == Page::Home)
     return false;
-  if (m_page == Page::Stats || m_page == Page::Achievements)
+  if (m_page == Page::Replace)
+    Open(Page::Saved, 1);
+  else if (m_page == Page::Saved) {
+    if (m_fromPlay)
+      Open(Page::Play, int(m_runs[m_slot]->Mode()));
+    else
+      Open(Page::Home);
+  } else if (m_page == Page::Stats || m_page == Page::Achievements)
     Open(Page::Records, 2);
   else
-    Open(Page::Home, m_page == Page::Play ? 0 : 1);
+    Open(Page::Home, int(!m_runs.empty()) + (m_page == Page::Play ? 0 : 1));
   return true;
+}
+void MainMenuState::SwitchRun(int direction) {
+  int count = int(m_runs.size());
+  m_slot = (m_slot + count + direction) % count;
 }
 void MainMenuState::HandleInput(Application *app) {
   auto *input = app->GetInputManager();
@@ -44,14 +56,17 @@ void MainMenuState::HandleInput(Application *app) {
       app->ToggleExitPrompt();
     return;
   }
-  if (m_page == Page::Records) {
+  if (m_page == Page::Records || m_page == Page::Saved) {
     int change =
         int(input->IsKeyJustPressed(SDL_SCANCODE_RIGHT) ||
             input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) -
         int(input->IsKeyJustPressed(SDL_SCANCODE_LEFT) ||
             input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_LEFT));
     if (change) {
-      m_record = (m_record + change + 5) % 5;
+      if (m_page == Page::Saved)
+        SwitchRun(change);
+      else
+        m_record = (m_record + change + 5) % 5;
       return;
     }
   }
@@ -70,31 +85,96 @@ void MainMenuState::Layout() {
   };
   m_buttons.clear();
   if (m_page == Page::Home) {
-    auto size = glm::vec2(322, 57) * s;
+    const bool saved = !m_runs.empty();
+    auto size = glm::vec2(322, saved ? 50 : 57) * s;
+    if (saved)
+      m_buttons.emplace_back(
+          "Continue", at(0, 20), size,
+          [this] {
+            m_fromPlay = false;
+            m_slot = 0;
+            Open(Page::Saved);
+          },
+          Lime, ICON_FA_PLAY);
     m_buttons.emplace_back(
-        "Play", at(0, 2), size, [this] { Open(Page::Play); }, Lime,
-        ICON_FA_PLAY);
+        "Play", at(0, saved ? -44 : 2), size, [this] { Open(Page::Play); },
+        saved ? Blue : Lime, saved ? ICON_FA_GAMEPAD : ICON_FA_PLAY);
     m_buttons.emplace_back(
-        "Records", at(0, -71), size, [this] { Open(Page::Records); }, Pink,
-        ICON_FA_TROPHY);
+        "Records", at(0, saved ? -108 : -71), size,
+        [this] { Open(Page::Records); }, Pink, ICON_FA_TROPHY);
     m_buttons.emplace_back(
-        "Settings", at(0, -144), size,
+        "Settings", at(0, saved ? -172 : -144), size,
         [this] {
           m_app->GetStateManager()->PushState(
               std::make_unique<SettingsState>());
         },
         Blue, ICON_FA_COG);
     m_buttons.emplace_back(
-        "Quit", at(0, -217), size, [this] { m_app->ToggleExitPrompt(); },
-        Cherry, ICON_FA_POWER_OFF);
+        "Quit", at(0, saved ? -236 : -217), size,
+        [this] { m_app->ToggleExitPrompt(); }, Cherry, ICON_FA_POWER_OFF);
+    return;
+  }
+  if (m_page == Page::Saved) {
+    m_buttons.emplace_back(
+        "Resume", at(0, -175), glm::vec2(426, 55) * s,
+        [this] {
+          m_app->GetStateManager()->ChangeState(
+              std::make_unique<GameplayState>(m_runs[m_slot]));
+        },
+        Lime, ICON_FA_PLAY);
+    m_buttons.emplace_back(
+        "Start over", at(-111, -247), glm::vec2(204, 49) * s,
+        [this] {
+          m_replaceFailed = false;
+          Open(Page::Replace);
+        },
+        Cherry);
+    m_buttons.emplace_back(
+        "Back", at(111, -247), glm::vec2(204, 49) * s, [this] { Back(); },
+        Pink);
+    if (m_runs.size() > 1)
+      for (int d : {-1, 1})
+        m_buttons.emplace_back(
+            "", at(d * 195, 244), glm::vec2(52, 42) * s,
+            [this, d] { SwitchRun(d); }, Pink,
+            d < 0 ? ICON_FA_ARROW_LEFT : ICON_FA_ARROW_RIGHT);
+    return;
+  }
+  if (m_page == Page::Replace) {
+    m_buttons.emplace_back(
+        "Keep run", at(-110, -74), glm::vec2(201, 52) * s, [this] { Back(); },
+        Lime);
+    m_buttons.emplace_back(
+        "Start over", at(110, -74), glm::vec2(201, 52) * s,
+        [this] {
+          auto mode = m_runs[m_slot]->Mode();
+          if (!m_app->runs.Remove(mode)) {
+            m_replaceFailed = true;
+            return;
+          }
+          m_app->GetStateManager()->ChangeState(
+              std::make_unique<GameplayState>(mode));
+        },
+        Cherry);
     return;
   }
   if (m_page == Page::Play) {
     for (size_t i = 0; i < ModeNames.size(); i++) {
       auto mode = GameMode(i);
+      auto run =
+          std::find_if(m_runs.begin(), m_runs.end(), [mode](const auto &game) {
+            return game->Mode() == mode;
+          });
+      int slot = run == m_runs.end() ? -1 : int(run - m_runs.begin());
       m_buttons.emplace_back(
           ModeName(mode), at(0, 205 - 65 * int(i)), glm::vec2(375, 50) * s,
-          [this, mode] {
+          [this, mode, slot] {
+            if (slot >= 0) {
+              m_fromPlay = true;
+              m_slot = slot;
+              Open(Page::Saved);
+              return;
+            }
             auto *manager = m_app->GetStateManager();
             if (mode == GameMode::Local || mode == GameMode::Online)
               manager->ChangeState(std::make_unique<VersusState>(mode));
@@ -103,7 +183,8 @@ void MainMenuState::Layout() {
           },
           i < 4    ? Lime
           : i == 4 ? Pink
-                   : Blue);
+                   : Blue,
+          slot >= 0 ? ICON_FA_SAVE : "");
     }
   } else {
     if (m_page == Page::Records) {
@@ -175,28 +256,22 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
         t.runs,  t.timeMs / 60000, t.pieces, t.lines,   t.quads,
         t.spins, t.perfects,       t.combo,  t.sprints, t.wins};
     for (int i = 0; i < 10; i++) {
-      ui.Label(names[i], at(-208, 149 - i * 30), 15 * s, Paper, "Heading",
+      ui.Label(names[i], at(-208, 149 - i * 30), 15 * s, Paper, "Default",
                288 * s, 0);
       ui.Label(std::to_string(values[i]), at(208, 149 - i * 30), 15 * s, Lime,
                "Default", 117 * s, 1);
     }
   } else {
-    constexpr std::array goals{
-        "Finish a game",      "Clear four lines at once", "Perform a T-spin",
-        "Chain three clears", "Clear the entire board",   "Finish a Sprint",
-        "Win a versus race",  "Clear 1,000 lines"};
-    const std::array unlocked{t.runs > 0,   t.quads > 0,    t.spins > 0,
-                              t.combo >= 3, t.perfects > 0, t.sprints > 0,
-                              t.wins > 0,   t.lines >= 1000};
+    const auto unlocked = t.Unlocked();
     ui.Label(
         std::to_string(std::count(unlocked.begin(), unlocked.end(), true)) +
             " / 8 unlocked",
         at(0, 214), 21 * s, Pink);
-    for (int i = 0; i < 8; i++) {
-      float y = 145 - 37 * i;
+    for (size_t i = 0; i < AchievementGoals.size(); i++) {
+      float y = 145.f - 37.f * i;
       ui.Icon(ICON_FA_TROPHY, at(-202, y), 18 * s, unlocked[i] ? Lime : Edge);
-      ui.Label(goals[i], at(-168, y), 15 * s, unlocked[i] ? Paper : Muted,
-               "Heading", 301 * s, 0);
+      ui.Label(AchievementGoals[i], at(-168, y), 15 * s,
+               unlocked[i] ? Paper : Muted, "Default", 301 * s, 0);
       ui.Label(unlocked[i] ? "Done" : "Locked", at(212, y), 13 * s,
                unlocked[i] ? Lime : Muted, "Default", 78 * s, 1);
     }
@@ -233,8 +308,89 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
     ui.Label("Choose mode", at(0, 322), 34 * s);
     ui.Label(descriptions[m_selected], at(0, 269), 14 * s, Muted, "Default",
              535 * s);
-  } else
+  } else if (m_page == Page::Saved || m_page == Page::Replace)
+    Saved(ui, screen, s);
+  else
     Records(ui, screen, s);
   DrawButtons(ui, m_buttons, m_selected);
   renderer->EndFrame();
+}
+
+void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
+                          float s) const {
+  using namespace Theme;
+  auto at = [&](float x, float y) {
+    return screen * .5f + glm::vec2(x, y) * s;
+  };
+  const auto &game = *m_runs[m_slot];
+  auto mode = game.Mode();
+  if (m_page == Page::Replace) {
+    ui.Dialog(screen, glm::vec2(480, 282) * s, s);
+    ui.Label("Start over?", at(0, 80), 30 * s, Paper);
+    ui.Label(m_replaceFailed ? "Unable to remove this save."
+                             : std::string("Your saved ") + ModeName(mode) +
+                                   " run will be lost.",
+             at(0, 12), 13 * s, Muted, "Default", 430 * s);
+    return;
+  }
+
+  ui.Label("Saved runs", at(0, 320), 34 * s);
+  ui.Label(ModeName(mode), at(0, 244), 22 * s, Pink, "Title", 302 * s);
+  if (mode == GameMode::Daily) {
+    auto date = std::to_string(game.Seed());
+    if (date.size() == 8)
+      date = date.substr(0, 4) + "-" + date.substr(4, 2) + "-" + date.substr(6);
+    ui.Label(date + " UTC", at(0, 207), 12 * s, Muted, "Default");
+  } else if (m_runs.size() > 1) {
+    for (int i = 0; i < int(m_runs.size()); ++i)
+      ui.Rect(at((i - (m_runs.size() - 1) * .5f) * 20, 206),
+              glm::vec2(13, 4) * s, i == m_slot ? Lime : Edge);
+  }
+  ui.Panel(at(0, 34), glm::vec2(452, 300) * s, s);
+  ui.Panel(at(-128, 34), glm::vec2(144, 272) * s, s, Ink, Edge);
+  // Draw a read-only preview. The game clock and its pending clear stay frozen.
+  auto cell = [&](int x, int y, glm::vec4 color) {
+    if (y >= Grid::BUFFER_ZONE)
+      ui.Rect(
+          at(-128 + (x - 4.5f) * 13, 34 + (9.5f - y + Grid::BUFFER_ZONE) * 13),
+          glm::vec2(11.6f) * s, color);
+  };
+  for (int y = Grid::BUFFER_ZONE; y < Grid::ACTUAL_HEIGHT; ++y) {
+    for (int x = 0; x < Grid::WIDTH; ++x) {
+      int value = game.GetGrid().getCell(x, y);
+      cell(x, y, value ? TetrisCell::PieceColor(Color(value - 1)) : Surface);
+    }
+  }
+  if (game.CanAct()) {
+    const auto &piece = game.Current();
+    for (auto block : piece.GetBlocks())
+      cell(piece.GetX() + block.x, piece.GetY() + block.y,
+           TetrisCell::PieceColor(piece.GetColor()));
+  }
+
+  const auto ms = game.ElapsedMs();
+  const bool ultra = mode == GameMode::Ultra;
+  ui.Label("Score", at(82, 145), 13 * s, Lime);
+  ui.Label(PaddedNumber(game.GetScore(), 6), at(82, 109), 26 * s, Paper,
+           "Title", 220 * s);
+  ui.Rect(at(82, 79), glm::vec2(214, 1.5f) * s, Edge);
+  auto stat = [&](const char *label, const std::string &value, float y) {
+    ui.Label(label, at(-23, y), 14 * s, Muted, "Default", 90 * s, 0);
+    ui.Label(value, at(187, y), 15 * s, Paper, "Default", 111 * s, 1);
+  };
+  stat(ultra ? "Time left" : "Played", FormatTime(ultra ? 120000 - ms : ms),
+       53);
+  stat("Lines",
+       std::to_string(game.GetLinesCleared()) +
+           (mode == GameMode::Sprint ? " / 40" : ""),
+       18);
+  stat("Level", std::to_string(game.GetLevel()), -17);
+  ui.Rect(at(82, -43), glm::vec2(214, 1.5f) * s, Edge);
+  ui.Label("Next", at(-23, -79), 12 * s, Pink, "Title", 48 * s, 0);
+  for (int i = 0; i < 5; ++i)
+    RenderUtils::RenderPiecePreview(&ui.renderer, game.GetNextPiece(i),
+                                    at(50 + 31 * i, -79), 7.4f * s);
+  if (m_runs.size() > 1)
+    ui.Label("Left / right to switch runs", at(0, -319), 13 * s, Muted,
+             "Default", 415 * s);
 }

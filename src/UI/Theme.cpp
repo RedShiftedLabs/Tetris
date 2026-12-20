@@ -61,7 +61,7 @@ void Canvas::Key(const std::string &key, glm::vec2 center, float width,
   if (icon)
     Icon(key, center, 13 * scale, Paper);
   else
-    Label(key, center, std::max(9.f, 11 * scale), Paper, "Default",
+    Label(key, center, std::max(9.f, 11 * scale), Paper, "Title",
           size.x - 6 * scale);
 }
 

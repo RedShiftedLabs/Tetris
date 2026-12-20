@@ -1,0 +1,24 @@
+#pragma once
+
+#include "GameMode.h"
+#include <filesystem>
+#include <memory>
+#include <vector>
+
+class AudioManager;
+class TetrisGame;
+
+// One unfinished run per solo mode. An empty directory disables disk writes.
+class RunStore {
+public:
+  explicit RunStore(std::filesystem::path directory = {});
+  bool Save(const TetrisGame &game) const;
+  bool Remove(GameMode mode) const;
+  std::shared_ptr<TetrisGame> Load(GameMode mode,
+                                   AudioManager *audio = nullptr) const;
+  std::vector<std::shared_ptr<TetrisGame>> List(AudioManager *audio) const;
+
+private:
+  std::filesystem::path m_directory;
+  std::filesystem::path Path(GameMode mode) const;
+};

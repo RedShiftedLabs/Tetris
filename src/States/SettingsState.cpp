@@ -177,7 +177,7 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
     if (selected)
       ui.Panel(b.center, b.size, s, Raised, accent);
     ui.Label(m_player < 0 ? labels[i] : ActionNames[i], pos(-213), 15 * s,
-             Paper, "Heading", 158 * s, 0);
+             Paper, "Default", 158 * s, 0);
     if (m_player >= 0) {
       auto &p = cfg.players[m_player];
       if (selected && m_capture) {
@@ -217,7 +217,7 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
       }
       if (i >= 7)
         value = std::to_string(i == 7 ? cfg.delay : cfg.rate) + " ms";
-      ui.Label(value, pos(212), 15 * s, accent, "Heading", 143 * s, 1);
+      ui.Label(value, pos(212), 15 * s, accent, "Default", 143 * s, 1);
     }
   }
   for (size_t i = 9; i < m_buttons.size(); i++)

@@ -90,20 +90,20 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best) const {
            at(0, 95), (26 + m_scorePulse * 2) * s,
            glm::mix(Paper, Lime, m_scorePulse), "Title", 166 * s);
   ui.Icon(ICON_FA_TROPHY, at(-71, 45), 18 * s, Pink);
-  ui.Label("BEST", at(-37, 45), label * .92f, Muted, "Default", 45 * s);
+  ui.Label("BEST", at(-34, 45), label * .92f, Muted, "Default", 45 * s);
   ui.Label(sprint ? (best ? FormatTime(best) : "--:--.--")
                   : PaddedNumber(std::max(best, game.GetScore()), 6),
            at(80, 45), label, Paper, "Default", 90 * s, 1);
   ui.Rect(at(0, 12), {156 * s, 1.5f * s}, Edge);
-  ui.Label("Level", at(-78, -25), label, Pink, "Heading", 80 * s, 0);
+  ui.Label("Level", at(-78, -25), label, Pink, "Default", 80 * s, 0);
   ui.Label(PaddedNumber(game.GetLevel(), 2), at(78, -25), number,
            glm::mix(Paper, Pink, m_levelPulse), "Title", 68 * s, 1);
-  ui.Label("Lines", at(-78, -73), label, Tint(Blue, .55f), "Heading", 80 * s,
+  ui.Label("Lines", at(-78, -73), label, Tint(Blue, .55f), "Default", 80 * s,
            0);
   ui.Label(std::to_string(game.GetLinesCleared()), at(78, -73), number, Paper,
            "Title", 68 * s, 1);
   if (ultra) {
-    ui.Label("Time left", at(0, -112), label, Muted, "Heading");
+    ui.Label("Time left", at(0, -112), label, Muted, "Default");
     ui.Label(FormatTime(120000 - game.ElapsedMs()), at(0, -148), number,
              game.ElapsedMs() > 110000 ? Cherry : Lime, "Title", 166 * s);
     return;

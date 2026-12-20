@@ -156,6 +156,7 @@ PlaceResult TetrisGame::Update(float dt) {
     if (m_clearAnimationTimer >= CLEAR_ANIMATION_DURATION) {
       m_grid.clearCompleteLines();
       m_clearingLines = false;
+      m_clearAnimationTimer = 0;
       m_linesToClear.clear();
       Spawn(m_pieceGenerator.getNext());
     }

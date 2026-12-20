@@ -1,4 +1,4 @@
-# Tetris
+# <img src="packaging/Tetris.png" width="44" alt=""> Tetris
 
 A desktop falling-block game for Windows, macOS, and Linux. Each bag contains all seven pieces in a shuffled order. Plan ahead with a five-piece preview, a landing ghost, and one hold per placement.
 
@@ -20,6 +20,23 @@ A desktop falling-block game for Windows, macOS, and Linux. Each bag contains al
 | Online Versus | Host or join a two-player race over a direct IPv4 connection. |
 
 **Records** shows the local top ten for each solo mode, lifetime statistics and eight achievements. Use left and right to switch leaderboards. Sprint ranks the lowest times first. Each Daily Challenge has a separate board.
+
+## Continue a run
+
+Each solo mode has its own save. Pause with **P** or **Esc** and wait for **Run saved** before returning to the main menu. The game also saves every 15 seconds during play and on normal exit.
+
+1. Choose **Continue** on the main menu. The most recent save appears first.
+2. Use left and right or click the arrows to preview the other runs. The save icon in **Play** opens the same preview for that mode.
+3. Choose **Resume** to pick up after a short countdown. The board, active piece, hold, queue, scoring streaks and timers carry over. Time away from the game does not count against Sprint or Ultra.
+
+**Start over** asks before replacing a saved run. During play, the restart shortcut resets the current run immediately. A saved Daily Challenge keeps its original UTC date and piece sequence. Start over to play today's sequence. Versus matches are live only.
+
+<p align="center">
+  <img src="docs/screenshots/saved-runs.png" alt="Saved Marathon run with a board preview, elapsed time and upcoming pieces" width="48%">
+  <img src="docs/screenshots/recap.png" alt="End-of-run recap with a personal best, statistics and a newly unlocked achievement" width="48%">
+</p>
+
+Finishing a solo run clears its save and shows your lines, pieces, best combo, time and score. The recap highlights personal bests and achievements earned in that run.
 
 ## Controls
 
@@ -82,8 +99,12 @@ Install the Xcode Command Line Tools, then use Homebrew for the build tools and 
 brew install cmake ninja sdl3 freetype
 CC=/usr/bin/clang CXX=/usr/bin/clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-./build/bin/Tetris
+open build/bin/Tetris.app
 ```
+
+You can also launch `./build/bin/Tetris` from Terminal. The app bundle includes the game data and a multi-resolution Finder and Dock icon.
+
+To install the app in `~/Applications` after each rebuild, run `touch .install-macos-app` in the project root before configuring CMake. This setting stays local to your checkout. To stop automatic installs, remove the file and reconfigure with `cmake -S . -B build`.
 
 ### Linux
 
@@ -119,13 +140,27 @@ ctest --test-dir build -C Release --output-on-failure
 cmake --install build --config Release --prefix out
 ```
 
-The tests cover scoring, hold and lock timing, piece sequences, game modes, profile and leaderboard storage, two virtual gamepads and a loopback network match. The startup test renders the main menu from outside the executable directory. Use `-LE display` with CTest to skip the rendering test on a headless machine.
+The tests cover scoring, hold and lock timing, piece sequences, game modes, resuming during and after a line clear, failed saves, profile and leaderboard storage, two virtual gamepads and a loopback network match. The startup test renders the main menu from outside the executable directory. Use `-LE display` with CTest to skip the rendering test on a headless machine.
 
 Installation places the executable and its `data/` directory together in `out/bin/`. Keep them together when moving the game. For a build with the pinned SDL3 and FreeType sources on any platform, add `-DTETRIS_USE_SYSTEM_LIBS=OFF` to the configure command.
 
+macOS also installs `out/Tetris.app`. Windows embeds the icon in `Tetris.exe`. Linux installs a desktop entry and a matching icon under `out/share/`. For desktop integration on Linux, install to a prefix such as `$HOME/.local` with its `bin/` on your `PATH`.
+
+### App icon
+
+[RenderIcon.cpp](tools/RenderIcon.cpp) draws the icon with the game's OpenGL renderer, block textures, and menu palette. Small sizes use a larger T and fewer details. The exported icons are included in the repository. To refresh all formats on macOS with SDL 3.4+ and the Ninja build above, run
+
+```sh
+cmake --build build --target render_icon
+(cd build && ./render_icon && iconutil -c icns -o Tetris.icns Tetris.iconset)
+cp build/Tetris.icns build/Tetris.ico build/Tetris.png packaging/
+cp build/icon.bmp data/
+cmake --build build
+```
+
 ## Saves
 
-Marathon keeps the original `highscores.txt`. Sprint, Ultra, Zen and Daily Challenge store their records in `Sprint.txt`, `Ultra.txt`, `Zen.txt` and `daily-YYYYMMDD.txt`. The game saves settings, controls and statistics in `profile.txt`. Cleaning the build directory leaves these files intact.
+Marathon keeps the original `highscores.txt`. Sprint, Ultra, Zen and Daily Challenge store their records in `Sprint.txt`, `Ultra.txt`, `Zen.txt` and `daily-YYYYMMDD.txt`. The game saves settings, controls and statistics in `profile.txt`. Unfinished games use `run-marathon.txt`, `run-sprint.txt`, `run-ultra.txt`, `run-zen.txt` and `run-daily.txt` in the same directory. Cleaning the build directory leaves these files intact.
 
 | Platform | Save directory |
 | --- | --- |

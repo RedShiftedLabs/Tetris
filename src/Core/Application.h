@@ -5,6 +5,7 @@
 #include "GameMode.h"
 #include "InputManager.h"
 #include "Profile.h"
+#include "RunStore.h"
 #include <SDL3/SDL.h>
 #include <glad/glad.h>
 #include <glm/glm.hpp>
@@ -57,6 +58,7 @@ public:
 
   AudioManager *GetAudioManager() const { return m_audioManager.get(); }
   Profile profile;
+  RunStore runs;
   void ApplySettings();
   HighScoreManager *GetHighScoreManager(GameMode mode = GameMode::Marathon,
                                         uint32_t seed = 0);

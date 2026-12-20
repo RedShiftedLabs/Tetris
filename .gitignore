@@ -4,6 +4,7 @@
 /out/
 /dist/
 CMakeUserPresets.json
+/.install-macos-app
 compile_commands.json
 .cache/
 .vs/

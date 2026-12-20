@@ -12,6 +12,26 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <stdexcept>
+#include <string_view>
+
+namespace {
+void SetWindowIcon(SDL_Window *window) {
+#ifdef __APPLE__
+  // Let the Dock choose the matching Retina size from the bundle's ICNS.
+  const char *base = SDL_GetBasePath();
+  if (base && std::string_view(base).ends_with(".app/Contents/Resources/"))
+    return;
+#endif
+  const auto path = Paths::Asset("icon.bmp").u8string();
+  if (auto *icon = SDL_LoadBMP(reinterpret_cast<const char *>(path.c_str()))) {
+    if (!SDL_SetWindowIcon(window, icon))
+      SDL_Log("Failed to set window icon: %s", SDL_GetError());
+    SDL_DestroySurface(icon);
+  } else {
+    SDL_Log("Failed to load window icon: %s", SDL_GetError());
+  }
+}
+} // namespace
 
 Application::Application()
     : m_window(nullptr), m_glContext(nullptr),
@@ -32,19 +52,14 @@ void Application::Quit() {
 
 void Application::LoadFonts() {
   const auto load = [this](const char *name, const char *file, GLuint size,
-                           FontWeight weight = FontWeight::REGULAR,
                            FontType type = FontType::REGULAR) {
-    if (!m_textRenderer->LoadFont(name, weight, file, type, size))
+    if (!m_textRenderer->LoadFont(name, FontWeight::REGULAR, file, type, size))
       throw std::runtime_error(std::string("Failed to load font ") + file);
   };
-  load("Default", "fonts/JetBrainsMono-SemiBold.ttf", 32);
-  load("Default", "fonts/SpaceMono-Bold.ttf", 20, FontWeight::BOLD);
+  load("Default", "fonts/RussoOne-Regular.ttf", 32);
   load("Title", "fonts/Bungee-Regular.ttf", 64);
-  load("Heading", "fonts/RussoOne-Regular.ttf", 32);
-  load("Pixel", "fonts/PressStart2P-Regular.ttf", 16);
-  load("Arcade", "fonts/Arcade Classic.ttf", 28);
   load("FontAwesome", "fonts/fontawesome/fa-solid-900.ttf", 32,
-       FontWeight::REGULAR, FontType::ICON);
+       FontType::ICON);
   m_textRenderer->BuildAtlas();
 }
 
@@ -68,7 +83,9 @@ bool Application::Initialize() {
       SDL_Log("Audio unavailable, continuing without sound");
     }
 
-    profile.Load(Paths::HighScores().parent_path());
+    const auto saves = Paths::HighScores().parent_path();
+    profile.Load(saves);
+    runs = RunStore(saves);
     ApplySettings();
 
     m_inputManager = std::make_unique<InputManager>();
@@ -91,6 +108,7 @@ bool Application::Initialize() {
 }
 
 void Application::InitializeSDL() {
+  SDL_SetAppMetadata(GameConfig::WindowTitle, nullptr, "com.redshiftedlabs.Tetris");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
     throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
   }
@@ -132,6 +150,7 @@ void Application::InitializeSDL() {
     throw std::runtime_error(std::string("Cannot open OpenGL window: ") +
                              SDL_GetError());
 
+  SetWindowIcon(m_window);
   SDL_SetWindowMinimumSize(m_window, MIN_WIDTH, MIN_HEIGHT);
   // Set VSync
   SDL_GL_SetSwapInterval(m_vsyncEnabled ? 1 : 0);

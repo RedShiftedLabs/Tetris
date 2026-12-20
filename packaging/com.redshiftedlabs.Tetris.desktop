@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tetris
+Exec=Tetris
+Icon=com.redshiftedlabs.Tetris
+Terminal=false
+Categories=Game;BlocksGame;
+StartupWMClass=Tetris

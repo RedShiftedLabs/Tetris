@@ -44,10 +44,18 @@ struct Settings {
          SDL_SCANCODE_RSHIFT, SDL_SCANCODE_O, SDL_SCANCODE_I}}}};
   void Bind(int player, size_t action, int value, bool controller);
 };
+constexpr std::array AchievementGoals{
+    "Finish a game",      "Clear four lines at once", "Perform a T-spin",
+    "Chain three clears", "Clear the entire board",   "Finish a Sprint",
+    "Win a versus race",  "Clear 1,000 lines"};
 struct Statistics {
   int runs = 0, lines = 0, pieces = 0, quads = 0, spins = 0, perfects = 0,
       combo = 0, sprints = 0, wins = 0;
   int64_t timeMs = 0;
+  std::array<bool, AchievementGoals.size()> Unlocked() const {
+    return {runs > 0,     quads > 0,   spins > 0, combo >= 3,
+            perfects > 0, sprints > 0, wins > 0,  lines >= 1000};
+  }
 };
 struct Profile {
   Settings settings;

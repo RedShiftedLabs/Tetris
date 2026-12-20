@@ -53,6 +53,7 @@ public:
   Tetromino GetGhostPiece() const;
 
 private:
+  friend class RunStore;
   GameMode m_mode;
   AudioManager *m_audio;
   uint32_t m_seed;

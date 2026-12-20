@@ -13,9 +13,15 @@ public:
   bool Back() override;
 
 private:
-  enum class Page { Home, Play, Records, Stats, Achievements };
+  enum class Page { Home, Play, Saved, Replace, Records, Stats, Achievements };
   Page m_page = Page::Home;
   int m_record = 0;
+  std::vector<std::shared_ptr<TetrisGame>> m_runs;
+  int m_slot = 0;
+  bool m_fromPlay = false;
+  bool m_replaceFailed = false;
+  void SwitchRun(int direction);
+  void Saved(const Theme::Canvas &, glm::vec2, float) const;
   std::vector<Button> m_buttons;
   int m_selected = 0;
   void Open(Page page, int selected = 0);

@@ -12,6 +12,8 @@
 class GameplayState : public GameState {
 public:
   explicit GameplayState(GameMode mode = GameMode::Marathon) : m_mode(mode) {}
+  explicit GameplayState(std::shared_ptr<TetrisGame> run)
+      : m_tetrisGame(std::move(run)), m_mode(m_tetrisGame->Mode()) {}
   bool Back() override;
   void FocusLost() override { PauseGame(); }
   void OnEnter(Application *app) override;
@@ -22,7 +24,7 @@ public:
   void OnResize(int newWidth, int newHeight) override;
 
 private:
-  std::unique_ptr<TetrisGame> m_tetrisGame;
+  std::shared_ptr<TetrisGame> m_tetrisGame;
   std::unique_ptr<UI> m_ui;
   std::unique_ptr<ParticleSystem> m_particleSystem;
 
@@ -61,9 +63,15 @@ private:
 
   // High Score State
   bool m_isNewHighScore = false;
+  bool m_personalBest = false;
+  std::vector<const char *> m_unlocks;
+  bool m_saved = false;
+  float m_sinceSave = 0;
   int m_highScorePosition = 0; // 1-10, or 0 if not in top 10
 
   void ResetGame();
+  void PrepareRun();
+  void Checkpoint();
   void PauseGame();
   void ResumeGame();
 
