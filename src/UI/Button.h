@@ -1,50 +1,46 @@
 #pragma once
 
-#include "Renderer.h"
-#include "TextRenderer.h"
+#include "Theme.h"
+#include <algorithm>
 #include <functional>
 #include <string>
-
-struct ButtonStyle {
-  glm::vec4 normalColor{0.2f, 0.2f, 0.5f, 1.0f};
-  glm::vec4 selectedColor{0.4f, 0.4f, 0.8f, 1.0f};
-  glm::vec4 textColor{1.0f, 1.0f, 1.0f, 1.0f};
-  glm::vec4 borderColor{0.7f, 0.7f, 0.9f, 1.0f};
-  float iconSize = 1.0f;
-};
+#include <utility>
+#include <vector>
 
 struct Button {
   std::string text;
-  glm::vec2 position;
+  glm::vec2 center;
   glm::vec2 size;
   std::function<void()> onClick;
-  ButtonStyle style;
-  bool isIcon = false;
+  glm::vec4 accent;
+  std::string icon;
+  float focus = 0;
 
-  Button(std::string txt, glm::vec2 pos, glm::vec2 sz,
-         std::function<void()> action, ButtonStyle btnStyle = {},
-         bool icon = false)
-      : text(std::move(txt)), position(pos), size(sz),
-        onClick(std::move(action)), style(std::move(btnStyle)), isIcon(icon) {}
+  Button(std::string label, glm::vec2 center, glm::vec2 size,
+         std::function<void()> action, glm::vec4 accent = Theme::Lime,
+         std::string icon = {})
+      : text(std::move(label)), center(center), size(size),
+        onClick(std::move(action)), accent(accent), icon(std::move(icon)) {}
 
-  void Render(Renderer *renderer, TextRenderer *textRenderer,
-              const glm::mat4 &projection, bool isSelected) const {
-    glm::vec4 bgColor = isSelected ? style.selectedColor : style.normalColor;
-
-    renderer->DrawRoundedPanel(position, size, bgColor, 8.0f, 2.0f,
-                               style.borderColor, projection);
-
-    if (isIcon) {
-      glm::vec2 textSize =
-          textRenderer->MeasureText("FontAwesome", text, style.iconSize);
-      glm::vec2 textPos = position + (size - textSize) * 0.5f;
-      textRenderer->RenderIcon(projection, text, textPos.x, textPos.y,
-                               style.iconSize, style.textColor);
-    } else {
-      glm::vec2 textSize = textRenderer->MeasureText("Default", text, 1.0f);
-      glm::vec2 textPos = position + (size - textSize) * 0.5f;
-      textRenderer->RenderText("Default", projection, text, textPos.x,
-                               textPos.y, 1.0f, style.textColor);
-    }
+  bool IsHovered(glm::vec2 mouse) const {
+    return glm::all(glm::lessThanEqual(glm::abs(mouse - center), size * .5f));
   }
+
+  void Update(float dt, bool selected) {
+    focus += ((selected ? 1.f : 0.f) - focus) * std::clamp(18 * dt, 0.f, 1.f);
+  }
+
+  void Render(const Theme::Canvas &ui, bool selected) const;
 };
+
+inline void UpdateButtons(std::vector<Button> &buttons, int selected,
+                          float dt) {
+  for (size_t i = 0; i < buttons.size(); ++i)
+    buttons[i].Update(dt, static_cast<int>(i) == selected);
+}
+
+inline void DrawButtons(const Theme::Canvas &ui,
+                        const std::vector<Button> &buttons, int selected) {
+  for (size_t i = 0; i < buttons.size(); ++i)
+    buttons[i].Render(ui, static_cast<int>(i) == selected);
+}

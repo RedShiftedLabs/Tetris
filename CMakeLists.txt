@@ -1,160 +1,91 @@
-cmake_minimum_required(VERSION 3.16)
-project(Tetris)
+cmake_minimum_required(VERSION 3.26)
+project(Tetris LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
+include(cmake/Dependencies.cmake)
+find_package(Threads REQUIRED)
 
-# Platform detection
-if(WIN32)
-    set(PLATFORM_WINDOWS TRUE)
-elseif(APPLE)
-    set(PLATFORM_MACOS TRUE)
-elseif(UNIX)
-    set(PLATFORM_LINUX TRUE)
-endif()
-
-# Platform-specific compile definitions
-if(PLATFORM_MACOS)
-    add_compile_definitions(GL_SILENCE_DEPRECATION)
-endif()
-
-if(PLATFORM_WINDOWS)
-    # Enable Unicode support on Windows
-    add_compile_definitions(UNICODE _UNICODE)
-
-    # Fix Windows-specific issues
-    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
-endif()
-
-# Custom function to copy data assets
-function(copy_data_to_target TARGET_NAME SOURCE_DIR)
-    add_custom_command(
-        TARGET ${TARGET_NAME}
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${SOURCE_DIR}"
-        "$<TARGET_FILE_DIR:${TARGET_NAME}>/data"
-        COMMENT "Copying data assets for ${TARGET_NAME}"
-    )
-endfunction()
-
-# Add GLFW subdirectory
-add_subdirectory(deps/glfw)
-
-# Find required packages
-find_package(OpenGL REQUIRED)
-
-# Build FreeType as part of the project
-set(FT_DISABLE_ZLIB ON CACHE BOOL "Disable zlib support in FreeType")
-set(FT_DISABLE_BZIP2 ON CACHE BOOL "Disable bzip2 support in FreeType")
-set(FT_DISABLE_PNG ON CACHE BOOL "Disable PNG support in FreeType")
-set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "Disable HarfBuzz support in FreeType")
-set(FT_DISABLE_BROTLI ON CACHE BOOL "Disable Brotli support in FreeType")
-
-add_subdirectory(deps/freetype)
-
-# GLAD sources
-set(GLAD_SOURCES
+add_executable(Tetris WIN32
+    src/Core/main.cpp
+    src/Core/Application.cpp
+    src/Core/HighScoreManager.cpp
+    src/Core/InputManager.cpp
+    src/Core/Paths.cpp
+    src/Audio/AudioManager.cpp
+    src/Audio/miniaudio.c
+    src/Graphics/ParticleSystem.cpp
+    src/Graphics/Renderer.cpp
+    src/Graphics/RenderUtils.cpp
+    src/Graphics/Shader.cpp
+    src/Graphics/TextRenderer.cpp
+    src/Logic/Grid.cpp
+    src/Logic/PieceGenerator.cpp
+    src/Logic/TetrisCell.cpp
+    src/Logic/TetrisGame.cpp
+    src/Logic/Tetromino.cpp
+    src/States/GameStateManager.cpp
+    src/States/GameplayState.cpp
+    src/States/MainMenuState.cpp
+    src/States/SettingsState.cpp
+    src/UI/Button.cpp
+    src/UI/Theme.cpp
+    src/UI/UI.cpp
     deps/glad/src/glad.c
 )
-
-# Collect all source files
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "src/*.cpp")
-
-# Create executable
-add_executable(
-    ${PROJECT_NAME}
-    ${SOURCES}
-    ${GLAD_SOURCES}
-)
-
-# Copy data assets
-copy_data_to_target(${PROJECT_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/data")
-
-# Include directories
-target_include_directories(${PROJECT_NAME} PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/deps"
-    "${CMAKE_CURRENT_SOURCE_DIR}/deps/glad/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/deps/freetype/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/deps/miniaudio"
-)
-
-# Base libraries (common to all platforms)
-target_link_libraries(${PROJECT_NAME} PRIVATE
-    glfw
-    OpenGL::GL
-    freetype
-)
-
-# Platform-specific linking
-if(PLATFORM_WINDOWS)
-# Windows-specific libraries (if needed)
-elseif(PLATFORM_MACOS)
-    target_link_libraries(${PROJECT_NAME} PRIVATE
-        "-framework Cocoa"
-        "-framework IOKit"
-        "-framework CoreFoundation"
-    )
-elseif(PLATFORM_LINUX)
-    target_link_libraries(${PROJECT_NAME} PRIVATE
-        ${CMAKE_DL_LIBS} # For dynamic linking
-    )
-
-    # Link additional Linux system libraries if needed
-    find_package(Threads REQUIRED)
-    target_link_libraries(${PROJECT_NAME} PRIVATE Threads::Threads)
-
-    # X11 libraries for Linux (if using X11)
-    find_package(X11)
-
-    if(X11_FOUND)
-        target_link_libraries(${PROJECT_NAME} PRIVATE ${X11_LIBRARIES})
-    endif()
-endif()
-
-# Compiler-specific settings
-if(MSVC)
-    # MSVC-specific settings
-    target_compile_options(${PROJECT_NAME} PRIVATE /W4)
-
-    # Set subsystem to console for proper console output
-    set_target_properties(${PROJECT_NAME} PROPERTIES
-        LINK_FLAGS "/SUBSYSTEM:CONSOLE"
-    )
-else()
-    # GCC/Clang settings
-    target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -pedantic)
-
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        target_compile_options(${PROJECT_NAME} PRIVATE -g -O0)
-    else()
-        target_compile_options(${PROJECT_NAME} PRIVATE -O3)
-    endif()
-endif()
-
-# Set output directories for better organization
-set_target_properties(${PROJECT_NAME} PROPERTIES
+target_compile_features(Tetris PRIVATE cxx_std_20)
+set_target_properties(Tetris PROPERTIES
+    CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
-    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+)
+target_include_directories(Tetris PRIVATE
+    src src/Core src/Audio src/Graphics src/Logic src/States src/UI
+)
+target_include_directories(Tetris SYSTEM PRIVATE deps deps/glad/include)
+
+# OpenGL entry points are loaded at runtime by GLAD through SDL.
+target_link_libraries(Tetris PRIVATE
+    SDL3::SDL3 Freetype::Freetype Threads::Threads ${CMAKE_DL_LIBS}
 )
 
-# Platform-specific post-build steps
-if(PLATFORM_WINDOWS)
-    # On Windows, copy any required DLLs if using dynamic linking
-    # This would depend on your specific Freetype installation
+if(APPLE)
+    # Keep the linker's signature intact by avoiding install-time RPATH edits.
+    set_target_properties(Tetris PROPERTIES
+        BUILD_WITH_INSTALL_RPATH ON
+        INSTALL_RPATH_USE_LINK_PATH ON
+    )
+elseif(WIN32)
+    target_compile_definitions(Tetris PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-# Print configuration information
-message(STATUS "Building for platform: ${CMAKE_SYSTEM_NAME}")
-message(STATUS "C++ Standard: ${CMAKE_CXX_STANDARD}")
-message(STATUS "Build Type: ${CMAKE_BUILD_TYPE}")
+if(MINGW AND NOT TETRIS_USE_SYSTEM_LIBS)
+    target_link_options(Tetris PRIVATE -static)
+endif()
+if(MSVC)
+    target_compile_options(Tetris PRIVATE /utf-8 "$<$<COMPILE_LANGUAGE:CXX>:/W4>")
+else()
+    target_compile_options(Tetris PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
+endif()
 
-if(PLATFORM_WINDOWS)
-    message(STATUS "Windows-specific configuration applied")
-elseif(PLATFORM_MACOS)
-    message(STATUS "macOS-specific configuration applied")
-elseif(PLATFORM_LINUX)
-    message(STATUS "Linux-specific configuration applied")
+# Run even on asset-only changes, including for multi-config generators.
+add_custom_target(tetris_data
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:Tetris>/data"
+    VERBATIM
+)
+add_dependencies(Tetris tetris_data)
+
+install(TARGETS Tetris RUNTIME DESTINATION bin)
+install(DIRECTORY data DESTINATION bin PATTERN ".DS_Store" EXCLUDE
+    PATTERN "highscores.txt" EXCLUDE)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(score_tests tests/HighScores.cpp src/Core/HighScoreManager.cpp)
+    target_compile_features(score_tests PRIVATE cxx_std_20)
+    target_include_directories(score_tests PRIVATE src/Core)
+    add_test(NAME high_scores COMMAND score_tests)
+
+    # Run outside bin/ so a working-directory dependency fails the test.
+    add_test(NAME startup COMMAND Tetris --smoke-test)
+    set_tests_properties(startup PROPERTIES LABELS display TIMEOUT 30
+        FAIL_REGULAR_EXPRESSION "Failed to load Audios/")
 endif()

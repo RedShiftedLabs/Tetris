@@ -1,0 +1,38 @@
+name: Desktop builds
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux display and build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfreetype-dev libgl1-mesa-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl1-mesa-dev libasound2-dev libudev-dev xvfb xauth libgl1-mesa-dri
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test score storage
+        run: ctest --test-dir build -C Release -LE display --output-on-failure
+      - name: Render the main menu with Mesa
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir build -C Release -L display --output-on-failure
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          SDL_VIDEO_DRIVER: x11
+      - name: Stage executable and game data
+        run: cmake --install build --config Release --prefix dist

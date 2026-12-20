@@ -1,11 +1,15 @@
-.DS_Store
-**/.DS_Store
-
-build/
-.cache/
-
+# CMake and editor output
+/build*/
+/cmake-build-*/
+/out/
+/dist/
+CMakeUserPresets.json
 compile_commands.json
-**/compile_commands.json
+.cache/
+.vs/
+.idea/
 
-.clang-tidy
-.clang-format
+# Desktop metadata and legacy saves
+.DS_Store
+Thumbs.db
+/data/highscores.txt
