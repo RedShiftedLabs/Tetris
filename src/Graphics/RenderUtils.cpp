@@ -40,7 +40,7 @@ static PieceBounds CalculatePieceBounds(
 
 void RenderPiecePreview(Renderer *renderer, const Tetromino &piece,
                         const glm::vec2 &panelCenter, float blockSize) {
-  const auto color = TetrisCell::GetColor(piece.GetColor());
+  const auto color = TetrisCell::PieceColor(piece.GetColor());
   GLuint textureID = renderer->GetOrCreateBlockTexture(color);
 
   if (textureID == 0) {

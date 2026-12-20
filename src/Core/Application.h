@@ -2,7 +2,9 @@
 
 #include "AudioManager.h"
 #include "GameConfig.h"
+#include "GameMode.h"
 #include "InputManager.h"
+#include "Profile.h"
 #include <SDL3/SDL.h>
 #include <glad/glad.h>
 #include <glm/glm.hpp>
@@ -54,9 +56,10 @@ public:
   void ToggleExitPrompt();
 
   AudioManager *GetAudioManager() const { return m_audioManager.get(); }
-  HighScoreManager *GetHighScoreManager() const {
-    return m_highScoreManager.get();
-  }
+  Profile profile;
+  void ApplySettings();
+  HighScoreManager *GetHighScoreManager(GameMode mode = GameMode::Marathon,
+                                        uint32_t seed = 0);
 
 private:
   SDL_Window *m_window = nullptr;
@@ -65,7 +68,8 @@ private:
   std::unique_ptr<TextRenderer> m_textRenderer;
   std::unique_ptr<GameStateManager> m_gameStateManager;
   std::unique_ptr<AudioManager> m_audioManager;
-  std::unique_ptr<HighScoreManager> m_highScoreManager;
+  std::array<std::unique_ptr<HighScoreManager>, 5> m_scores;
+  uint32_t m_dailySeed = 0;
 
   std::string m_windowTitle;
   bool m_isRunning;
@@ -82,6 +86,7 @@ private:
 
   std::unique_ptr<InputManager> m_inputManager;
 
+  bool m_focused = true;
   bool m_isExitPromptActive = false;
   float m_exitPromptAnimTimer = 0.0f;
   std::vector<Button> m_exitPromptButtons;

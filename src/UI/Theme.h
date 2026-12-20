@@ -6,6 +6,7 @@
 #include <string>
 
 namespace Theme {
+inline bool ReducedMotion = false;
 // Read the same swatches as the cells. Only the surrounding UI uses tints.
 using Color = TetrisCell::Color;
 constexpr auto Blue = TetrisCell::GetColor(Color::Blue);

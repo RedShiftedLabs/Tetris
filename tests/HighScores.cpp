@@ -14,8 +14,9 @@ int main() {
     return 1;
   }
 
-  for (int score = 0; score <= 1000; score += 100)
+  for (int score = 0; score <= 1000; score += 100) {
     scores.AddScore(score);
+  }
   scores.Save();
 
   HighScoreManager reloaded(path);

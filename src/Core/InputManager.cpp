@@ -3,18 +3,11 @@
 #include "UI/Button.h"
 #include <algorithm>
 
-InputManager::InputManager() {
-  std::fill(std::begin(m_keysPressed), std::end(m_keysPressed), false);
-  std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
-  std::fill(std::begin(m_mouseButtonsPressed), std::end(m_mouseButtonsPressed),
-            false);
-  std::fill(std::begin(m_mouseButtonsJustPressed),
-            std::end(m_mouseButtonsJustPressed), false);
-  std::fill(std::begin(m_gamepadButtonsPressed),
-            std::end(m_gamepadButtonsPressed), false);
-  std::fill(std::begin(m_gamepadButtonsJustPressed),
-            std::end(m_gamepadButtonsJustPressed), false);
-  std::fill(std::begin(m_gamepadAxes), std::end(m_gamepadAxes), 0.0f);
+InputManager::InputManager() = default;
+InputManager::~InputManager() {
+  for (auto &p : m_pads)
+    if (p.device)
+      SDL_CloseGamepad(p.device);
 }
 
 void InputManager::HandleEvent(const SDL_Event &event) {
@@ -23,6 +16,7 @@ void InputManager::HandleEvent(const SDL_Event &event) {
     if (event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT) {
       if (!m_keysPressed[event.key.scancode]) {
         m_keysJustPressed[event.key.scancode] = true;
+        m_lastKey = event.key.scancode;
       }
       m_keysPressed[event.key.scancode] = true;
     }
@@ -60,40 +54,41 @@ void InputManager::HandleEvent(const SDL_Event &event) {
     m_mousePos.y = static_cast<float>(event.motion.y);
     break;
 
+  case SDL_EVENT_WINDOW_FOCUS_LOST:
+    ResetFrameState();
+    std::fill_n(m_keysPressed, SDL_SCANCODE_COUNT, false);
+    std::fill_n(m_mouseButtonsPressed, 5, false);
+    for (auto &p : m_pads)
+      std::fill_n(p.held, SDL_GAMEPAD_BUTTON_COUNT, false);
+    break;
   case SDL_EVENT_GAMEPAD_ADDED:
-    if (!m_gamepad) {
-      m_gamepad = SDL_OpenGamepad(event.gdevice.which);
-    }
-    break;
-
-  case SDL_EVENT_GAMEPAD_REMOVED:
-    if (m_gamepad && SDL_GetGamepadID(m_gamepad) == event.gdevice.which) {
-      SDL_CloseGamepad(m_gamepad);
-      m_gamepad = nullptr;
-    }
-    break;
-
-  case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    if (event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
-      if (!m_gamepadButtonsPressed[event.gbutton.button]) {
-        m_gamepadButtonsJustPressed[event.gbutton.button] = true;
+    for (auto &p : m_pads)
+      if (!p.device) {
+        p.device = SDL_OpenGamepad(event.gdevice.which);
+        break;
       }
-      m_gamepadButtonsPressed[event.gbutton.button] = true;
-    }
     break;
-
+  case SDL_EVENT_GAMEPAD_REMOVED:
+    for (auto &p : m_pads)
+      if (p.device && SDL_GetGamepadID(p.device) == event.gdevice.which) {
+        SDL_CloseGamepad(p.device);
+        p = {};
+      }
+    break;
+  case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
   case SDL_EVENT_GAMEPAD_BUTTON_UP:
-    if (event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
-      m_gamepadButtonsPressed[event.gbutton.button] = false;
-    }
-    break;
-
-  case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-    if (event.gaxis.axis < SDL_GAMEPAD_AXIS_COUNT) {
-      // Normalize to -1.0 to 1.0
-      float value = event.gaxis.value / 32767.0f;
-      m_gamepadAxes[event.gaxis.axis] = value;
-    }
+    for (auto &p : m_pads)
+      if (p.device && SDL_GetGamepadID(p.device) == event.gbutton.which) {
+        int b = event.gbutton.button;
+        if (b >= SDL_GAMEPAD_BUTTON_COUNT)
+          break;
+        bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        if (down && !p.held[b]) {
+          p.pressed[b] = true;
+          p.last = b;
+        }
+        p.held[b] = down;
+      }
     break;
   }
 }
@@ -103,8 +98,11 @@ void InputManager::ResetFrameState() {
   std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
   std::fill(std::begin(m_mouseButtonsJustPressed),
             std::end(m_mouseButtonsJustPressed), false);
-  std::fill(std::begin(m_gamepadButtonsJustPressed),
-            std::end(m_gamepadButtonsJustPressed), false);
+  m_lastKey = -1;
+  for (auto &p : m_pads) {
+    p.last = -1;
+    std::fill_n(p.pressed, SDL_GAMEPAD_BUTTON_COUNT, false);
+  }
 }
 
 bool InputManager::IsKeyPressed(int key) const {
@@ -135,25 +133,13 @@ bool InputManager::IsMouseButtonJustPressed(int button) const {
   return false;
 }
 
-bool InputManager::IsGamepadButtonPressed(int button) const {
-  if (button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT) {
-    return m_gamepadButtonsPressed[button];
-  }
-  return false;
+bool InputManager::IsGamepadButtonPressed(int button, int player) const {
+  return player >= 0 && player < 2 && button >= 0 &&
+         button < SDL_GAMEPAD_BUTTON_COUNT && m_pads[player].held[button];
 }
-
-bool InputManager::IsGamepadButtonJustPressed(int button) const {
-  if (button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT) {
-    return m_gamepadButtonsJustPressed[button];
-  }
-  return false;
-}
-
-float InputManager::GetGamepadAxis(int axis) const {
-  if (axis >= 0 && axis < SDL_GAMEPAD_AXIS_COUNT) {
-    return m_gamepadAxes[axis];
-  }
-  return 0.0f;
+bool InputManager::IsGamepadButtonJustPressed(int button, int player) const {
+  return player >= 0 && player < 2 && button >= 0 &&
+         button < SDL_GAMEPAD_BUTTON_COUNT && m_pads[player].pressed[button];
 }
 
 glm::vec2 InputManager::GetMousePositionInFramebuffer(

@@ -9,7 +9,9 @@ struct Button;
 class InputManager {
 public:
   InputManager();
-  ~InputManager() = default;
+  ~InputManager();
+  int LastKey() const { return m_lastKey; }
+  int LastButton(int player) const { return m_pads[player].last; }
 
   void HandleEvent(const SDL_Event &event);
   void ResetFrameState();
@@ -31,9 +33,8 @@ public:
                             const glm::vec2 &framebufferSize);
 
   // Gamepad support
-  bool IsGamepadButtonPressed(int button) const;
-  bool IsGamepadButtonJustPressed(int button) const;
-  float GetGamepadAxis(int axis) const; // -1.0 to 1.0
+  bool IsGamepadButtonPressed(int button, int player = 0) const;
+  bool IsGamepadButtonJustPressed(int button, int player = 0) const;
 
 private:
   bool m_keysPressed[SDL_SCANCODE_COUNT] = {};
@@ -43,9 +44,11 @@ private:
   bool m_mouseMoved = false;
   glm::vec2 m_mousePos{0.0f, 0.0f};
 
-  // Gamepad state
-  SDL_Gamepad *m_gamepad = nullptr;
-  bool m_gamepadButtonsPressed[SDL_GAMEPAD_BUTTON_COUNT] = {};
-  bool m_gamepadButtonsJustPressed[SDL_GAMEPAD_BUTTON_COUNT] = {};
-  float m_gamepadAxes[SDL_GAMEPAD_AXIS_COUNT] = {};
+  int m_lastKey = -1;
+  struct Pad {
+    SDL_Gamepad *device = nullptr;
+    int last = -1;
+    bool held[SDL_GAMEPAD_BUTTON_COUNT] = {};
+    bool pressed[SDL_GAMEPAD_BUTTON_COUNT] = {};
+  } m_pads[2];
 };

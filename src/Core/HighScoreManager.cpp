@@ -22,11 +22,12 @@ void HighScoreManager::Load() {
     int score;
     std::string date;
 
-    if (iss >> score >> date) {
+    if (iss >> score >> date && score >= 0 && date.size() <= 10) {
       m_scores.emplace_back(score, date);
     }
   }
 
+  Rank();
   m_isDirty = false;
 }
 
@@ -55,25 +56,26 @@ bool HighScoreManager::IsHighScore(int score) const {
   }
 
   // Check if score beats the 10th place
-  return score > m_scores[9].score;
+  return m_ascending ? score < m_scores[9].score : score > m_scores[9].score;
 }
 
 void HighScoreManager::AddScore(int score) {
-  std::string date = GetCurrentDate();
-  m_scores.emplace_back(score, date);
+  // Put today's entry first among ties so results highlight the new run.
+  m_scores.emplace(m_scores.begin(), score, GetCurrentDate());
 
-  // Sort descending by score
-  std::sort(m_scores.begin(), m_scores.end(),
-            [](const ScoreEntry &a, const ScoreEntry &b) {
-              return a.score > b.score;
-            });
+  Rank();
+  m_isDirty = true;
+}
+void HighScoreManager::Rank() {
+  std::stable_sort(m_scores.begin(), m_scores.end(),
+                   [this](const ScoreEntry &a, const ScoreEntry &b) {
+                     return m_ascending ? a.score < b.score : a.score > b.score;
+                   });
 
   // Keep only top 10
   if (m_scores.size() > 10) {
     m_scores.resize(10);
   }
-
-  m_isDirty = true;
 }
 
 int HighScoreManager::GetScorePosition(int score) const {

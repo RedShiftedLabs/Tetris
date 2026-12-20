@@ -45,6 +45,8 @@ void UI::Update(float dt, const TetrisGame &game) {
     m_scorePulse = 1;
   if (m_level < game.GetLevel())
     m_levelPulse = 1;
+  if (ReducedMotion)
+    m_scorePulse = m_levelPulse = 0;
   m_score = game.GetScore();
   m_level = game.GetLevel();
 }
@@ -80,14 +82,18 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best) const {
   const float label = std::max(10.f, 13 * s);
   const float number = (m_portrait ? 18 : 22) * s;
   ui.Panel(center, glm::vec2(Rail, h) * s, s);
-  ui.Label("Score", at(0, 138), label, Lime);
-  ui.Label(PaddedNumber(game.GetScore(), 6), at(0, 95),
-           (26 + m_scorePulse * 2) * s, glm::mix(Paper, Lime, m_scorePulse),
-           "Title", 166 * s);
+  bool sprint = game.Mode() == GameMode::Sprint;
+  bool ultra = game.Mode() == GameMode::Ultra;
+  ui.Label(ModeName(game.Mode()), at(0, 138), label, Lime, "Title", 166 * s);
+  ui.Label(sprint ? FormatTime(game.ElapsedMs())
+                  : PaddedNumber(game.GetScore(), 6),
+           at(0, 95), (26 + m_scorePulse * 2) * s,
+           glm::mix(Paper, Lime, m_scorePulse), "Title", 166 * s);
   ui.Icon(ICON_FA_TROPHY, at(-71, 45), 18 * s, Pink);
   ui.Label("BEST", at(-37, 45), label * .92f, Muted, "Default", 45 * s);
-  ui.Label(PaddedNumber(std::max(best, game.GetScore()), 6), at(80, 45),
-           label, Paper, "Default", 90 * s, 1);
+  ui.Label(sprint ? (best ? FormatTime(best) : "--:--.--")
+                  : PaddedNumber(std::max(best, game.GetScore()), 6),
+           at(80, 45), label, Paper, "Default", 90 * s, 1);
   ui.Rect(at(0, 12), {156 * s, 1.5f * s}, Edge);
   ui.Label("Level", at(-78, -25), label, Pink, "Heading", 80 * s, 0);
   ui.Label(PaddedNumber(game.GetLevel(), 2), at(78, -25), number,
@@ -96,71 +102,85 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best) const {
            0);
   ui.Label(std::to_string(game.GetLinesCleared()), at(78, -73), number, Paper,
            "Title", 68 * s, 1);
+  if (ultra) {
+    ui.Label("Time left", at(0, -112), label, Muted, "Heading");
+    ui.Label(FormatTime(120000 - game.ElapsedMs()), at(0, -148), number,
+             game.ElapsedMs() > 110000 ? Cherry : Lime, "Title", 166 * s);
+    return;
+  }
   int lines = game.GetLinesCleared() % 10;
-  ui.Meter(at(0, -119), glm::vec2(161, 10) * s, lines, Pink);
-  ui.Label(std::to_string(10 - lines) + " to level up", at(0, -146),
-           std::max(9.f, 11 * s), Muted, "Default", 168 * s);
+  ui.Meter(at(0, -119), glm::vec2(161, 10) * s,
+           sprint ? game.GetLinesCleared() / 4 : lines, Pink);
+  ui.Label(sprint ? std::to_string(std::max(0, 40 - game.GetLinesCleared())) +
+                        " remaining"
+           : game.Mode() == GameMode::Zen
+               ? "Hard drop to lock"
+               : std::to_string(10 - lines) + " to level up",
+           at(0, -146), std::max(9.f, 11 * s), Muted, "Default", 168 * s);
 }
 
-void UI::Preview(const Canvas &ui, glm::vec2 center,
-                 const std::optional<Tetromino> &piece, bool hold) const {
+void UI::Preview(const Canvas &ui, glm::vec2 center, const TetrisGame &game,
+                 bool hold, const Bindings &bindings) const {
+  const auto piece =
+      hold ? game.GetHeldPiece() : std::optional{game.GetNextPiece()};
   const float s = m_scale;
   float h = m_portrait ? 128 : 216;
   ui.Panel(center, glm::vec2(Rail, h) * s, s);
   auto header = center + glm::vec2(0, (h * .5f - (m_portrait ? 24 : 35)) * s);
-  const auto accent = hold ? Pink : Lime;
+  const auto accent = hold ? (game.CanHold() ? Pink : Muted) : Lime;
   ui.Label(hold ? "Hold" : "Next", header, (m_portrait ? 15 : 17) * s, accent);
   for (int sign : {-1, 1})
     ui.Rect(header + glm::vec2(sign * 61 * s, 0), glm::vec2(30, 2) * s,
             glm::mix(Edge, accent, .45f));
   auto content = center - glm::vec2(0, (m_portrait ? 17 : 21) * s);
-  if (piece) {
+  if (!hold) {
+    RenderUtils::RenderPiecePreview(&ui.renderer, *piece,
+                                    center + glm::vec2(0, 2 * s),
+                                    (m_portrait ? 20 : 31) * s);
+    for (int i = 1; i < 5; i++)
+      RenderUtils::RenderPiecePreview(
+          &ui.renderer, game.GetNextPiece(i),
+          center + glm::vec2(45 * (i - 2.5f), m_portrait ? -39 : -64) * s,
+          10 * s);
+  } else if (piece) {
     RenderUtils::RenderPiecePreview(&ui.renderer, *piece, content,
                                     (m_portrait ? 30 : 35) * s);
   } else {
-    ui.Key("C", content + glm::vec2(0, 13 * s), 28, s);
+    ui.Key(
+        SDL_GetScancodeName(SDL_Scancode(bindings.keys[size_t(Action::Hold)])),
+        content + glm::vec2(0, 13 * s), 74, s);
     ui.Label("Press to hold", content - glm::vec2(0, 17 * s),
              std::max(9.f, 11 * s), Muted, "Default", 166 * s);
   }
 }
 
-void UI::Controls(const Canvas &ui) const {
-  struct Control {
-    const char *key, *action;
-  };
-  static constexpr Control controls[] = {
-      {"A D", "Move"},        {"W", "Rotate"}, {"S", "Soft drop"},
-      {"SPACE", "Hard drop"}, {"C", "Hold"},   {"P", "Pause"},
-      {"R", "Restart"}};
+void UI::Controls(const Canvas &ui, const Bindings &bindings) const {
   float s = m_scale;
   if (!m_portrait) {
     ui.Panel(At(302, -72), glm::vec2(Rail, 364) * s, s);
     ui.Label("Controls", At(302, 74), 16 * s, Tint(Blue, .53f));
   }
-  for (int i = 0; i < 7; ++i) {
-    const auto &[key, action] = controls[i];
+  auto name = [&](int i) {
+    return std::string(SDL_GetScancodeName(SDL_Scancode(bindings.keys[i])));
+  };
+  for (int i = 0; i < 8; i++) {
     auto pos = m_portrait ? At(-286 + (i % 4) * 147, -352 - (i / 4) * 44)
-                          : At(221, 29 - i * 41);
-    float keyWidth = i == 3 ? 61 : (i == 0 ? 55 : 27);
-    float k = m_portrait ? s * .92f : s;
-    if (i == 0) {
-      ui.Key("A", pos + glm::vec2(12 * k, 0), 25, k);
-      ui.Key("D", pos + glm::vec2(42 * k, 0), 25, k);
-    } else {
-      ui.Key(key, pos + glm::vec2(keyWidth * k * .5f, 0), keyWidth, k);
-    }
-    auto text = pos + glm::vec2((m_portrait ? (keyWidth + 8) * k : 72 * s), 0);
-    ui.Label(action, text, std::max(9.f, 12 * k), Paper, "Default",
-             (m_portrait ? 141 * s - (keyWidth + 8) * k : 93 * s), 0);
+                          : At(221, 30 - i * 36);
+    float w = m_portrait ? 50 : 63;
+    ui.Key(i == 0 ? name(0) + " " + name(1) : name(i + 1),
+           pos + glm::vec2(w * s * .5f, 0), w, s);
+    ui.Label(i == 0 ? "Move" : ActionNames[i + 1],
+             pos + glm::vec2((w + 8) * s, 0), 12 * s, Paper, "Default",
+             (m_portrait ? 82 : 94) * s, 0);
   }
 }
 
-void UI::Render(const Canvas &ui, const TetrisGame &game, int best) const {
+void UI::Render(const Canvas &ui, const TetrisGame &game, int best,
+                const Bindings &bindings) const {
   ui.Logo(m_portrait ? At(189, 373) : At(-302, 314), Rail * m_scale);
   Stats(ui, game, best);
-  Preview(ui, m_portrait ? At(189, -10) : At(302, 242), game.GetNextPiece(),
-          false);
-  Preview(ui, m_portrait ? At(189, -156) : At(-302, -242), game.GetHeldPiece(),
-          true);
-  Controls(ui);
+  Preview(ui, m_portrait ? At(189, -10) : At(302, 242), game, false, bindings);
+  Preview(ui, m_portrait ? At(189, -156) : At(-302, -242), game, true,
+          bindings);
+  Controls(ui, bindings);
 }

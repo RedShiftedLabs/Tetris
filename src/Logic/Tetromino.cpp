@@ -61,7 +61,7 @@ void Tetromino::Draw(Renderer *renderer, const TetrisCell &cell) const {
     [[unlikely]] return;
   }
 
-  const glm::vec4 color = TetrisCell::GetColor(GetColor());
+  const glm::vec4 color = TetrisCell::PieceColor(GetColor());
   const auto &shapeData = s_shapeData[static_cast<uint8_t>(m_type)][m_rotation];
 
   // Unroll loop for better performance (only 4 iterations)

@@ -38,3 +38,20 @@ void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
     renderer->DrawTexturedQuad(model, tint, textureID);
   }
 }
+glm::vec4 TetrisCell::PieceColor(Color color) {
+  constexpr glm::vec4 ice[]{{.25, .45, .96, 1}, {.08, .6, .56, 1},
+                            {.52, .96, .77, 1}, {.53, .3, .94, 1},
+                            {.9, .66, 1, 1},    {.24, .79, .96, 1},
+                            {.87, .96, 1, 1}};
+  // Okabe-Ito palette, with the black swatch omitted on the dark board.
+  constexpr glm::vec4 accessible[]{{0, .447, .698, 1},   {0, .62, .45, 1},
+                                   {.94, .894, .259, 1}, {.337, .706, .914, 1},
+                                   {.8, .475, .655, 1},  {.902, .624, 0, 1},
+                                   {.835, .369, 0, 1}};
+  auto i = static_cast<size_t>(color);
+  if (palette == 1)
+    return ice[i];
+  if (palette == 2)
+    return accessible[i];
+  return GetColor(color);
+}

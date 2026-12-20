@@ -15,8 +15,9 @@ struct ScoreEntry {
 
 class HighScoreManager {
 public:
-  explicit HighScoreManager(std::filesystem::path filePath)
-      : m_filePath(std::move(filePath)) {}
+  explicit HighScoreManager(std::filesystem::path filePath,
+                            bool ascending = false)
+      : m_filePath(std::move(filePath)), m_ascending(ascending) {}
   ~HighScoreManager() = default;
 
   void Load();
@@ -31,6 +32,8 @@ public:
 private:
   std::vector<ScoreEntry> m_scores;
   std::filesystem::path m_filePath;
+  bool m_ascending;
+  void Rank();
   bool m_isDirty = false;
 
   static std::string GetCurrentDate();

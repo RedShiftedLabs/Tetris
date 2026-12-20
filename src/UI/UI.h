@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Profile.h"
 #include "TetrisGame.h"
 #include "Theme.h"
 
@@ -9,8 +10,8 @@ public:
   void Update(float dt, const TetrisGame &game);
   void Reset();
   void RenderBoard(const Theme::Canvas &canvas) const;
-  void Render(const Theme::Canvas &canvas, const TetrisGame &game,
-              int best) const;
+  void Render(const Theme::Canvas &canvas, const TetrisGame &game, int best,
+              const Bindings &bindings) const;
 
   float Scale() const { return m_scale; }
   glm::vec2 BoardCenter() const { return m_boardCenter; }
@@ -29,6 +30,7 @@ private:
   glm::vec2 At(float x, float y) const;
   void Stats(const Theme::Canvas &ui, const TetrisGame &game, int best) const;
   void Preview(const Theme::Canvas &ui, glm::vec2 center,
-               const std::optional<Tetromino> &piece, bool hold) const;
-  void Controls(const Theme::Canvas &ui) const;
+               const TetrisGame &game, bool hold,
+               const Bindings &bindings) const;
+  void Controls(const Theme::Canvas &ui, const Bindings &bindings) const;
 };

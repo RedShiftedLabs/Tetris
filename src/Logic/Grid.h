@@ -7,6 +7,10 @@ struct PlaceResult {
   int linesCleared = 0;
   int points = 0;
   std::vector<int> clearedLineIndices;
+  bool locked = false;
+  bool tSpin = false;
+  bool perfect = false;
+  bool backToBack = false;
 };
 
 class Grid {

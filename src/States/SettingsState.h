@@ -1,24 +1,22 @@
 #pragma once
-
 #include "GameState.h"
 #include "UI/Button.h"
-#include <vector>
 
 class SettingsState : public GameState {
 public:
-  void OnEnter(Application *app) override;
+  void OnEnter(Application *) override;
   void OnExit() override;
-  void HandleInput(Application *app) override;
-  void Update(Application *app, float deltaTime) override;
-  void Render(Application *app, Renderer *renderer) override;
-  void OnResize(int newWidth, int newHeight) override;
+  void HandleInput(Application *) override;
+  void Update(Application *, float) override;
+  void Render(Application *, Renderer *) override;
+  void OnResize(int, int) override;
+  bool Back() override;
 
 private:
   std::vector<Button> m_buttons;
-  int m_selectedButton = 0;
-
-  int Volume(int row) const;
-  void SetVolume(int row, int steps);
-
-  void RecalculateLayout(float screenWidth, float screenHeight);
+  int m_selected = 0;
+  int m_player = -1;
+  bool m_capture = false;
+  void Layout();
+  void Adjust(int row, int direction);
 };

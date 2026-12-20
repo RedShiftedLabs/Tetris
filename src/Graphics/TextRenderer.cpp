@@ -27,8 +27,14 @@ out vec4 color;
 uniform sampler2D text;
 uniform vec4 textColor;
 void main() {
-    vec4 sampled = vec4(1.0, 1.0, 1.0, texture(text, TexCoords).r);
-    color = textColor * sampled;
+    // Average four subpixels. Each tap covers half a pixel at its mip level.
+    vec2 dx = dFdx(TexCoords) * 0.25;
+    vec2 dy = dFdy(TexCoords) * 0.25;
+    float coverage = texture(text, TexCoords - dx - dy, -1.0).r
+                   + texture(text, TexCoords + dx - dy, -1.0).r
+                   + texture(text, TexCoords - dx + dy, -1.0).r
+                   + texture(text, TexCoords + dx + dy, -1.0).r;
+    color = vec4(textColor.rgb, textColor.a * coverage * 0.25);
 }
 )";
 
@@ -75,7 +81,7 @@ bool TextRenderer::LoadFont(const std::string &fontFamilyName,
 
   FontStyleData styleData;
   // FreeType's narrow filename API cannot open every Windows install path.
-  // Keep the bytes alive for both passes over the glyphs.
+  // Keep the bytes alive for FreeType when building the atlas.
   std::ifstream file(Paths::Asset(fontPath.c_str()),
                      std::ios::binary | std::ios::ate);
   if (!file || file.tellg() <= 0)
@@ -97,148 +103,120 @@ std::pair<uint32_t, uint32_t> TextRenderer::GetCharacterRange(FontType type) {
                                   : std::make_pair(32u, 126u);
 }
 
-void TextRenderer::UpdateAtlasLayout(int glyphWidth, int glyphHeight,
-                                     int atlasWidth, int &currentX,
-                                     int &currentY, int &maxRowHeight) {
-  if (currentX + glyphWidth + 1 > atlasWidth) {
-    currentX = 0;
-    currentY += maxRowHeight + 1;
-    maxRowHeight = 0;
-  }
-  currentX += glyphWidth + 1;
-  maxRowHeight = std::max(maxRowHeight, glyphHeight);
-}
+bool TextRenderer::BuildAtlasAtScale(FT_Library ft, int width, int maxHeight,
+                                     unsigned scale) {
+  // Leave one transparent texel on each side even at the smallest mip level.
+  constexpr int maxMip = 3;
+  constexpr int padding = 1 << maxMip;
+  int x = padding;
+  int y = padding;
+  int rowHeight = 0;
+  std::vector<GLubyte> pixels;
 
-int TextRenderer::CalculateAtlasHeight(FT_Library ft, int atlasWidth) {
-  int currentX = 0;
-  int currentY = 0;
-  int maxRowHeight = 0;
+  for (auto &[name, family] : m_fontFamilies) {
+    // The icon font contains over a thousand glyphs. Keep its atlas cost
+    // bounded.
+    const auto factor =
+        family.type == FontType::ICON ? std::min(scale, 2u) : scale;
+    const auto [first, last] = GetCharacterRange(family.type);
+    for (auto &[weight, style] : family.styles) {
+      FT_Face rawFace;
+      if (FT_New_Memory_Face(ft, style.bytes.data(),
+                             static_cast<FT_Long>(style.bytes.size()), 0,
+                             &rawFace) != 0)
+        throw std::runtime_error("Invalid font data for " + name);
+      std::unique_ptr<FT_FaceRec, decltype(&FT_Done_Face)> face(rawFace,
+                                                                FT_Done_Face);
+      if (FT_Set_Pixel_Sizes(face.get(), 0, style.defaultSize * factor) != 0)
+        throw std::runtime_error("Cannot size font " + name);
 
-  for (auto &[familyName, familyInfo] : m_fontFamilies) {
-    for (auto &[weight, styleInfo] : familyInfo.styles) {
-      FT_Face face;
-      if (FT_New_Memory_Face(ft, styleInfo.bytes.data(),
-                             static_cast<FT_Long>(styleInfo.bytes.size()), 0,
-                             &face) != 0) {
-        return 0;
-      }
-      FT_Set_Pixel_Sizes(face, 0, styleInfo.defaultSize);
-
-      const auto [startChar, endChar] = GetCharacterRange(familyInfo.type);
-      for (uint32_t c = startChar; c <= endChar; ++c) {
-        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+      style.characters.clear();
+      for (uint32_t c = first; c <= last; ++c) {
+        const auto index = FT_Get_Char_Index(face.get(), c);
+        if (!index || FT_Load_Glyph(face.get(), index,
+                                    FT_LOAD_RENDER | FT_LOAD_NO_HINTING))
           continue;
+
+        const auto glyph = face->glyph;
+        const auto &bitmap = glyph->bitmap;
+        const int w = static_cast<int>(bitmap.width);
+        const int h = static_cast<int>(bitmap.rows);
+        if (w + 2 * padding > width)
+          return false;
+        if (x + w + padding > width) {
+          x = padding;
+          y += rowHeight + 2 * padding;
+          rowHeight = 0;
         }
-        const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
-        const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
-        UpdateAtlasLayout(glyphWidth, glyphHeight, atlasWidth, currentX,
-                          currentY, maxRowHeight);
+        rowHeight = std::max(rowHeight, h);
+        const int bottom = y + rowHeight + padding;
+        if (bottom > maxHeight)
+          return false;
+
+        // Pack each glyph once. Zero-filled gaps prevent neighboring letters
+        // leaking into each other when the GPU filters small labels.
+        pixels.resize(static_cast<size_t>(width) * bottom);
+        for (int row = 0; row < h; ++row)
+          std::copy_n(bitmap.buffer + row * bitmap.pitch, w,
+                      pixels.data() + (y + row) * width + x);
+
+        auto &ch = style.characters[c];
+        ch.Size = {w, h};
+        ch.Bearing = {glyph->bitmap_left, glyph->bitmap_top};
+        ch.Advance = glyph->advance.x / 64.f;
+        ch.AtlasCoords = glm::vec4(x, y, w, h);
+        x += w + 2 * padding;
       }
-      FT_Done_Face(face);
     }
   }
-  return currentY + maxRowHeight;
-}
 
-void TextRenderer::CreateAtlasTexture(int atlasWidth, int atlasHeight) {
-  if (m_atlasTextureID != 0) {
-    glDeleteTextures(1, &m_atlasTextureID);
-  }
+  if (pixels.empty())
+    throw std::runtime_error("Empty font atlas");
 
-  glGenTextures(1, &m_atlasTextureID);
+  const int height = static_cast<int>(pixels.size() / width);
+  const glm::vec4 dimensions(width, height, width, height);
+  for (auto &[name, family] : m_fontFamilies)
+    for (auto &[weight, style] : family.styles)
+      for (auto &[codepoint, ch] : style.characters)
+        ch.AtlasCoords /= dimensions;
+
+  if (!m_atlasTextureID)
+    glGenTextures(1, &m_atlasTextureID);
   glBindTexture(GL_TEXTURE_2D, m_atlasTextureID);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, atlasWidth, atlasHeight, 0, GL_RED,
-               GL_UNSIGNED_BYTE, nullptr);
-
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, width, height, 0, GL_RED,
+               GL_UNSIGNED_BYTE, pixels.data());
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, maxMip);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                  GL_LINEAR_MIPMAP_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-}
-
-void TextRenderer::PopulateAtlasData(FT_Library ft, int atlasWidth,
-                                     float invAtlasWidth,
-                                     float invAtlasHeight) {
-  int currentX = 0;
-  int currentY = 0;
-  int maxRowHeight = 0;
-
-  for (auto &[familyName, familyInfo] : m_fontFamilies) {
-    for (auto &[weight, styleInfo] : familyInfo.styles) {
-      FT_Face face;
-      if (FT_New_Memory_Face(ft, styleInfo.bytes.data(),
-                             static_cast<FT_Long>(styleInfo.bytes.size()), 0,
-                             &face) != 0) {
-        continue;
-      }
-      FT_Set_Pixel_Sizes(face, 0, styleInfo.defaultSize);
-      styleInfo.characters.clear();
-
-      const auto [startChar, endChar] = GetCharacterRange(familyInfo.type);
-      for (uint32_t c = startChar; c <= endChar; ++c) {
-        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
-          continue;
-        }
-
-        const int glyphWidth = static_cast<int>(face->glyph->bitmap.width);
-        const int glyphHeight = static_cast<int>(face->glyph->bitmap.rows);
-
-        if (currentX + glyphWidth + 1 > atlasWidth) {
-          currentX = 0;
-          currentY += maxRowHeight + 1;
-          maxRowHeight = 0;
-        }
-
-        if (glyphWidth > 0 && glyphHeight > 0) {
-          glTexSubImage2D(GL_TEXTURE_2D, 0, currentX, currentY, glyphWidth,
-                          glyphHeight, GL_RED, GL_UNSIGNED_BYTE,
-                          face->glyph->bitmap.buffer);
-        }
-
-        Character character;
-        character.Size = {glyphWidth, glyphHeight};
-        character.Bearing = {face->glyph->bitmap_left, face->glyph->bitmap_top};
-        character.Advance = static_cast<GLuint>(face->glyph->advance.x);
-        character.AtlasCoords = {
-            currentX * invAtlasWidth, currentY * invAtlasHeight,
-            glyphWidth * invAtlasWidth, glyphHeight * invAtlasHeight};
-        styleInfo.characters[c] = character;
-
-        currentX += glyphWidth + 1;
-        maxRowHeight = std::max(maxRowHeight, glyphHeight);
-      }
-      FT_Done_Face(face);
-    }
-  }
+  glGenerateMipmap(GL_TEXTURE_2D);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  return true;
 }
 
 void TextRenderer::BuildAtlas() {
-  if (!m_atlasNeedsRebuild) {
+  if (!m_atlasNeedsRebuild)
     return;
-  }
 
   FT_Library ft;
-  if (FT_Init_FreeType(&ft) != 0) {
+  if (FT_Init_FreeType(&ft) != 0)
     throw std::runtime_error("Could not initialize FreeType");
+  std::unique_ptr<FT_LibraryRec_, decltype(&FT_Done_FreeType)> library(
+      ft, FT_Done_FreeType);
+
+  GLint limit = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+  // Canvas sizes labels by cap height in framebuffer pixels. Increasing the
+  // raster resolution here improves detail without enlarging the UI.
+  for (unsigned scale : {4u, 2u, 1u}) {
+    if (BuildAtlasAtScale(ft, std::min(limit, 4096), limit, scale)) {
+      m_atlasNeedsRebuild = false;
+      return;
+    }
   }
-
-  constexpr int atlasWidth = 1024;
-  const int atlasHeight = CalculateAtlasHeight(ft, atlasWidth);
-  if (atlasHeight == 0) {
-    FT_Done_FreeType(ft);
-    throw std::runtime_error("Invalid font data");
-  }
-
-  CreateAtlasTexture(atlasWidth, atlasHeight);
-
-  const float invAtlasWidth = 1.0f / atlasWidth;
-  const float invAtlasHeight = 1.0f / atlasHeight;
-
-  PopulateAtlasData(ft, atlasWidth, invAtlasWidth, invAtlasHeight);
-
-  FT_Done_FreeType(ft);
-  m_atlasNeedsRebuild = false;
+  throw std::runtime_error("Font atlas exceeds the GPU texture limit");
 }
 
 void TextRenderer::RenderText(const std::string &fontFamilyName,
@@ -312,7 +290,7 @@ void TextRenderer::RenderText(const std::string &fontFamilyName,
                             u1,   v1,       xpos + w, ypos + h, u1,       v0};
 
     vertices.insert(vertices.end(), std::begin(quad), std::end(quad));
-    currentX += (ch.Advance >> 6) * scale;
+    currentX += ch.Advance * scale;
   }
 
   if (!vertices.empty()) {
@@ -382,7 +360,7 @@ glm::vec2 TextRenderer::MeasureText(const std::string &fontFamilyName,
     const auto char_it = characters.find(charCode);
     if (char_it != characters.end()) {
       const Character &ch = char_it->second;
-      totalWidth += (ch.Advance >> 6) * scale;
+      totalWidth += ch.Advance * scale;
       maxHeight = std::max(static_cast<float>(ch.Size.y) * scale, maxHeight);
     }
   }

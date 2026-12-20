@@ -27,7 +27,10 @@ struct Button {
   }
 
   void Update(float dt, bool selected) {
-    focus += ((selected ? 1.f : 0.f) - focus) * std::clamp(18 * dt, 0.f, 1.f);
+    if (Theme::ReducedMotion)
+      focus = selected ? 1.f : 0.f;
+    else
+      focus += ((selected ? 1.f : 0.f) - focus) * std::clamp(18 * dt, 0.f, 1.f);
   }
 
   void Render(const Theme::Canvas &ui, bool selected) const;

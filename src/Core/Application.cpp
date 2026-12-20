@@ -68,9 +68,8 @@ bool Application::Initialize() {
       SDL_Log("Audio unavailable, continuing without sound");
     }
 
-    m_highScoreManager =
-        std::make_unique<HighScoreManager>(Paths::HighScores());
-    m_highScoreManager->Load();
+    profile.Load(Paths::HighScores().parent_path());
+    ApplySettings();
 
     m_inputManager = std::make_unique<InputManager>();
 
@@ -205,11 +204,16 @@ void Application::Update() {
       m_exitPromptAnimTimer -= static_cast<float>(m_deltaTime) * 4.0f;
       m_exitPromptAnimTimer = std::max(0.0f, m_exitPromptAnimTimer);
     }
-  } else {
+  } else if (m_focused) {
     m_gameStateManager->HandleInput();
-    m_gameStateManager->Update(static_cast<float>(m_deltaTime));
   }
 
+  // Suppress play while inactive, but keep exchanging paused match frames.
+  if (!m_focused || m_isExitPromptActive) {
+    if (auto *state = m_gameStateManager->GetCurrentState())
+      state->FocusLost();
+  }
+  m_gameStateManager->Update(static_cast<float>(m_deltaTime));
   ResetInputFrameState();
 }
 
@@ -263,19 +267,17 @@ void Application::HandleExitPromptInput() {
 void Application::ToggleExitPrompt() {
   m_isExitPromptActive = !m_isExitPromptActive;
   if (m_isExitPromptActive) {
-    m_exitPromptAnimTimer = 1.0f;
+    m_exitPromptAnimTimer = Theme::ReducedMotion ? 0.f : 1.f;
     m_selectedExitButton = 0;
   }
 }
 
 void Application::Shutdown() {
-  // Save high scores before shutdown
-  if (m_highScoreManager) {
-    m_highScoreManager->Save();
-  }
-
   m_gameStateManager.reset();
-  m_highScoreManager.reset();
+  for (auto &scores : m_scores)
+    if (scores)
+      scores->Save();
+  m_inputManager.reset();
   m_audioManager.reset();
   m_textRenderer.reset();
   m_renderer.reset();
@@ -304,20 +306,46 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
   }
 
   switch (event.type) {
+  case SDL_EVENT_TEXT_INPUT:
+    if (!m_isExitPromptActive)
+      if (auto *state = m_gameStateManager->GetCurrentState())
+        state->TextInput(event.text.text);
+    break;
+  case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    m_focused = true;
+    break;
+  case SDL_EVENT_WINDOW_FOCUS_LOST:
+    m_focused = false;
+    [[fallthrough]];
+  case SDL_EVENT_WINDOW_MINIMIZED:
   case SDL_EVENT_QUIT:
-    if (!m_isExitPromptActive) {
+    if (auto *state = m_gameStateManager->GetCurrentState())
+      state->FocusLost();
+    if (event.type == SDL_EVENT_QUIT && !m_isExitPromptActive)
       ToggleExitPrompt();
-    }
     break;
 
   case SDL_EVENT_KEY_DOWN:
-    // Handle ESC key
-    if (event.key.scancode == SDL_SCANCODE_ESCAPE && event.key.repeat == 0) {
-      if (!m_isExitPromptActive && m_gameStateManager->HasPreviousState()) {
-        m_gameStateManager->PopState();
-      } else {
+    if (event.key.repeat)
+      break;
+    if (event.key.scancode == SDL_SCANCODE_F11) {
+      profile.settings.fullscreen = !profile.settings.fullscreen;
+      ApplySettings();
+      profile.Save();
+    }
+    if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
+      if (m_isExitPromptActive)
         ToggleExitPrompt();
+      else {
+        auto *state = m_gameStateManager->GetCurrentState();
+        if (!state || !state->Back()) {
+          if (m_gameStateManager->HasPreviousState())
+            m_gameStateManager->PopState();
+          else
+            ToggleExitPrompt();
+        }
       }
+      m_inputManager->ResetFrameState();
     }
     break;
 
@@ -359,4 +387,47 @@ void Application::ResetInputFrameState() {
   if (m_inputManager) {
     m_inputManager->ResetFrameState();
   }
+}
+
+HighScoreManager *Application::GetHighScoreManager(GameMode mode,
+                                                   uint32_t seed) {
+  const size_t index = static_cast<size_t>(mode);
+  auto &scores = m_scores.at(index);
+  if (mode == GameMode::Daily) {
+    if (!seed)
+      seed = DailySeed();
+    if (m_dailySeed != seed) {
+      if (scores)
+        scores->Save();
+      scores.reset();
+      m_dailySeed = seed;
+    }
+  }
+  if (!scores) {
+    auto path = Paths::HighScores();
+    if (!path.empty()) {
+      if (mode == GameMode::Daily)
+        path.replace_filename("daily-" + std::to_string(seed) + ".txt");
+      else if (mode != GameMode::Marathon)
+        path.replace_filename(std::string(ModeName(mode)) + ".txt");
+    }
+    scores = std::make_unique<HighScoreManager>(path, mode == GameMode::Sprint);
+    scores->Load();
+  }
+  return scores.get();
+}
+
+void Application::ApplySettings() {
+  auto &s = profile.settings;
+  m_audioManager->SetMasterVolume(s.master * .1f);
+  m_audioManager->SetMusicVolume(s.music * .1f);
+  m_audioManager->SetSfxVolume(s.effects * .1f);
+  if (s.vsync != m_vsyncEnabled)
+    SetVSync(s.vsync);
+  bool fullscreen = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) != 0;
+  if (fullscreen != s.fullscreen &&
+      !SDL_SetWindowFullscreen(m_window, s.fullscreen))
+    s.fullscreen = fullscreen;
+  Theme::ReducedMotion = s.reducedMotion;
+  TetrisCell::palette = s.palette;
 }

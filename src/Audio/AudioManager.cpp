@@ -130,6 +130,7 @@ void AudioManager::Play(SFX_ID id) {
   if (!m_isInitialized || !m_sfx.contains(id)) {
     return;
   }
+  ma_sound_set_pitch(m_sfx[id].get(), 1.f);
   ma_sound_seek_to_pcm_frame(m_sfx[id].get(), 0);
   ma_sound_start(m_sfx[id].get());
 }
@@ -146,10 +147,6 @@ void AudioManager::PlayWithPitch(SFX_ID id, float pitch) {
   ma_sound_set_pitch(sound, clampedPitch);
   ma_sound_seek_to_pcm_frame(sound, 0);
   ma_sound_start(sound);
-
-  // Reset pitch to normal after playing
-  // (will be set again next time if needed)
-  ma_sound_set_pitch(sound, 1.0f);
 }
 
 void AudioManager::Play(Music_ID id, bool loop) {

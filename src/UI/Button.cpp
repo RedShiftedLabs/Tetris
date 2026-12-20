@@ -4,8 +4,8 @@ void Button::Render(const Theme::Canvas &ui, bool selected) const {
   using namespace Theme;
   const float s = size.y / 64;
   const float radius = std::round(11 * s);
-  const auto pos =
-      glm::round(center - size * .5f + glm::vec2(0, 2 * focus * s));
+  const auto pos = glm::round(center - size * .5f +
+                              glm::vec2(0, ReducedMotion ? 0 : 2 * focus * s));
   const auto bounds = glm::round(size);
   const auto mid = pos + bounds * .5f;
   const bool compact = size.x < size.y * 3.6f;

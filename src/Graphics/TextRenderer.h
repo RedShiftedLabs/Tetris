@@ -16,7 +16,7 @@ class Shader;
 struct Character {
   glm::ivec2 Size{0, 0};
   glm::ivec2 Bearing{0, 0};
-  GLuint Advance = 0;
+  float Advance = 0;
   glm::vec4 AtlasCoords{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
@@ -74,13 +74,8 @@ private:
 
   void Shutdown();
   static std::pair<uint32_t, uint32_t> GetCharacterRange(FontType type);
-  static void UpdateAtlasLayout(int glyphWidth, int glyphHeight, int atlasWidth,
-                                int &currentX, int &currentY,
-                                int &maxRowHeight);
-  int CalculateAtlasHeight(FT_Library ft, int atlasWidth);
-  void CreateAtlasTexture(int atlasWidth, int atlasHeight);
-  void PopulateAtlasData(FT_Library ft, int atlasWidth, float invAtlasWidth,
-                         float invAtlasHeight);
+  bool BuildAtlasAtScale(FT_Library ft, int width, int maxHeight,
+                         unsigned scale);
   static uint32_t DecodeUTF8(std::string::const_iterator &it,
                              const std::string::const_iterator &end);
   static void CheckGLError(const std::string &operation);

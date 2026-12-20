@@ -1,6 +1,7 @@
 #include "GameStateManager.h"
 #include "Application.h"
 #include "Renderer.h"
+#include "Theme.h"
 
 GameStateManager::GameStateManager(Application *app) : m_app(app) {}
 
@@ -42,6 +43,13 @@ void GameStateManager::HandleInput() {
 }
 
 void GameStateManager::Update(float deltaTime) {
+  if (m_isTransitioning && Theme::ReducedMotion) {
+    if (m_isFadingOut) {
+      PopState();
+      PushState(std::move(m_pendingState));
+    }
+    m_isTransitioning = false;
+  }
   // Handle transition animation
   if (m_isTransitioning) {
     if (m_isFadingOut) {

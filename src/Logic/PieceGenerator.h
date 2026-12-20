@@ -1,20 +1,16 @@
-// PieceGenerator.h
 #pragma once
 #include "Tetromino.h"
-#include <queue>
+#include <deque>
 #include <random>
 
 class PieceGenerator {
 public:
-  PieceGenerator();
-
+  explicit PieceGenerator(uint32_t seed = std::random_device{}());
   TetrominoType getNext();
-  TetrominoType peek(int ahead = 0) const;
+  TetrominoType peek(size_t ahead = 0) const { return m_bag.at(ahead); }
 
 private:
-  std::queue<TetrominoType> m_bag;
+  std::deque<TetrominoType> m_bag;
   std::mt19937 m_rng;
-
   void fillBag();
-  static const std::array<TetrominoType, 7> ALL_PIECES;
 };

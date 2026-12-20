@@ -1,29 +1,72 @@
 # Tetris
 
-A desktop puzzle game for Windows, macOS, and Linux. Clear lines, hold a piece for later, and use the ghost piece to line up your next drop. Each set of seven pieces arrives in a shuffled order. Every ten cleared lines increases the level and drop speed.
+A desktop falling-block game for Windows, macOS, and Linux. Each bag contains all seven pieces in a shuffled order. Plan ahead with a five-piece preview, a landing ghost, and one hold per placement.
 
 <p align="center">
-  <img src="docs/screenshots/menu.png" alt="Main menu with Play, Settings and Quit" width="48%">
-  <img src="docs/screenshots/game.png" alt="Game board with score, next piece, hold and controls" width="48%">
+  <img src="docs/screenshots/menu.png" alt="Play, Records, Settings and Quit on the main menu" width="48%">
+  <img src="docs/screenshots/game.png" alt="Marathon board with the score, hold slot, five upcoming pieces and current controls" width="48%">
 </p>
 
-The SDL3 version adds gamepad input, a [portrait layout](docs/screenshots/portrait.png) for narrow windows, and a local top-ten leaderboard. [Settings](docs/screenshots/settings.png) lets you adjust master volume, music, sound effects, and VSync.
+## Choose a mode
+
+| Mode | Goal |
+| --- | --- |
+| Marathon | Keep playing as gravity speeds up every ten lines. |
+| Sprint | Clear 40 lines as fast as possible. Only completed runs set a time. |
+| Ultra | Score as many points as possible in two minutes. Topping out ends the run early. |
+| Zen | Play without gravity or automatic locking. Use hard drop to place each piece. |
+| Daily Challenge | Play Marathon with the same sequence as everyone else for the current UTC date. The sequence resets at midnight UTC. |
+| Local Versus | Race on two boards using one keyboard or two controllers. |
+| Online Versus | Host or join a two-player race over a direct IPv4 connection. |
+
+**Records** shows the local top ten for each solo mode, lifetime statistics and eight achievements. Use left and right to switch leaderboards. Sprint ranks the lowest times first. Each Daily Challenge has a separate board.
 
 ## Controls
 
-| Action | Keyboard | Gamepad |
-| --- | --- | --- |
-| Move left or right | ← / → or A / D | D-pad left / right |
-| Rotate clockwise | ↑ or W | Bottom or right face button |
-| Soft drop | ↓ or S | D-pad down |
-| Hard drop | Space | D-pad up |
-| Hold or swap | C | Left or top face button |
-| Pause or resume | P | Start |
-| Restart during play | R | Back / Select |
-| Navigate menus | Arrows or WASD | D-pad |
-| Select | Enter or Space | Bottom face button |
+| Action | Solo, online or local P1 | Local P2 | Gamepad |
+| --- | --- | --- | --- |
+| Move left / right | A / D | ← / → | D-pad left / right |
+| Soft drop | S | ↓ | D-pad down |
+| Rotate clockwise | W | ↑ | South face button |
+| Rotate counterclockwise | Z | K | East face button |
+| Hard drop | Space | Enter | D-pad up |
+| Hold or swap | C | Right Shift | West face button |
+| Pause or resume | P | O | Start |
+| Restart | R | I | Back / Select |
 
-You can also click menu items, volume meters, and the in-game pause and settings buttons. Press Esc to leave settings or toggle the quit prompt.
+With the default solo and online bindings, the arrow keys also work for movement and clockwise rotation. The north face button also holds a piece. In local matches each player has a separate layout.
+
+Navigate menus with the arrow keys, WASD or the D-pad. Select with Enter, Space, the south button or a click. Esc goes back, pauses or resumes a game, or opens the quit prompt on the main menu. Switching away from the game pauses play.
+
+### Settings and accessibility
+
+Open [Settings](docs/screenshots/settings.png) from the main menu or while paused in a solo game. Adjust audio, VSync, fullscreen, reduced motion, block colors, movement delay and repeat interval. Press **F11** to switch fullscreen at any time. Narrow windows use a [portrait layout](docs/screenshots/portrait.png).
+
+Select **P1 controls** or **P2 controls**, choose an action, then press a key or a button on that player's controller. Assigning an occupied key swaps the two actions. Esc cancels capture. The first repeat defaults to 150 ms after a press, then every 50 ms.
+
+### Placement and scoring
+
+A grounded piece locks after 500 ms. Moving or rotating on the ground can reset this timer up to 15 times. Hard drop locks immediately. Hold becomes available again after placement. During the 300 ms line clear, the board collapses before the next piece spawns.
+
+- Soft drop earns one point per row and hard drop earns two.
+- Clearing one, two, three or four lines earns 100, 300, 500 or 800 base points.
+- A T-spin requires a final rotation with at least three occupied corners around the pivot. It earns 400, 800, 1,200 or 1,600 points for zero through three lines.
+- Back-to-back four-line clears and T-spin line clears multiply the base award by 1.5. Each consecutive placement that clears lines raises the combo multiplier by 0.25, up to 3×.
+- A perfect clear adds 2,000 points. The current level multiplies the clear and spin awards, including bonuses. Drop points stay flat.
+
+## Versus
+
+Both boards start with the same sequence. Clear 40 lines first or stay alive when the other player tops out. A tie on the same simulation tick is a draw. Either player can pause. The online host controls restarts. Local matches count player one's results toward the saved profile.
+
+<p align="center">
+  <img src="docs/screenshots/versus.png" alt="Two boards in a local race to clear 40 lines" width="68%">
+</p>
+
+1. Both players open **Play → Online Versus** using the same build.
+2. One player selects **Host match** and shares their reachable IPv4 address with the other player.
+3. The other selects **Join by IP**, enters or pastes that address and chooses **Connect**. The default address, `127.0.0.1`, is for two instances on one computer.
+
+The host listens for one peer on TCP port `47832`. Use a trusted LAN or private network where the host is reachable. The game exchanges inputs directly and provides no matchmaking, relay, encryption or peer authentication. A lost connection ends the match.
 
 ## Build and run
 
@@ -76,13 +119,13 @@ ctest --test-dir build -C Release --output-on-failure
 cmake --install build --config Release --prefix out
 ```
 
-The tests check high-score persistence and render a frame of the menu from outside the executable directory. Use `-LE display` with CTest to skip the rendering test on a headless machine.
+The tests cover scoring, hold and lock timing, piece sequences, game modes, profile and leaderboard storage, two virtual gamepads and a loopback network match. The startup test renders the main menu from outside the executable directory. Use `-LE display` with CTest to skip the rendering test on a headless machine.
 
 Installation places the executable and its `data/` directory together in `out/bin/`. Keep them together when moving the game. For a build with the pinned SDL3 and FreeType sources on any platform, add `-DTETRIS_USE_SYSTEM_LIBS=OFF` to the configure command.
 
-## High scores
+## Saves
 
-The game saves `highscores.txt` in your account's application data folder. Cleaning the build directory leaves your scores intact.
+Marathon keeps the original `highscores.txt`. Sprint, Ultra, Zen and Daily Challenge store their records in `Sprint.txt`, `Ultra.txt`, `Zen.txt` and `daily-YYYYMMDD.txt`. The game saves settings, controls and statistics in `profile.txt`. Cleaning the build directory leaves these files intact.
 
 | Platform | Save directory |
 | --- | --- |

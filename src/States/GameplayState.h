@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Controls.h"
 #include "GamePhase.h"
 #include "GameState.h"
 #include "Graphics/ParticleSystem.h"
@@ -10,6 +11,9 @@
 
 class GameplayState : public GameState {
 public:
+  explicit GameplayState(GameMode mode = GameMode::Marathon) : m_mode(mode) {}
+  bool Back() override;
+  void FocusLost() override { PauseGame(); }
   void OnEnter(Application *app) override;
   void OnExit() override;
   void HandleInput(Application *app) override;
@@ -34,11 +38,11 @@ private:
   std::vector<Button> m_hudButtons;
   int m_selectedHudButton = -1; // -1 for no selection
 
-  double m_horizontalMoveTimer = 0.0;
-  double m_verticalMoveTimer = 0.0;
-  double m_moveRepeatDelay = 0.15;
-  double m_moveRepeatRate = 0.05;
-
+  GameMode m_mode;
+  GamePhase m_beforePause = GamePhase::Playing;
+  PlayerInput m_player;
+  Controls m_controls;
+  HighScoreManager *Scores() const;
   float m_screenShakeTimer = 0.0f;
   float m_screenShakeIntensity = 0.0f;
 
@@ -63,7 +67,6 @@ private:
   void PauseGame();
   void ResumeGame();
 
-  void HandlePlayingInput(Application *app);
   static void HandleMenuInput(Application *app, std::vector<Button> &buttons,
                               int &selectedButton);
   void HandleHudInput(Application *app);
@@ -81,12 +84,11 @@ private:
   void EmitLineClearParticles(const PlaceResult &result);
   void EmitHardDropParticles(const Tetromino &piece);
 
-  void ProcessSustainedInput(Application *app, float deltaTime);
   void UpdateScreenShake(float deltaTime);
 
   // Update Helpers
   void UpdatePlayingPhase(Application *app, float deltaTime);
   void UpdateGetReadyPhase(Application *app, float deltaTime);
   void UpdateFloatingTexts(float deltaTime);
-  void CheckAndHandleHighScore(int finalScore, Application *app);
+  void CheckAndHandleHighScore(int finalScore);
 };

@@ -16,9 +16,8 @@
 
 void GameplayState::OnEnter(Application *app) {
   m_app = app;
-  m_tetrisGame = std::make_unique<TetrisGame>(app);
+
   m_ui = std::make_unique<UI>();
-  m_particleSystem = std::make_unique<ParticleSystem>();
 
   ResetGame();
 
@@ -34,95 +33,33 @@ void GameplayState::OnExit() {
   }
 }
 
+HighScoreManager *GameplayState::Scores() const {
+  return m_app->GetHighScoreManager(m_mode, m_tetrisGame->Seed());
+}
+bool GameplayState::Back() {
+  if (m_currentPhase == GamePhase::Paused)
+    ResumeGame();
+  else if (m_currentPhase == GamePhase::GameOver)
+    MainMenu();
+  else
+    PauseGame();
+  return true;
+}
 void GameplayState::HandleInput(Application *app) {
-  switch (m_currentPhase) {
-  case GamePhase::Playing:
+  auto controls =
+      Controls::Read(*app->GetInputManager(), app->profile.settings);
+  if (m_currentPhase == GamePhase::GameOver) {
+    HandleMenuInput(app, m_gameOverButtons, m_selectedGameOverButton);
+  } else if (controls.Pressed(Action::Pause))
+    Back();
+  else if (m_currentPhase == GamePhase::Paused) {
+    HandleMenuInput(app, m_pauseButtons, m_selectedPauseButton);
+  } else if (controls.Pressed(Action::Restart))
+    ResetGame();
+  else if (m_currentPhase == GamePhase::Playing) {
     HandleHudInput(app);
     if (m_currentPhase == GamePhase::Playing)
-      HandlePlayingInput(app);
-    break;
-  case GamePhase::Paused:
-    if (app->GetInputManager()->IsKeyJustPressed(Keys::P) ||
-        app->GetInputManager()->IsGamepadButtonJustPressed(
-            SDL_GAMEPAD_BUTTON_START)) {
-      ResumeGame();
-      return;
-    }
-    HandleMenuInput(app, m_pauseButtons, m_selectedPauseButton);
-    break;
-  case GamePhase::GameOver:
-    HandleMenuInput(app, m_gameOverButtons, m_selectedGameOverButton);
-    break;
-  case GamePhase::GetReady:
-    // No input during get ready
-    break;
-  }
-}
-
-void GameplayState::HandlePlayingInput(Application *app) {
-  // Pause
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::P) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_START)) {
-    PauseGame();
-    return;
-  }
-  // Reset
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::R) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_BACK)) {
-    ResetGame();
-    return;
-  }
-
-  // Move Left
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::A) ||
-      app->GetInputManager()->IsKeyJustPressed(Keys::LEFT) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_DPAD_LEFT)) {
-    m_tetrisGame->MoveLeft();
-    m_horizontalMoveTimer = m_moveRepeatDelay;
-  }
-  // Move Right
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::D) ||
-      app->GetInputManager()->IsKeyJustPressed(Keys::RIGHT) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) {
-    m_tetrisGame->MoveRight();
-    m_horizontalMoveTimer = m_moveRepeatDelay;
-  }
-  // Soft Drop
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::S) ||
-      app->GetInputManager()->IsKeyJustPressed(Keys::DOWN) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_DPAD_DOWN)) {
-    TriggerTetrisEffect(m_tetrisGame->MoveDown());
-    m_verticalMoveTimer = m_moveRepeatDelay;
-  }
-  // Rotate (Up, W or gamepad south/east)
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::W) ||
-      app->GetInputManager()->IsKeyJustPressed(Keys::UP) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_SOUTH) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_EAST)) {
-    m_tetrisGame->Rotate();
-  }
-  // Hard Drop (Space or Up on D-Pad)
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::SPACE) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_DPAD_UP)) {
-    Tetromino ghost = m_tetrisGame->GetGhostPiece();
-    EmitHardDropParticles(ghost);
-    TriggerTetrisEffect(m_tetrisGame->Drop());
-  }
-  // Hold Piece (C or West/North)
-  if (app->GetInputManager()->IsKeyJustPressed(Keys::C) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_WEST) ||
-      app->GetInputManager()->IsGamepadButtonJustPressed(
-          SDL_GAMEPAD_BUTTON_NORTH)) {
-    m_tetrisGame->HoldPiece();
+      m_controls = controls;
   }
 }
 
@@ -183,7 +120,7 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   glm::mat4 gameProjection =
       glm::ortho(0.0f, fbSize.x, fbSize.y, 0.0f, -1.0f, 1.0f);
 
-  if (m_screenShakeTimer > 0.0f) {
+  if (!Theme::ReducedMotion && m_screenShakeTimer > 0.0f) {
     float xOffset =
         Random::Float(-m_screenShakeIntensity, m_screenShakeIntensity);
     float yOffset =
@@ -199,29 +136,37 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   ui.Background(fbSize);
   m_ui->RenderBoard({*renderer, ui.fonts, gameProjection});
   m_tetrisGame->GetGrid().RenderStaticGrid(Alpha(Edge, .65f));
-  m_tetrisGame->Render(renderer);
-  m_particleSystem->Render(renderer);
+  m_tetrisGame->Render(renderer, ReducedMotion);
+  if (!ReducedMotion)
+    m_particleSystem->Render(renderer);
   renderer->EndFrame();
 
   renderer->BeginFrame(ui.projection);
-  const auto &scores = app->GetHighScoreManager()->GetScores();
-  m_ui->Render(ui, *m_tetrisGame, scores.empty() ? 0 : scores.front().score);
+  const auto &scores = Scores()->GetScores();
+  m_ui->Render(ui, *m_tetrisGame, scores.empty() ? 0 : scores.front().score,
+               app->profile.settings.players[0]);
   DrawButtons(ui, m_hudButtons, m_selectedHudButton);
   const float s = m_ui->Scale();
   const auto center = m_ui->BoardCenter();
   const int combo = m_tetrisGame->GetComboCount();
   if (combo > 1) {
-    ui.Label("Combo x" + std::to_string(combo), center + glm::vec2(0, 375 * s),
-             14 * s * m_comboDisplayScale, combo >= 4 ? Pink : Lime);
+    auto multiplier = std::to_string(m_tetrisGame->ComboPercent());
+    multiplier.insert(1, ".");
+    ui.Label(std::to_string(combo) + " combo   " + multiplier + "x",
+             center + glm::vec2(0, 375 * s),
+             13 * s * (ReducedMotion ? 1 : m_comboDisplayScale),
+             combo >= 4 ? Pink : Lime, "Title", 324 * s);
   }
-  for (const auto &floating : m_floatingTexts) {
-    const auto point =
-        glm::vec2(floating.position.x, fbSize.y - floating.position.y);
-    ui.Label(floating.text, point - glm::vec2(0, 3 * s), 24 * s,
-             Alpha(Ink, floating.alpha), "Title", 330 * s);
-    ui.Label(floating.text, point, 24 * s,
-             Alpha(combo > 1 ? Pink : Lime, floating.alpha), "Title", 330 * s);
-  }
+  if (!ReducedMotion)
+    for (const auto &floating : m_floatingTexts) {
+      const auto point =
+          glm::vec2(floating.position.x, fbSize.y - floating.position.y);
+      ui.Label(floating.text, point - glm::vec2(0, 3 * s), 24 * s,
+               Alpha(Ink, floating.alpha), "Title", 330 * s);
+      ui.Label(floating.text, point, 24 * s,
+               Alpha(combo > 1 ? Pink : Lime, floating.alpha), "Title",
+               330 * s);
+    }
 
   switch (m_currentPhase) {
   case GamePhase::GetReady: {
@@ -229,7 +174,8 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
     const glm::vec4 colors[]{Lime, Pink, Tint(Blue, .42f), Tint(Cherry, .24f)};
     const float beat =
         count ? m_getReadyTimer - .5f - (count - 1) : 2 * m_getReadyTimer;
-    const float height = (78 + 26 * std::pow(beat, 5.f)) * s;
+    const float height =
+        (78 + (ReducedMotion ? 0 : 26 * std::pow(beat, 5.f))) * s;
     const auto text = count > 0 ? std::to_string(count) : "GO!";
     ui.Label(text, center - glm::vec2(0, 7 * s), height, Ink);
     ui.Label(text, center, height, colors[count]);
@@ -247,46 +193,8 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   renderer->EndFrame();
 }
 
-void GameplayState::ProcessSustainedInput(Application *app, float deltaTime) {
-  auto *input = app->GetInputManager();
-  bool leftPressed =
-      input->IsKeyPressed(Keys::A) || input->IsKeyPressed(Keys::LEFT);
-  bool rightPressed =
-      input->IsKeyPressed(Keys::D) || input->IsKeyPressed(Keys::RIGHT);
-  bool softDropPressed =
-      input->IsKeyPressed(Keys::S) || input->IsKeyPressed(Keys::DOWN);
-
-  if (!leftPressed && !rightPressed) {
-    m_horizontalMoveTimer = 0.0;
-  }
-  if (!softDropPressed) {
-    m_verticalMoveTimer = 0.0;
-  }
-
-  if (m_horizontalMoveTimer > 0) {
-    m_horizontalMoveTimer -= deltaTime;
-    if (m_horizontalMoveTimer <= 0) {
-      if (leftPressed && !rightPressed) {
-        m_tetrisGame->MoveLeft();
-        m_horizontalMoveTimer = m_moveRepeatRate;
-      } else if (rightPressed && !leftPressed) {
-        m_tetrisGame->MoveRight();
-        m_horizontalMoveTimer = m_moveRepeatRate;
-      }
-    }
-  }
-
-  if (softDropPressed && m_verticalMoveTimer > 0) {
-    m_verticalMoveTimer -= deltaTime;
-    if (m_verticalMoveTimer <= 0) {
-      TriggerTetrisEffect(m_tetrisGame->MoveDown());
-      m_verticalMoveTimer = m_moveRepeatRate;
-    }
-  }
-}
-
 void GameplayState::UpdateScreenShake(float deltaTime) {
-  if (m_screenShakeTimer > 0.0f) {
+  if (!Theme::ReducedMotion && m_screenShakeTimer > 0.0f) {
     m_screenShakeTimer -= deltaTime;
     m_screenShakeIntensity =
         std::max(0.0f, 10.0f * (m_screenShakeTimer / 0.3f));
@@ -323,7 +231,7 @@ void GameplayState::EmitHardDropParticles(const Tetromino &piece) {
       p.velocity = {std::cos(angle) * speed,
                     (std::sin(angle) * speed) - 100.0f}; // Bias upwards
 
-      p.color = TetrisCell::GetColor(piece.GetColor());
+      p.color = TetrisCell::PieceColor(piece.GetColor());
       p.life = Random::Float(0.15f, 0.32f);
       p.size = Random::Float(3.0f, 6.0f);
 
@@ -337,16 +245,22 @@ void GameplayState::EmitHardDropParticles(const Tetromino &piece) {
 
 void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
   if (result.linesCleared == 0) {
+    if (result.tSpin && !Theme::ReducedMotion) {
+      auto center = m_ui->BoardCenter();
+      center.y = m_app->GetFramebufferDimensions().y - center.y;
+      m_floatingTexts.push_back(
+          {center, "T-SPIN +" + std::to_string(result.points), 1.5f, 1.f});
+    }
     return;
   }
-  EmitLineClearParticles(result);
+  if (!Theme::ReducedMotion)
+    EmitLineClearParticles(result);
 
   // Spawn floating score text with combo awareness
-  if (result.linesCleared > 0 && m_tetrisGame) {
+  if (!Theme::ReducedMotion && result.linesCleared > 0) {
     const auto &cell = m_tetrisGame->GetCell();
     const float cellSize = cell.GetSize();
     const glm::vec2 gridOffset = cell.GetGridOffsets();
-    int comboCount = m_tetrisGame->GetComboCount();
 
     // Calculate center position of cleared lines
     float avgLineY = 0.0f;
@@ -359,13 +273,14 @@ void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
     ft.position = {gridOffset.x + ((Grid::WIDTH * cellSize) / 2.0f), avgLineY};
     ft.text = "+" + std::to_string(result.points);
 
-    // Add combo text if combo > 1
-    if (comboCount > 1) {
-      ft.text += " x" + std::to_string(comboCount) + " COMBO!";
-    } else if (result.linesCleared >= 4) {
+    if (result.perfect)
+      ft.text += " PERFECT!";
+    else if (result.tSpin)
+      ft.text += " T-SPIN!";
+    else if (result.linesCleared == 4)
       ft.text += " TETRIS!";
-    }
-
+    if (result.backToBack)
+      ft.text += " B2B";
     ft.lifeTime = 1.5f;
     ft.alpha = 1.0f;
     m_floatingTexts.push_back(ft);
@@ -417,7 +332,7 @@ void GameplayState::EmitLineClearParticles(const PlaceResult &result) {
       props.position = {screenX, screenY};
       props.velocity = {Random::Float(-40.0f, 40.0f),
                         Random::Float(-80.0f, -20.0f)};
-      props.color = TetrisCell::GetColor(static_cast<TetrisCell::Color>(
+      props.color = TetrisCell::PieceColor(static_cast<TetrisCell::Color>(
           i % static_cast<int>(TetrisCell::Color::Count)));
       props.size = Random::Float(2.0f, 5.0f);
       props.life = Random::Float(0.5f, 1.2f);
@@ -436,7 +351,14 @@ void GameplayState::OnResize(int newWidth, int newHeight) {
 }
 
 void GameplayState::ResetGame() {
-  m_tetrisGame->Reset();
+  if (m_tetrisGame)
+    m_tetrisGame->Reset();
+  else
+    m_tetrisGame =
+        std::make_unique<TetrisGame>(m_mode, m_app->GetAudioManager());
+  m_particleSystem = std::make_unique<ParticleSystem>();
+  m_controls = {};
+  m_player = {};
   m_ui->Reset();
   m_floatingTexts.clear();
   m_screenShakeTimer = m_screenShakeIntensity = 0;
@@ -453,7 +375,11 @@ void GameplayState::ResetGame() {
 }
 
 void GameplayState::PauseGame() {
-  if (m_currentPhase == GamePhase::Playing) {
+  if (m_currentPhase == GamePhase::Playing ||
+      m_currentPhase == GamePhase::GetReady) {
+    m_controls = {};
+    m_player = {};
+    m_beforePause = m_currentPhase;
     m_currentPhase = GamePhase::Paused;
     m_selectedHudButton = -1;
     m_selectedPauseButton = 0;
@@ -463,7 +389,7 @@ void GameplayState::PauseGame() {
 
 void GameplayState::ResumeGame() {
   if (m_currentPhase == GamePhase::Paused) {
-    m_currentPhase = GamePhase::Playing;
+    m_currentPhase = m_beforePause;
     m_app->GetAudioManager()->Play(SFX_ID::Resume);
   }
 }
@@ -526,10 +452,9 @@ struct ResultsLayout {
   float scale;
   float height;
   glm::vec2 center;
-  explicit ResultsLayout(Application *app) {
+  ResultsLayout(Application *app, size_t count) {
     const auto screen = app->GetFramebufferDimensions();
-    auto count =
-        std::min<size_t>(10, app->GetHighScoreManager()->GetScores().size());
+
     height = 334 + count * 29;
     scale = Theme::Fit(screen, 514, 690);
     center = screen * .5f;
@@ -541,7 +466,7 @@ struct ResultsLayout {
 } // namespace
 
 void GameplayState::SetupGameOverUI() {
-  const ResultsLayout layout(m_app);
+  const ResultsLayout layout(m_app, Scores()->GetScores().size());
   const auto size = glm::vec2(182, 54) * layout.scale;
   float y = layout.height - 62;
   m_gameOverButtons.clear();
@@ -559,18 +484,24 @@ void GameplayState::SetupGameOverUI() {
 
 void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
   using namespace Theme;
-  const ResultsLayout layout(m_app);
+  const ResultsLayout layout(m_app, Scores()->GetScores().size());
   const float s = layout.scale;
   ui.Dialog(m_app->GetFramebufferDimensions(),
             glm::vec2(456, layout.height) * s, s);
-  ui.Label("Game over", layout.At(0, 52), 38 * s, Tint(Cherry, .32f));
-  ui.Label("Final score", layout.At(0, 101), 13 * s, Muted, "Heading");
-  ui.Label(PaddedNumber(m_tetrisGame->GetScore(), 6), layout.At(0, 139),
-           30 * s, Paper, "Title", 372 * s);
+  bool sprint = m_mode == GameMode::Sprint;
+  bool complete = m_tetrisGame->Completed();
+  ui.Label(complete ? (sprint ? "Finished!" : "Time up") : "Game over",
+           layout.At(0, 52), 38 * s, complete ? Lime : Tint(Cherry, .32f));
+  ui.Label(sprint ? (complete ? "Finish time" : "Incomplete") : "Final score",
+           layout.At(0, 101), 13 * s, Muted, "Heading");
+  ui.Label(sprint ? FormatTime(m_tetrisGame->ElapsedMs())
+                  : PaddedNumber(m_tetrisGame->GetScore(), 6),
+           layout.At(0, 139), 30 * s, Paper, "Title", 372 * s);
   ui.Rect(layout.At(0, 176), glm::vec2(380, 2) * s, Edge);
   ui.Icon(ICON_FA_TROPHY, layout.At(-178, 201), 19 * s, Pink);
-  ui.Label("High scores", layout.At(-154, 201), 14 * s, Pink, "Title", 0, 0);
-  const auto &scores = m_app->GetHighScoreManager()->GetScores();
+  ui.Label(std::string(ModeName(m_mode)) + " records", layout.At(-154, 201),
+           14 * s, Pink, "Title", 0, 0);
+  const auto &scores = Scores()->GetScores();
   for (size_t i = 0; i < std::min<size_t>(scores.size(), 10); ++i) {
     bool current = m_isNewHighScore && int(i + 1) == m_highScorePosition;
     glm::vec4 color = current ? Lime : Paper;
@@ -579,8 +510,9 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
       ui.Rect(layout.At(0, y), glm::vec2(390, 27) * s, Alpha(Lime, .09f));
     ui.Label(PaddedNumber(int(i + 1), 2), layout.At(-182, y), 13 * s,
              current ? Lime : Muted, "Default", 0, 0);
-    ui.Label(PaddedNumber(scores[i].score, 6), layout.At(-111, y), 13 * s,
-             color, "Default", 135 * s, 0);
+    ui.Label(sprint ? FormatTime(scores[i].score)
+                    : PaddedNumber(scores[i].score, 6),
+             layout.At(-111, y), 13 * s, color, "Default", 135 * s, 0);
     ui.Label(scores[i].date, layout.At(180, y), 12 * s, current ? Lime : Muted,
              "Default", 130 * s, 1);
   }
@@ -608,7 +540,7 @@ void GameplayState::UpdateGetReadyPhase(Application *app, float deltaTime) {
   // Play sound on number change
   if (m_getReadyTimer > 0.5f &&
       static_cast<int>(ceil(m_getReadyTimer - 0.5f)) !=
-          static_cast<int>(ceil(m_getReadyTimer - 0.5f - deltaTime))) {
+          static_cast<int>(ceil(m_getReadyTimer - 0.5f + deltaTime))) {
     app->GetAudioManager()->Play(SFX_ID::Countdown);
   }
   // Transition to Playing phase when timer is up
@@ -629,26 +561,36 @@ void GameplayState::UpdatePlayingPhase(Application *app, float deltaTime) {
   m_lastComboCount = currentCombo;
 
   // Smoothly return to normal scale
-  m_comboDisplayScale += (1.0f - m_comboDisplayScale) * 8.0f * deltaTime;
+  m_comboDisplayScale +=
+      (1.0f - m_comboDisplayScale) * std::min(1.f, 8.0f * deltaTime);
 
-  if (m_tetrisGame->IsGameOver()) {
+  auto &game = *m_tetrisGame;
+  const auto &s = app->profile.settings;
+  if (game.CanAct() && !Theme::ReducedMotion &&
+      m_controls.Pressed(Action::Drop) && !m_controls.Pressed(Action::Hold))
+    EmitHardDropParticles(game.GetGhostPiece());
+  TriggerTetrisEffect(
+      m_player.Apply(game, m_controls, deltaTime, s.delay, s.rate));
+  m_controls = {};
+  TriggerTetrisEffect(game.Update(deltaTime));
+  UpdateScreenShake(deltaTime);
+  if (game.IsGameOver()) {
     m_currentPhase = GamePhase::GameOver;
     app->GetAudioManager()->StopMusic();
     app->GetAudioManager()->Play(SFX_ID::GameOver);
 
     // Check for high score
-    int finalScore = m_tetrisGame->GetScore();
-    CheckAndHandleHighScore(finalScore, app);
+    app->profile.Finish(game);
+    if (m_mode != GameMode::Sprint || game.Completed())
+      CheckAndHandleHighScore(m_mode == GameMode::Sprint ? game.ElapsedMs()
+                                                         : game.GetScore());
     SetupGameOverUI();
     return;
   }
-  TriggerTetrisEffect(m_tetrisGame->Update(deltaTime));
-  ProcessSustainedInput(app, deltaTime);
-  UpdateScreenShake(deltaTime);
 }
 
-void GameplayState::CheckAndHandleHighScore(int finalScore, Application *app) {
-  auto *highScoreManager = app->GetHighScoreManager();
+void GameplayState::CheckAndHandleHighScore(int finalScore) {
+  auto *highScoreManager = Scores();
   if (highScoreManager != nullptr) {
     if (highScoreManager->IsHighScore(finalScore)) {
       highScoreManager->AddScore(finalScore);

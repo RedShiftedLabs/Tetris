@@ -26,7 +26,7 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --config Release --parallel 4
-      - name: Test score storage
+      - name: Test gameplay, saves, controllers and networking
         run: ctest --test-dir build -C Release -LE display --output-on-failure
       - name: Render the main menu with Mesa
         if: runner.os == 'Linux'

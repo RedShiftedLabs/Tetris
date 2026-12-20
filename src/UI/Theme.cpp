@@ -167,9 +167,11 @@ void Canvas::Logo(glm::vec2 center, float width) const {
 }
 
 void Canvas::Background(glm::vec2 screen, bool menu) const {
-  float time = static_cast<float>(SDL_GetTicks() % 3600000) / 1000.f;
+  float time = ReducedMotion
+                   ? 0.f
+                   : static_cast<float>(SDL_GetTicks() % 3600000) / 1000.f;
   renderer.DrawBackdrop(screen, Blue, Violet, time, menu);
-  if (!menu)
+  if (!menu || screen.x < screen.y * 1.04f)
     return;
 
   // Keep the middle clear for the action list, including in portrait windows.
@@ -184,9 +186,10 @@ void Canvas::Background(glm::vec2 screen, bool menu) const {
       {TetrominoType::O, .89f, .54f, 28, 13},
       {TetrominoType::Z, .136f, .181f, 27, -17},
       {TetrominoType::L, .894f, .186f, 35, -19},
-      {TetrominoType::J, .66f, .067f, 19, 8}};
+      {TetrominoType::J, .804f, .061f, 19, 8}};
   const float scale = Fit(screen, 805, 770);
   for (const auto &item : ornaments) {
+
     auto piece = Tetromino(item.type);
     glm::vec2 pivot(0);
     for (auto cell : piece.GetBlocks())
@@ -194,19 +197,10 @@ void Canvas::Background(glm::vec2 screen, bool menu) const {
     const float phase = time * .68f + item.y * 14;
     auto center = screen * glm::vec2(item.x, item.y);
     center.y += 5 * scale * std::sin(phase);
-    if (item.type == TetrominoType::L || item.type == TetrominoType::Z) {
-      // Leave room for the keyboard hints at the minimum window width.
-      if (std::abs(center.x - screen.x * .5f) <
-          154 * std::max(.84f, Fit(screen, 640, 760)) + 60 * scale) {
-        center.y =
-            std::min(center.y, screen.y * .5f - 273 * Fit(screen, 640, 760) -
-                                   52 * scale - 12);
-      }
-    }
     auto basis = glm::translate(glm::mat4(1), glm::vec3(center, 0));
     basis = glm::rotate(basis, glm::radians(item.angle + 2 * std::cos(phase)),
                         {0, 0, 1});
-    const auto color = TetrisCell::GetColor(piece.GetColor());
+    const auto color = TetrisCell::PieceColor(piece.GetColor());
     const auto texture = renderer.GetOrCreateBlockTexture(color);
     float tile = item.size * scale;
     for (int layer = 1; layer >= 0; --layer) {
