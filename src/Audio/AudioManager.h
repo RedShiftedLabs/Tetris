@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioID.h"
+#include <array>
 #include <map>
 #include <memory>
 #include <miniaudio/miniaudio.h>
@@ -14,12 +15,17 @@ public:
   AudioManager(const AudioManager &) = delete;
   AudioManager &operator=(const AudioManager &) = delete;
 
-  bool Initialize();
+  bool Initialize(const ma_engine_config &config = ma_engine_config_init());
+  // For an engine configured with noDevice. The caller supplies interleaved
+  // PCM.
+  bool Mix(float *output, ma_uint64 frames);
   void Shutdown();
 
-  void Play(SFX_ID id);
+  void Play(SFX_ID id, float pitch = 1.f);
   void Play(Music_ID id, bool loop = true);
-  void PlayWithPitch(SFX_ID id, float pitch = 1.0f);
+  void StartRun(int countdown);
+  void PlayCountdown(int seconds);
+  void SetPaused(bool paused);
   void StopMusic();
 
   void SetMasterVolume(float volume);
@@ -32,7 +38,8 @@ public:
 
 private:
   void LoadAudioFiles();
-  bool LoadSound(SFX_ID id, const std::string &path);
+  void LoadSound(SFX_ID id, const char *name, float gain,
+                 unsigned intervalMs = 0);
   bool LoadMusic(Music_ID id, const std::string &path);
 
   ma_engine m_engine;
@@ -46,7 +53,12 @@ private:
 
   bool m_isInitialized = false;
 
-  std::map<SFX_ID, std::unique_ptr<ma_sound>> m_sfx;
+  struct Effect {
+    std::unique_ptr<ma_sound> sound;
+    unsigned intervalMs = 0;
+    ma_uint64 nextPlayMs = 0;
+  };
+  std::array<Effect, static_cast<size_t>(SFX_ID::Count)> m_sfx;
   std::map<Music_ID, std::unique_ptr<ma_sound>> m_music;
   Music_ID m_currentMusic = Music_ID::GameBGM;
 };

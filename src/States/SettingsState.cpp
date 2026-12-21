@@ -17,6 +17,7 @@ void SettingsState::OnEnter(Application *app) {
 void SettingsState::OnExit() { m_app->profile.Save(); }
 void SettingsState::OnResize(int, int) { Layout(); }
 bool SettingsState::Back() {
+  m_app->GetAudioManager()->Play(SFX_ID::MenuBack);
   if (m_capture) {
     m_capture = false;
     return true;
@@ -39,9 +40,10 @@ void SettingsState::Layout() {
   for (int i = 0; i < 9; i++) {
     m_buttons.emplace_back("", at(0, 219 - i * 49), glm::vec2(464, 44) * s,
                            [this, i] {
-                             if (m_player >= 0)
+                             if (m_player >= 0) {
                                m_capture = true;
-                             else
+                               m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+                             } else
                                Adjust(i, 1);
                            });
   }
@@ -51,6 +53,7 @@ void SettingsState::Layout() {
           "P" + std::to_string(i + 1) + " controls", at(i ? 124 : -124, -248),
           glm::vec2(232, 50) * s,
           [this, i] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
             m_player = i;
             m_selected = 0;
             Layout();
@@ -59,7 +62,10 @@ void SettingsState::Layout() {
   } else {
     m_buttons.emplace_back(
         "Reset both layouts", at(0, -248), glm::vec2(335, 50) * s,
-        [this] { m_app->profile.settings.players = Settings{}.players; }, Pink);
+        [this] {
+          m_app->profile.settings.players = Settings{}.players;
+          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+        }, Pink);
   }
   m_buttons.emplace_back("Back", at(0, -318), glm::vec2(220, 48) * s, [this] {
     if (!Back())
@@ -108,7 +114,8 @@ void SettingsState::Adjust(int row, int direction) {
   if (row == 8)
     s.rate = next(s.rate, 10, 150, 5);
   m_app->ApplySettings();
-  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  m_app->GetAudioManager()->Play(row == 0 || row == 2 ? SFX_ID::MenuSelect
+                                                      : SFX_ID::MenuClick);
 }
 
 void SettingsState::HandleInput(Application *app) {
@@ -120,6 +127,7 @@ void SettingsState::HandleInput(Application *app) {
     if (key > 0 || pad >= 0) {
       app->profile.settings.Bind(m_player, m_selected, pad >= 0 ? pad : key,
                                  pad >= 0);
+      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
       m_capture = false;
     }
     return;
@@ -142,9 +150,7 @@ void SettingsState::HandleInput(Application *app) {
       return;
     }
   }
-  app->GetInputManager()->HandleMenuNavigation(m_buttons, m_selected,
-                                               app->GetWindowDimensions(),
-                                               app->GetFramebufferDimensions());
+  app->HandleMenuNavigation(m_buttons, m_selected);
 }
 void SettingsState::Update(Application *, float dt) {
   UpdateButtons(m_buttons, m_selected, dt);

@@ -3,6 +3,7 @@
 #include "Grid.h"
 #include "PieceGenerator.h"
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 class AudioManager;
@@ -22,35 +23,77 @@ public:
   void HoldPiece();
   PlaceResult Drop();
 
-  bool IsGameOver() const { return m_gameOver; }
-  bool Completed() const { return m_completed; }
-  bool CanAct() const { return !m_gameOver && !m_clearingLines; }
-  bool CanHold() const { return CanAct() && m_canSwap; }
-  GameMode Mode() const { return m_mode; }
-  uint32_t Seed() const { return m_seed; }
-  int ElapsedMs() const { return static_cast<int>(m_elapsed * 1000 + 0.5); }
-  int GetScore() const { return m_score; }
-  int GetLevel() const { return m_level; }
-  int GetLinesCleared() const { return m_totalLinesCleared; }
-  int GetComboCount() const { return m_comboCount; }
-  int ComboPercent() const {
+  [[nodiscard]] bool IsGameOver() const {
+    return m_gameOver;
+  }
+  [[nodiscard]] bool Completed() const {
+    return m_completed;
+  }
+  [[nodiscard]] bool CanAct() const {
+    return !m_gameOver && !m_clearingLines;
+  }
+  [[nodiscard]] bool CanHold() const {
+    return CanAct() && m_canSwap;
+  }
+  [[nodiscard]] GameMode Mode() const {
+    return m_mode;
+  }
+  [[nodiscard]] uint32_t Seed() const {
+    return m_seed;
+  }
+  [[nodiscard]] int ElapsedMs() const {
+    return static_cast<int>(std::lround(m_elapsed * 1000));
+  }
+  [[nodiscard]] int GetScore() const {
+    return m_score;
+  }
+  [[nodiscard]] int GetLevel() const {
+    return m_level;
+  }
+  [[nodiscard]] int GetLinesCleared() const {
+    return m_totalLinesCleared;
+  }
+  [[nodiscard]] int GetComboCount() const {
+    return m_comboCount;
+  }
+  [[nodiscard]] int ComboPercent() const {
     return 100 + 25 * std::clamp(m_comboCount - 1, 0, 8);
   }
-  int Pieces() const { return m_pieces; }
-  int BestCombo() const { return m_bestCombo; }
-  int Spins() const { return m_spins; }
-  int PerfectClears() const { return m_perfects; }
-  int Quads() const { return m_quads; }
-  void SetBoardLayout(glm::vec2 topLeft, float cellSize, Renderer *renderer);
-  std::optional<Tetromino> GetHeldPiece() const { return m_heldPiece; }
-  Tetromino GetNextPiece(size_t ahead = 0) const {
-    return Tetromino(m_pieceGenerator.peek(ahead));
+  [[nodiscard]] int Pieces() const {
+    return m_pieces;
   }
-  const Tetromino &Current() const { return m_currentPiece; }
-  const TetrisCell &GetCell() const { return m_cell; }
-  Grid &GetGrid() { return m_grid; }
-  const Grid &GetGrid() const { return m_grid; }
-  Tetromino GetGhostPiece() const;
+  [[nodiscard]] int BestCombo() const {
+    return m_bestCombo;
+  }
+  [[nodiscard]] int Spins() const {
+    return m_spins;
+  }
+  [[nodiscard]] int PerfectClears() const {
+    return m_perfects;
+  }
+  [[nodiscard]] int Quads() const {
+    return m_quads;
+  }
+  void SetBoardLayout(glm::vec2 topLeft, float cellSize, Renderer *renderer);
+  [[nodiscard]] std::optional<Tetromino> GetHeldPiece() const {
+    return m_heldPiece;
+  }
+  [[nodiscard]] Tetromino GetNextPiece(size_t ahead = 0) const {
+    return {m_pieceGenerator.peek(ahead)};
+  }
+  [[nodiscard]] const Tetromino &Current() const {
+    return m_currentPiece;
+  }
+  [[nodiscard]] const TetrisCell &GetCell() const {
+    return m_cell;
+  }
+  Grid &GetGrid() {
+    return m_grid;
+  }
+  [[nodiscard]] const Grid &GetGrid() const {
+    return m_grid;
+  }
+  [[nodiscard]] Tetromino GetGhostPiece() const;
 
 private:
   friend class RunStore;
@@ -76,8 +119,8 @@ private:
   static constexpr float LOCK_DELAY = 0.5f;
   static constexpr int MAX_LOCK_RESETS = 15;
 
-  bool Fits(const Tetromino &piece) const;
-  bool Grounded() const;
+  [[nodiscard]] bool Fits(const Tetromino &piece) const;
+  [[nodiscard]] bool Grounded() const;
   void Reposition(Tetromino piece, bool rotated);
   void Shift(int dx);
   bool Fall();

@@ -21,9 +21,17 @@ void VersusState::OnExit() {
   m_app->GetAudioManager()->StopMusic();
 }
 void VersusState::Menu() {
+  m_app->GetAudioManager()->Play(SFX_ID::MenuBack);
   m_app->GetStateManager()->ChangeState(std::make_unique<MainMenuState>());
 }
 void VersusState::Show(Page page) {
+  auto *audio = m_app->GetAudioManager();
+  if (page == Page::Error)
+    audio->Play(SFX_ID::Error);
+  else if (page == Page::Lobby && m_page != Page::Lobby)
+    audio->Play(SFX_ID::MenuBack);
+  else if (page == Page::Address || page == Page::Waiting)
+    audio->Play(SFX_ID::MenuSelect);
   if (m_page == Page::Address)
     SDL_StopTextInput(m_app->GetWindow());
   m_page = page;
@@ -58,7 +66,7 @@ void VersusState::Start(uint32_t seed) {
   Show(Page::Playing);
   auto screen = m_app->GetFramebufferDimensions();
   OnResize(screen.x, screen.y);
-  m_app->GetAudioManager()->Play(Music_ID::GameBGM);
+  m_app->GetAudioManager()->StartRun(m_race->Countdown());
 }
 void VersusState::Layout() {
   auto screen = m_app->GetFramebufferDimensions();
@@ -174,8 +182,7 @@ void VersusState::HandleInput(Application *app) {
     Back();
     return;
   }
-  input->HandleMenuNavigation(m_buttons, m_selected, app->GetWindowDimensions(),
-                              app->GetFramebufferDimensions());
+  app->HandleMenuNavigation(m_buttons, m_selected);
 }
 
 void VersusState::Tick(RaceFrame a, RaceFrame b) {
@@ -186,13 +193,25 @@ void VersusState::Tick(RaceFrame a, RaceFrame b) {
   }
   if (m_race->Finished())
     return;
+  auto *audio = m_app->GetAudioManager();
+  const int count = m_race->Countdown();
   m_race->Tick(a, b);
+  if (count != m_race->Countdown())
+    audio->PlayCountdown(m_race->Countdown());
   if (m_race->Finished()) {
     Show(Page::Finished);
-    m_app->GetAudioManager()->StopMusic();
+    audio->StopMusic();
+    if (m_race->Winner() == 2)
+      audio->Play(SFX_ID::Draw);
+    else if (m_mode == GameMode::Local || m_race->Winner() == m_local)
+      audio->Play(SFX_ID::Victory);
+    else
+      audio->Play(SFX_ID::GameOver);
     m_app->profile.Finish(m_race->Board(m_local), m_race->Winner() == m_local);
-  } else if (m_race->Paused() != (m_page == Page::Paused))
+  } else if (m_race->Paused() != (m_page == Page::Paused)) {
+    audio->SetPaused(m_race->Paused());
     Show(m_race->Paused() ? Page::Paused : Page::Playing);
+  }
 }
 void VersusState::Update(Application *app, float dt) {
   UpdateButtons(m_buttons, m_selected, dt);

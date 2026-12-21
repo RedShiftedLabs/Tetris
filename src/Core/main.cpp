@@ -6,8 +6,9 @@
 int main(int argc, char **argv) {
   try {
     Application app;
-    if (!app.Initialize())
+    if (!app.Initialize()) {
       return 1;
+    }
 
     if (argc == 2 && std::string_view(argv[1]) == "--smoke-test") {
       app.RunFrame();

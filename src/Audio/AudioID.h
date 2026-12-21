@@ -6,20 +6,31 @@ enum class SFX_ID {
   Lock,
   SoftDrop,
   HardDrop,
-  SingleLine,
-  Tetris, // We'll reuse bonus for this for now
   Hold,
-  HoldFail, // We can reuse the error sound
+  Swap,
+  HoldFail,
+  SingleLine,
+  DoubleLine,
+  TripleLine,
+  Tetris,
+  Spin,
+  PerfectClear,
+  LevelUp,
+  Countdown,
+  TimeWarning,
   Pause,
   Resume,
-  LevelUp,
   GameOver,
-  PerfectClear,
+  Victory,
+  Draw,
+  PersonalBest,
+  Unlock,
+  MenuMove,
   MenuSelect,
   MenuBack,
   MenuClick,
-  Countdown,
-  Error
+  Error,
+  Count
 };
 
 enum class Music_ID { GameBGM };

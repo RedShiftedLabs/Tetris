@@ -64,6 +64,7 @@ private:
   // High Score State
   bool m_isNewHighScore = false;
   bool m_personalBest = false;
+  float m_rewardDelay = 0;
   std::vector<const char *> m_unlocks;
   bool m_saved = false;
   float m_sinceSave = 0;
@@ -75,8 +76,6 @@ private:
   void PauseGame();
   void ResumeGame();
 
-  static void HandleMenuInput(Application *app, std::vector<Button> &buttons,
-                              int &selectedButton);
   void HandleHudInput(Application *app);
 
   void SetupPauseUI();

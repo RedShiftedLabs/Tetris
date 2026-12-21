@@ -24,7 +24,8 @@ void MainMenuState::OnEnter(Application *app) {
   m_runs = app->runs.List(app->GetAudioManager());
   Layout();
 }
-void MainMenuState::Open(Page page, int selected) {
+void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
+  m_app->GetAudioManager()->Play(cue);
   m_page = page;
   m_selected = selected;
   Layout();
@@ -33,21 +34,29 @@ bool MainMenuState::Back() {
   if (m_page == Page::Home)
     return false;
   if (m_page == Page::Replace)
-    Open(Page::Saved, 1);
+    Open(Page::Saved, SFX_ID::MenuBack, 1);
   else if (m_page == Page::Saved) {
     if (m_fromPlay)
-      Open(Page::Play, int(m_runs[m_slot]->Mode()));
+      Open(Page::Play, SFX_ID::MenuBack, int(m_runs[m_slot]->Mode()));
     else
-      Open(Page::Home);
+      Open(Page::Home, SFX_ID::MenuBack);
   } else if (m_page == Page::Stats || m_page == Page::Achievements)
-    Open(Page::Records, 2);
+    Open(Page::Records, SFX_ID::MenuBack, 2);
   else
-    Open(Page::Home, int(!m_runs.empty()) + (m_page == Page::Play ? 0 : 1));
+    Open(Page::Home, SFX_ID::MenuBack,
+         int(!m_runs.empty()) + (m_page == Page::Play ? 0 : 1));
   return true;
 }
 void MainMenuState::SwitchRun(int direction) {
   int count = int(m_runs.size());
+  if (count < 2)
+    return;
   m_slot = (m_slot + count + direction) % count;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+}
+void MainMenuState::SwitchRecord(int direction) {
+  m_record = (m_record + direction + 5) % 5;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
 }
 void MainMenuState::HandleInput(Application *app) {
   auto *input = app->GetInputManager();
@@ -66,12 +75,11 @@ void MainMenuState::HandleInput(Application *app) {
       if (m_page == Page::Saved)
         SwitchRun(change);
       else
-        m_record = (m_record + change + 5) % 5;
+        SwitchRecord(change);
       return;
     }
   }
-  input->HandleMenuNavigation(m_buttons, m_selected, app->GetWindowDimensions(),
-                              app->GetFramebufferDimensions());
+  app->HandleMenuNavigation(m_buttons, m_selected);
 }
 void MainMenuState::Update(Application *, float dt) {
   UpdateButtons(m_buttons, m_selected, dt);
@@ -105,6 +113,7 @@ void MainMenuState::Layout() {
     m_buttons.emplace_back(
         "Settings", at(0, saved ? -172 : -144), size,
         [this] {
+          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
           m_app->GetStateManager()->PushState(
               std::make_unique<SettingsState>());
         },
@@ -118,6 +127,7 @@ void MainMenuState::Layout() {
     m_buttons.emplace_back(
         "Resume", at(0, -175), glm::vec2(426, 55) * s,
         [this] {
+          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
           m_app->GetStateManager()->ChangeState(
               std::make_unique<GameplayState>(m_runs[m_slot]));
         },
@@ -150,8 +160,10 @@ void MainMenuState::Layout() {
           auto mode = m_runs[m_slot]->Mode();
           if (!m_app->runs.Remove(mode)) {
             m_replaceFailed = true;
+            m_app->GetAudioManager()->Play(SFX_ID::Error);
             return;
           }
+          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
           m_app->GetStateManager()->ChangeState(
               std::make_unique<GameplayState>(mode));
         },
@@ -175,6 +187,7 @@ void MainMenuState::Layout() {
               Open(Page::Saved);
               return;
             }
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
             auto *manager = m_app->GetStateManager();
             if (mode == GameMode::Local || mode == GameMode::Online)
               manager->ChangeState(std::make_unique<VersusState>(mode));
@@ -191,7 +204,7 @@ void MainMenuState::Layout() {
       for (int d : {-1, 1})
         m_buttons.emplace_back(
             "", at(193 * d, 214), glm::vec2(54, 42) * s,
-            [this, d] { m_record = (m_record + 5 + d) % 5; }, Pink,
+            [this, d] { SwitchRecord(d); }, Pink,
             d < 0 ? ICON_FA_ARROW_LEFT : ICON_FA_ARROW_RIGHT);
     }
     m_buttons.emplace_back(

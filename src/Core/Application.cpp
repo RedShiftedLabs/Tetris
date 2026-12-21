@@ -44,9 +44,6 @@ Application::Application()
 Application::~Application() { Shutdown(); }
 
 void Application::Quit() {
-  if (m_audioManager) {
-    m_audioManager->Play(SFX_ID::MenuBack);
-  }
   m_isRunning = false;
 }
 
@@ -288,16 +285,28 @@ void Application::RenderExitPrompt() {
   m_renderer->EndFrame();
 }
 
+void Application::HandleMenuNavigation(std::vector<Button> &buttons,
+                                       int &selected) {
+  const int previous = selected;
+  // Activations provide their own cue and may destroy the current menu.
+  if (m_inputManager->HandleMenuNavigation(buttons, selected,
+                                           GetWindowDimensions(),
+                                           GetFramebufferDimensions()))
+    return;
+  if (selected != previous)
+    m_audioManager->Play(SFX_ID::MenuMove);
+}
+
 void Application::HandleExitPromptInput() {
-  m_inputManager->HandleMenuNavigation(
-      m_exitPromptButtons, m_selectedExitButton, GetWindowDimensions(),
-      GetFramebufferDimensions());
+  HandleMenuNavigation(m_exitPromptButtons, m_selectedExitButton);
   UpdateButtons(m_exitPromptButtons, m_selectedExitButton,
                 static_cast<float>(m_deltaTime));
 }
 
 void Application::ToggleExitPrompt() {
   m_isExitPromptActive = !m_isExitPromptActive;
+  m_audioManager->Play(m_isExitPromptActive ? SFX_ID::MenuSelect
+                                            : SFX_ID::MenuBack);
   if (m_isExitPromptActive) {
     m_exitPromptAnimTimer = Theme::ReducedMotion ? 0.f : 1.f;
     m_selectedExitButton = 0;

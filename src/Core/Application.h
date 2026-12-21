@@ -55,6 +55,7 @@ public:
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
   void ToggleExitPrompt();
+  void HandleMenuNavigation(std::vector<Button> &buttons, int &selected);
 
   AudioManager *GetAudioManager() const { return m_audioManager.get(); }
   Profile profile;

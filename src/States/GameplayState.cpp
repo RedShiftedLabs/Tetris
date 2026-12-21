@@ -14,6 +14,12 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+int ReadyCount(float remaining) {
+  return std::max(0, static_cast<int>(std::ceil(remaining - .5f)));
+}
+} // namespace
+
 void GameplayState::OnEnter(Application *app) {
   m_app = app;
 
@@ -22,8 +28,6 @@ void GameplayState::OnEnter(Application *app) {
   if (!m_tetrisGame)
     m_tetrisGame = std::make_shared<TetrisGame>(m_mode, app->GetAudioManager());
   PrepareRun();
-
-  m_app->GetAudioManager()->Play(Music_ID::GameBGM);
 }
 
 void GameplayState::OnExit() {
@@ -53,11 +57,11 @@ void GameplayState::HandleInput(Application *app) {
   auto controls =
       Controls::Read(*app->GetInputManager(), app->profile.settings);
   if (m_currentPhase == GamePhase::GameOver) {
-    HandleMenuInput(app, m_gameOverButtons, m_selectedGameOverButton);
+    app->HandleMenuNavigation(m_gameOverButtons, m_selectedGameOverButton);
   } else if (controls.Pressed(Action::Pause))
     Back();
   else if (m_currentPhase == GamePhase::Paused) {
-    HandleMenuInput(app, m_pauseButtons, m_selectedPauseButton);
+    app->HandleMenuNavigation(m_pauseButtons, m_selectedPauseButton);
   } else if (controls.Pressed(Action::Restart))
     ResetGame();
   else if (m_currentPhase == GamePhase::Playing) {
@@ -65,15 +69,6 @@ void GameplayState::HandleInput(Application *app) {
     if (m_currentPhase == GamePhase::Playing)
       m_controls = controls;
   }
-}
-
-void GameplayState::HandleMenuInput(Application *app,
-                                    std::vector<Button> &buttons,
-                                    int &selectedButton) {
-  auto dims = app->GetFramebufferDimensions();
-  auto winDims = app->GetWindowDimensions();
-  app->GetInputManager()->HandleMenuNavigation(buttons, selectedButton, winDims,
-                                               dims);
 }
 
 void GameplayState::HandleHudInput(Application *app) {
@@ -115,6 +110,12 @@ void GameplayState::Update(Application *app, float deltaTime) {
     break;
   case GamePhase::GameOver:
     UpdateButtons(m_gameOverButtons, m_selectedGameOverButton, deltaTime);
+    if (m_rewardDelay > 0) {
+      m_rewardDelay -= deltaTime;
+      if (m_rewardDelay <= 0)
+        app->GetAudioManager()->Play(m_unlocks.empty() ? SFX_ID::PersonalBest
+                                                       : SFX_ID::Unlock);
+    }
     break;
   }
 }
@@ -174,7 +175,7 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
 
   switch (m_currentPhase) {
   case GamePhase::GetReady: {
-    int count = static_cast<int>(std::ceil(m_getReadyTimer - .5f));
+    int count = ReadyCount(m_getReadyTimer);
     const glm::vec4 colors[]{Lime, Pink, Tint(Blue, .42f), Tint(Cherry, .24f)};
     const float beat =
         count ? m_getReadyTimer - .5f - (count - 1) : 2 * m_getReadyTimer;
@@ -290,21 +291,9 @@ void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
     m_floatingTexts.push_back(ft);
   }
 
-  // Calculate pitch based on lines cleared and combo
-  float linePitch =
-      1.0f + ((result.linesCleared - 1) * 0.1f); // 1.0x → 1.3x for 1-4 lines
-  int comboCount = m_tetrisGame ? m_tetrisGame->GetComboCount() : 0;
-  float comboPitch =
-      1.0f + (std::min(comboCount - 1, 10) * 0.05f); // Max +50% from combo
-  float finalPitch = std::min(linePitch * comboPitch, 1.8f); // Cap at 1.8x
-
-  // Play line clear sound with pitch variation
-  if (result.linesCleared >= 4) { // Tetris!
-    m_app->GetAudioManager()->PlayWithPitch(SFX_ID::Tetris, finalPitch);
+  if (result.linesCleared >= 4) {
     m_screenShakeTimer = 0.3f;
     m_screenShakeIntensity = 10.0f;
-  } else {
-    m_app->GetAudioManager()->PlayWithPitch(SFX_ID::SingleLine, finalPitch);
   }
 }
 
@@ -362,7 +351,8 @@ void GameplayState::Checkpoint() {
 }
 
 void GameplayState::ResetGame() {
-  m_app->runs.Remove(m_mode);
+  if (!m_app->runs.Remove(m_mode))
+    SDL_Log("Could not remove previous %s save", ModeName(m_mode));
   m_tetrisGame->Reset();
   PrepareRun();
 }
@@ -371,6 +361,7 @@ void GameplayState::PrepareRun() {
   m_saved = false;
   m_sinceSave = 0;
   m_personalBest = false;
+  m_rewardDelay = 0;
   m_unlocks.clear();
   m_particleSystem = std::make_unique<ParticleSystem>();
   m_controls = {};
@@ -386,6 +377,7 @@ void GameplayState::PrepareRun() {
   m_highScorePosition = 0;
   m_currentPhase = GamePhase::GetReady;
   m_getReadyTimer = 3.5f;
+  m_app->GetAudioManager()->StartRun(ReadyCount(m_getReadyTimer));
   auto dims = m_app->GetFramebufferDimensions();
   OnResize(dims.x, dims.y);
 }
@@ -400,23 +392,27 @@ void GameplayState::PauseGame() {
     m_currentPhase = GamePhase::Paused;
     m_selectedHudButton = -1;
     m_selectedPauseButton = 0;
-    m_app->GetAudioManager()->Play(SFX_ID::Pause);
+    m_app->GetAudioManager()->SetPaused(true);
   }
 }
 
 void GameplayState::ResumeGame() {
   if (m_currentPhase == GamePhase::Paused) {
     m_currentPhase = m_beforePause;
-    m_app->GetAudioManager()->Play(SFX_ID::Resume);
+    m_app->GetAudioManager()->SetPaused(false);
   }
 }
 
 void GameplayState::OpenSettings() {
-  PauseGame();
+  if (m_currentPhase == GamePhase::Paused)
+    m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+  else
+    PauseGame();
   m_app->GetStateManager()->PushState(std::make_unique<SettingsState>());
 }
 
 void GameplayState::MainMenu() {
+  m_rewardDelay = 0;
   m_app->GetAudioManager()->Play(SFX_ID::MenuBack);
   m_app->GetStateManager()->ChangeState(std::make_unique<MainMenuState>());
 }
@@ -495,10 +491,7 @@ void GameplayState::SetupGameOverUI() {
   m_gameOverButtons.clear();
   m_gameOverButtons.emplace_back(
       "Restart", layout.At(-101, y), size,
-      [this] {
-        m_app->GetAudioManager()->Play(Music_ID::GameBGM);
-        ResetGame();
-      },
+      [this] { ResetGame(); },
       Theme::Lime);
   m_gameOverButtons.emplace_back(
       "Main menu", layout.At(101, y), size, [this] { MainMenu(); },
@@ -587,14 +580,11 @@ void GameplayState::UpdateFloatingTexts(float deltaTime) {
 }
 
 void GameplayState::UpdateGetReadyPhase(Application *app, float deltaTime) {
+  const int before = ReadyCount(m_getReadyTimer);
   m_getReadyTimer -= deltaTime;
-  // Play sound on number change
-  if (m_getReadyTimer > 0.5f &&
-      static_cast<int>(ceil(m_getReadyTimer - 0.5f)) !=
-          static_cast<int>(ceil(m_getReadyTimer - 0.5f + deltaTime))) {
-    app->GetAudioManager()->Play(SFX_ID::Countdown);
-  }
-  // Transition to Playing phase when timer is up
+  const int count = ReadyCount(m_getReadyTimer);
+  if (count != before)
+    app->GetAudioManager()->PlayCountdown(count);
   if (m_getReadyTimer <= 0.0f) {
     m_currentPhase = GamePhase::Playing;
   }
@@ -630,9 +620,11 @@ void GameplayState::UpdatePlayingPhase(Application *app, float deltaTime) {
   if (game.IsGameOver()) {
     m_currentPhase = GamePhase::GameOver;
     app->GetAudioManager()->StopMusic();
-    app->GetAudioManager()->Play(SFX_ID::GameOver);
+    app->GetAudioManager()->Play(game.Completed() ? SFX_ID::Victory
+                                                  : SFX_ID::GameOver);
 
-    m_app->runs.Remove(m_mode);
+    if (!m_app->runs.Remove(m_mode))
+      SDL_Log("Could not remove completed %s save", ModeName(m_mode));
     const auto before = app->profile.stats.Unlocked();
     app->profile.Finish(game);
     const auto after = app->profile.stats.Unlocked();
@@ -642,6 +634,9 @@ void GameplayState::UpdatePlayingPhase(Application *app, float deltaTime) {
     if (m_mode != GameMode::Sprint || game.Completed())
       CheckAndHandleHighScore(m_mode == GameMode::Sprint ? game.ElapsedMs()
                                                          : game.GetScore());
+    // Let the result play first. A quick restart cancels the reward.
+    if (m_personalBest || !m_unlocks.empty())
+      m_rewardDelay = 1.05f;
     SetupGameOverUI();
     return;
   }

@@ -12,13 +12,13 @@ class TetrisGame;
 class RunStore {
 public:
   explicit RunStore(std::filesystem::path directory = {});
-  bool Save(const TetrisGame &game) const;
-  bool Remove(GameMode mode) const;
+  [[nodiscard]] bool Save(const TetrisGame &game) const;
+  [[nodiscard]] bool Remove(GameMode mode) const;
   std::shared_ptr<TetrisGame> Load(GameMode mode,
                                    AudioManager *audio = nullptr) const;
   std::vector<std::shared_ptr<TetrisGame>> List(AudioManager *audio) const;
 
 private:
   std::filesystem::path m_directory;
-  std::filesystem::path Path(GameMode mode) const;
+  [[nodiscard]] std::filesystem::path Path(GameMode mode) const;
 };

@@ -6,90 +6,93 @@
 InputManager::InputManager() = default;
 InputManager::~InputManager() {
   for (auto &p : m_pads)
-    if (p.device)
+    if (p.device) {
       SDL_CloseGamepad(p.device);
+    }
 }
 
 void InputManager::HandleEvent(const SDL_Event &event) {
   switch (event.type) {
-  case SDL_EVENT_KEY_DOWN:
-    if (event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT) {
-      if (!m_keysPressed[event.key.scancode]) {
-        m_keysJustPressed[event.key.scancode] = true;
-        m_lastKey = event.key.scancode;
-      }
-      m_keysPressed[event.key.scancode] = true;
-    }
-    break;
-
-  case SDL_EVENT_KEY_UP:
-    if (event.key.scancode < SDL_SCANCODE_COUNT) {
-      m_keysPressed[event.key.scancode] = false;
-    }
-    break;
-
-  case SDL_EVENT_MOUSE_BUTTON_DOWN: {
-    m_mousePos = {event.button.x, event.button.y};
-    int button = event.button.button;
-    if (button >= 1 && button <= 5) {
-      if (!m_mouseButtonsPressed[button - 1]) {
-        m_mouseButtonsJustPressed[button - 1] = true;
-      }
-      m_mouseButtonsPressed[button - 1] = true;
-    }
-    break;
-  }
-
-  case SDL_EVENT_MOUSE_BUTTON_UP: {
-    int button = event.button.button;
-    if (button >= 1 && button <= 5) {
-      m_mouseButtonsPressed[button - 1] = false;
-    }
-    break;
-  }
-
-  case SDL_EVENT_MOUSE_MOTION:
-    m_mouseMoved = true;
-    m_mousePos.x = static_cast<float>(event.motion.x);
-    m_mousePos.y = static_cast<float>(event.motion.y);
-    break;
-
-  case SDL_EVENT_WINDOW_FOCUS_LOST:
-    ResetFrameState();
-    std::fill_n(m_keysPressed, SDL_SCANCODE_COUNT, false);
-    std::fill_n(m_mouseButtonsPressed, 5, false);
-    for (auto &p : m_pads)
-      std::fill_n(p.held, SDL_GAMEPAD_BUTTON_COUNT, false);
-    break;
-  case SDL_EVENT_GAMEPAD_ADDED:
-    for (auto &p : m_pads)
-      if (!p.device) {
-        p.device = SDL_OpenGamepad(event.gdevice.which);
-        break;
-      }
-    break;
-  case SDL_EVENT_GAMEPAD_REMOVED:
-    for (auto &p : m_pads)
-      if (p.device && SDL_GetGamepadID(p.device) == event.gdevice.which) {
-        SDL_CloseGamepad(p.device);
-        p = {};
-      }
-    break;
-  case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-  case SDL_EVENT_GAMEPAD_BUTTON_UP:
-    for (auto &p : m_pads)
-      if (p.device && SDL_GetGamepadID(p.device) == event.gbutton.which) {
-        int b = event.gbutton.button;
-        if (b >= SDL_GAMEPAD_BUTTON_COUNT)
-          break;
-        bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-        if (down && !p.held[b]) {
-          p.pressed[b] = true;
-          p.last = b;
+    case SDL_EVENT_KEY_DOWN:
+      if (event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT) {
+        if (!m_keysPressed[event.key.scancode]) {
+          m_keysJustPressed[event.key.scancode] = true;
+          m_lastKey = event.key.scancode;
         }
-        p.held[b] = down;
+        m_keysPressed[event.key.scancode] = true;
       }
-    break;
+      break;
+
+    case SDL_EVENT_KEY_UP:
+      if (event.key.scancode < SDL_SCANCODE_COUNT) {
+        m_keysPressed[event.key.scancode] = false;
+      }
+      break;
+
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+      m_mousePos = {event.button.x, event.button.y};
+      int button = event.button.button;
+      if (button >= 1 && button <= 5) {
+        if (!m_mouseButtonsPressed[button - 1]) {
+          m_mouseButtonsJustPressed[button - 1] = true;
+        }
+        m_mouseButtonsPressed[button - 1] = true;
+      }
+      break;
+    }
+
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+      int button = event.button.button;
+      if (button >= 1 && button <= 5) {
+        m_mouseButtonsPressed[button - 1] = false;
+      }
+      break;
+    }
+
+    case SDL_EVENT_MOUSE_MOTION:
+      m_mouseMoved = true;
+      m_mousePos.x = static_cast<float>(event.motion.x);
+      m_mousePos.y = static_cast<float>(event.motion.y);
+      break;
+
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+      ResetFrameState();
+      std::fill_n(m_keysPressed, SDL_SCANCODE_COUNT, false);
+      std::fill_n(m_mouseButtonsPressed, 5, false);
+      for (auto &p : m_pads) {
+        std::fill_n(p.held, SDL_GAMEPAD_BUTTON_COUNT, false);
+      }
+      break;
+    case SDL_EVENT_GAMEPAD_ADDED:
+      for (auto &p : m_pads)
+        if (!p.device) {
+          p.device = SDL_OpenGamepad(event.gdevice.which);
+          break;
+        }
+      break;
+    case SDL_EVENT_GAMEPAD_REMOVED:
+      for (auto &p : m_pads)
+        if (p.device && SDL_GetGamepadID(p.device) == event.gdevice.which) {
+          SDL_CloseGamepad(p.device);
+          p = {};
+        }
+      break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+      for (auto &p : m_pads)
+        if (p.device && SDL_GetGamepadID(p.device) == event.gbutton.which) {
+          int b = event.gbutton.button;
+          if (b >= SDL_GAMEPAD_BUTTON_COUNT) {
+            break;
+          }
+          bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+          if (down && !p.held[b]) {
+            p.pressed[b] = true;
+            p.last = b;
+          }
+          p.held[b] = down;
+        }
+      break;
   }
 }
 
@@ -143,7 +146,7 @@ bool InputManager::IsGamepadButtonJustPressed(int button, int player) const {
 }
 
 glm::vec2 InputManager::GetMousePositionInFramebuffer(
-    const glm::vec2 &windowSize, const glm::vec2 &framebufferSize) const {
+  const glm::vec2 &windowSize, const glm::vec2 &framebufferSize) const {
   glm::vec2 converted = m_mousePos;
 
   if (windowSize.x > 0.0f) {
@@ -162,7 +165,7 @@ glm::vec2 InputManager::GetMousePositionInFramebuffer(
 bool InputManager::HandleMenuNavigation(std::vector<Button> &buttons,
                                         int &selectedButton,
                                         const glm::vec2 &windowSize,
-                                        const glm::vec2 &framebufferSize) {
+                                        const glm::vec2 &framebufferSize) const {
   if (buttons.empty()) {
     return false;
   }
@@ -171,7 +174,7 @@ bool InputManager::HandleMenuNavigation(std::vector<Button> &buttons,
       IsKeyJustPressed(Keys::RIGHT) || IsKeyJustPressed(Keys::D) ||
       IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ||
       IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_DOWN)) {
-    selectedButton = (selectedButton + 1) % buttons.size();
+    selectedButton = static_cast<int>((selectedButton + 1) % buttons.size());
     // Audio should be handled by caller or callback
     return false; // Just navigation, not activation
   }
@@ -180,7 +183,7 @@ bool InputManager::HandleMenuNavigation(std::vector<Button> &buttons,
       IsKeyJustPressed(Keys::LEFT) || IsKeyJustPressed(Keys::A) ||
       IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_LEFT) ||
       IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_UP)) {
-    selectedButton = (selectedButton - 1 + buttons.size()) % buttons.size();
+    selectedButton = static_cast<int>((selectedButton - 1 + buttons.size()) % buttons.size());
     return false;
   }
 
@@ -197,11 +200,12 @@ bool InputManager::HandleMenuNavigation(std::vector<Button> &buttons,
   }
 
   // A stationary cursor must not undo keyboard or controller selection.
-  if (!m_mouseMoved && !IsMouseButtonJustPressed(MouseButtons::LEFT))
+  if (!m_mouseMoved && !IsMouseButtonJustPressed(MouseButtons::LEFT)) {
     return false;
+  }
 
   glm::vec2 convertedMousePos =
-      GetMousePositionInFramebuffer(windowSize, framebufferSize);
+    GetMousePositionInFramebuffer(windowSize, framebufferSize);
 
   for (size_t i = 0; i < buttons.size(); ++i) {
     const auto &button = buttons[i];

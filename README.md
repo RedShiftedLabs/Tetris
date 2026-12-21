@@ -59,6 +59,8 @@ Navigate menus with the arrow keys, WASD or the D-pad. Select with Enter, Space,
 
 Open [Settings](docs/screenshots/settings.png) from the main menu or while paused in a solo game. Adjust audio, VSync, fullscreen, reduced motion, block colors, movement delay and repeat interval. Press **F11** to switch fullscreen at any time. Narrow windows use a [portrait layout](docs/screenshots/portrait.png).
 
+**Sound FX** controls menu clicks, piece sounds and scoring cues separately from **Music**. Larger clears add notes and combos raise the pitch. Ultra ticks through the last five seconds. Pausing lowers the music until you resume.
+
 Select **P1 controls** or **P2 controls**, choose an action, then press a key or a button on that player's controller. Assigning an occupied key swaps the two actions. Esc cancels capture. The first repeat defaults to 150 ms after a press, then every 50 ms.
 
 ### Placement and scoring
@@ -140,7 +142,9 @@ ctest --test-dir build -C Release --output-on-failure
 cmake --install build --config Release --prefix out
 ```
 
-The tests cover scoring, hold and lock timing, piece sequences, game modes, resuming during and after a line clear, failed saves, profile and leaderboard storage, two virtual gamepads and a loopback network match. The startup test renders the main menu from outside the executable directory. Use `-LE display` with CTest to skip the rendering test on a headless machine.
+The tests cover scoring, hold and lock timing, piece sequences, game modes, resuming during and after a line clear, failed saves, profile and leaderboard storage, two virtual gamepads and a loopback network match. The audio test mixes effects offline and checks volume, rapid repeats, restarts and online play. The startup test renders the main menu from outside the executable directory. Use `-LE display` with CTest to skip the rendering test on a headless machine.
+
+The arcade cues ship as WAV files. Run `python3 tools/RenderSounds.py` to regenerate them with the Python standard library.
 
 Installation places the executable and its `data/` directory together in `out/bin/`. Keep them together when moving the game. For a build with the pinned SDL3 and FreeType sources on any platform, add `-DTETRIS_USE_SYSTEM_LIBS=OFF` to the configure command.
 

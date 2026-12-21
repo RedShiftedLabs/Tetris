@@ -9,16 +9,16 @@
 #include <utility>
 
 namespace {
-constexpr std::array Slots{"marathon", "sprint", "ultra", "zen", "daily"};
-constexpr int NoHold = -1;
+  constexpr std::array Slots{"marathon", "sprint", "ultra", "zen", "daily"};
+  constexpr int NoHold = -1;
 
-bool ValidPiece(int type) {
-  return type >= 0 && type < int(TetrominoType::COUNT);
-}
+  bool ValidPiece(int type) {
+    return type >= 0 && type < int(TetrominoType::COUNT);
+  }
 } // namespace
 
 RunStore::RunStore(std::filesystem::path directory)
-    : m_directory(std::move(directory)) {}
+  : m_directory(std::move(directory)) {}
 
 std::filesystem::path RunStore::Path(GameMode mode) const {
   const auto index = size_t(mode);
@@ -29,8 +29,9 @@ std::filesystem::path RunStore::Path(GameMode mode) const {
 
 bool RunStore::Remove(GameMode mode) const {
   const auto path = Path(mode);
-  if (path.empty())
+  if (path.empty()) {
     return false;
+  }
   std::error_code error;
   std::filesystem::remove(path, error);
   return !error;
@@ -38,15 +39,17 @@ bool RunStore::Remove(GameMode mode) const {
 
 bool RunStore::Save(const TetrisGame &g) const {
   const auto path = Path(g.Mode());
-  if (path.empty() || g.IsGameOver())
+  if (path.empty() || g.IsGameOver()) {
     return false;
+  }
 
   // Only replace the previous checkpoint once the complete file is closed.
   auto temp = path;
   temp += ".tmp";
   std::ofstream out(temp, std::ios::binary);
-  if (!out)
+  if (!out) {
     return false;
+  }
   out.imbue(std::locale::classic());
   out << std::setprecision(std::numeric_limits<double>::max_digits10);
   const auto &piece = g.Current();
@@ -62,22 +65,25 @@ bool RunStore::Save(const TetrisGame &g) const {
       << g.m_lockResets << ' ' << g.m_clearingLines << ' '
       << g.m_clearAnimationTimer << '\n';
   for (int y = 0; y < Grid::ACTUAL_HEIGHT; ++y) {
-    for (int x = 0; x < Grid::WIDTH; ++x)
+    for (int x = 0; x < Grid::WIDTH; ++x) {
       out << g.m_grid.getCell(x, y);
+    }
     out << '\n';
   }
   out.close();
   std::error_code error;
-  if (out)
+  if (out) {
     std::filesystem::rename(temp, path, error);
-  if (out && !error)
+  }
+  if (out && !error) {
     return true;
+  }
   std::filesystem::remove(temp, error);
   return false;
 }
 
 std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
-                                           AudioManager *audio) const {
+    AudioManager *audio) const {
   const auto path = Path(mode);
   std::error_code error;
   if (path.empty() || std::filesystem::file_size(path, error) > 4096 || error)
@@ -115,7 +121,9 @@ std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
       g.m_comboCount > g.m_bestCombo ||
       (mode == GameMode::Sprint && g.m_totalLinesCleared >= 40))
     return {};
-  for (int count : {g.m_bestCombo, g.m_spins, g.m_perfects, g.m_quads})
+  for (int count : {
+         g.m_bestCombo, g.m_spins, g.m_perfects, g.m_quads
+       })
     if (count < 0 || count > g.m_pieces)
       return {};
   auto timer = [](double value, double limit) {
@@ -139,11 +147,13 @@ std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
           (row < Grid::BUFFER_ZONE && value))
         return {};
       g.m_grid.setCell(col, row, value);
-      if (!value)
+      if (!value) {
         full = false;
+      }
     }
-    if (full)
+    if (full) {
       g.m_linesToClear.push_back(row);
+    }
   }
   in >> std::ws;
   if (!in.eof() || g.m_clearingLines != !g.m_linesToClear.empty() ||
@@ -162,15 +172,17 @@ std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
   } else if (!g.Fits(g.m_currentPiece))
     return {};
 
-  if (held != NoHold)
+  if (held != NoHold) {
     g.m_heldPiece = Tetromino(TetrominoType(held));
+  }
   g.m_level = 1 + g.m_totalLinesCleared / 10;
   // The constructor consumed the opening piece. Only the first hold draws
   // an extra one. A clear defers its next draw until the rows collapse.
   const int draws =
-      g.m_pieces + int(g.m_heldPiece.has_value()) - int(g.m_clearingLines);
-  for (int i = 0; i < draws; i++)
+    g.m_pieces + int(g.m_heldPiece.has_value()) - int(g.m_clearingLines);
+  for (int i = 0; i < draws; i++) {
     g.m_pieceGenerator.getNext();
+  }
   return game;
 }
 
@@ -186,7 +198,7 @@ RunStore::List(AudioManager *audio) const {
       runs.push_back(std::move(game));
     }
   }
-  std::stable_sort(runs.begin(), runs.end(), [&](const auto &a, const auto &b) {
+  std::stable_sort(runs.begin(), runs.end(), [&](const auto & a, const auto & b) {
     return times[size_t(a->Mode())] > times[size_t(b->Mode())];
   });
   return runs;

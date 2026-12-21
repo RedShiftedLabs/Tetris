@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.26)
 project(Tetris LANGUAGES C CXX)
 
 include(cmake/Dependencies.cmake)
+include(cmake/GameAssets.cmake)
 find_package(Threads REQUIRED)
 
 add_library(tetris_core STATIC
@@ -69,7 +70,7 @@ if(APPLE)
     set_source_files_properties(packaging/Tetris.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # SDL_GetBasePath() points to Contents/Resources in a macOS bundle.
     file(GLOB_RECURSE bundle_assets CONFIGURE_DEPENDS "data/*")
-    list(FILTER bundle_assets EXCLUDE REGEX "/([.]DS_Store|highscores[.]txt)$")
+    list(FILTER bundle_assets INCLUDE REGEX "${game_asset_pattern}")
     foreach(asset IN LISTS bundle_assets)
         file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}" "${asset}")
         get_filename_component(dir "${relative}" DIRECTORY)
@@ -127,15 +128,14 @@ endif()
 
 # Run even on asset-only changes, including for multi-config generators.
 add_custom_target(tetris_data
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
-    "${CMAKE_CURRENT_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:Tetris>/data"
+    COMMAND "${CMAKE_COMMAND}" "-Ddestination=$<TARGET_FILE_DIR:Tetris>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GameAssets.cmake"
     VERBATIM
 )
 add_dependencies(Tetris tetris_data)
 
 install(TARGETS Tetris RUNTIME DESTINATION bin)
-install(DIRECTORY data DESTINATION bin PATTERN ".DS_Store" EXCLUDE
-    PATTERN "highscores.txt" EXCLUDE)
+install(DIRECTORY data DESTINATION bin FILES_MATCHING REGEX "${game_asset_pattern}")
 
 include(CTest)
 if(BUILD_TESTING)
@@ -147,6 +147,12 @@ if(BUILD_TESTING)
     add_executable(gameplay_tests tests/Gameplay.cpp)
     target_link_libraries(gameplay_tests PRIVATE tetris_core)
     add_test(NAME gameplay COMMAND gameplay_tests)
+    add_executable(audio_tests tests/Audio.cpp)
+    target_link_libraries(audio_tests PRIVATE tetris_core)
+    set_target_properties(audio_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_dependencies(audio_tests tetris_data)
+    add_test(NAME audio_mix COMMAND audio_tests)
     add_executable(run_store_tests tests/RunStore.cpp)
     target_link_libraries(run_store_tests PRIVATE tetris_core)
     add_test(NAME saved_runs COMMAND run_store_tests)

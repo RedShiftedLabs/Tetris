@@ -10,31 +10,37 @@ class InputManager {
 public:
   InputManager();
   ~InputManager();
-  int LastKey() const { return m_lastKey; }
-  int LastButton(int player) const { return m_pads[player].last; }
+  [[nodiscard]] int LastKey() const {
+    return m_lastKey;
+  }
+  [[nodiscard]] int LastButton(int player) const {
+    return m_pads[player].last;
+  }
 
   void HandleEvent(const SDL_Event &event);
   void ResetFrameState();
 
-  bool IsKeyPressed(int key) const;
-  bool IsKeyJustPressed(int key) const;
-  bool IsMouseButtonPressed(int button) const;
-  bool IsMouseButtonJustPressed(int button) const;
-  glm::vec2 GetMousePosition() const { return m_mousePos; }
+  [[nodiscard]] bool IsKeyPressed(int key) const;
+  [[nodiscard]] bool IsKeyJustPressed(int key) const;
+  [[nodiscard]] bool IsMouseButtonPressed(int button) const;
+  [[nodiscard]] bool IsMouseButtonJustPressed(int button) const;
+  [[nodiscard]] glm::vec2 GetMousePosition() const {
+    return m_mousePos;
+  }
 
   // Helper to convert mouse coordinates
-  glm::vec2
+  [[nodiscard]] glm::vec2
   GetMousePositionInFramebuffer(const glm::vec2 &windowSize,
                                 const glm::vec2 &framebufferSize) const;
 
   // Menu navigation helper
   bool HandleMenuNavigation(std::vector<Button> &buttons, int &selectedButton,
                             const glm::vec2 &windowSize,
-                            const glm::vec2 &framebufferSize);
+                            const glm::vec2 &framebufferSize) const;
 
   // Gamepad support
-  bool IsGamepadButtonPressed(int button, int player = 0) const;
-  bool IsGamepadButtonJustPressed(int button, int player = 0) const;
+  [[nodiscard]] bool IsGamepadButtonPressed(int button, int player = 0) const;
+  [[nodiscard]] bool IsGamepadButtonJustPressed(int button, int player = 0) const;
 
 private:
   bool m_keysPressed[SDL_SCANCODE_COUNT] = {};
