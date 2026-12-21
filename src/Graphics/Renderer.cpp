@@ -71,9 +71,41 @@ static const char *uiShapeFragmentShader = R"(
     }
 )";
 
-// One full-screen pass for the sky, stars and faint stacks along the horizon.
-static const char *backdropFragmentShader = R"(
+static const char *fullscreenVertexShader = R"(
     #version 330 core
+    layout (location = 0) in vec3 aPosition;
+    out vec2 v_uv;
+    void main() {
+        gl_Position = vec4(2. * aPosition.xy, 0., 1.);
+        v_uv = aPosition.xy + .5;
+    }
+)";
+
+static const std::string starFunctions = R"(
+    #version 330 core
+    float hash(vec2 p) {
+        vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+    }
+    vec2 starCenter(vec2 id) {
+        return .15 + .7 * vec2(hash(id + 7.), hash(id + 19.));
+    }
+    vec4 starData(vec2 id) {
+        return vec4(hash(id), starCenter(id), hash(id + 4.));
+    }
+)";
+
+// Generate one texel per star, independent of screen size and animation time.
+static const auto starTableFragmentShader = starFunctions + R"(
+    out vec4 data;
+    void main() {
+        data = starData(floor(gl_FragCoord.xy));
+    }
+)";
+
+// One full-screen pass for the sky, stars and faint stacks along the horizon.
+static const auto backdropFragmentShader = starFunctions + R"(
     in vec2 v_uv;
     out vec4 color;
     uniform vec2 size;
@@ -81,11 +113,7 @@ static const char *backdropFragmentShader = R"(
     uniform vec4 violet;
     uniform float time;
     uniform bool menu;
-    float hash(vec2 p) {
-        vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
-        q += dot(q, q.yzx + 33.33);
-        return fract((q.x + q.y) * q.z);
-    }
+    uniform sampler2D starTable;
     float light(vec2 d) {
         return exp(-dot(d, d));
     }
@@ -100,20 +128,32 @@ static const char *backdropFragmentShader = R"(
 
         vec2 field = pixel / (46. * unit);
         vec2 id = floor(field);
-        float seed = hash(id);
-        vec2 star = .15 + .7 * vec2(hash(id + 7.), hash(id + 19.));
-        vec2 d = abs(fract(field) - star) * 46.;
-        float radius = max(d.x, d.y);
-        float sparkle = seed > .954 ? 1.0 : 0.0;
-        float shine = 1.0 - smoothstep(.4, 1.4, radius);
-        shine += sparkle * (1.0 - smoothstep(.3, 1.1, min(d.x,d.y)))
-                         * (1.0 - smoothstep(2., 5., radius));
-        shine += sparkle * .28 * exp(-.05 * dot(d,d));
-        vec3 tint = mix(vec3(.51,.59,1.),vec3(1.,.63,.97),hash(id + 4.));
-        sky += tint * min(1.,shine) * (.3 + .25 * sin(seed * 100. + time * 1.5) + sparkle * .5)
-                    * (menu ? 1. : .42);
-        if (menu) {
-            float block = floor(26. * unit);
+        // Unusually wide or tall windows can extend past the cached cells.
+        ivec2 cellId = ivec2(id);
+        vec4 star = all(lessThan(cellId, textureSize(starTable, 0)))
+                  ? texelFetch(starTable, cellId, 0) : starData(id);
+        vec2 delta = abs(fract(field) - star.yz) * 46.;
+        // Only the bright stars have a halo beyond the core's smoothstep.
+        bool sparkle = star.x > .954;
+        if (max(delta.x, delta.y) < 1.5 || sparkle) {
+            // Use the original arithmetic near visible stars. Rounding the
+            // center through a texture can otherwise shift a subpixel edge.
+            vec2 d = abs(fract(field) - starCenter(id)) * 46.;
+            float radius = max(d.x, d.y);
+            float shine = 1.0 - smoothstep(.4, 1.4, radius);
+            if (sparkle) {
+                shine += (1.0 - smoothstep(.3, 1.1, min(d.x,d.y)))
+                       * (1.0 - smoothstep(2., 5., radius));
+                shine += .28 * exp(-.05 * dot(d,d));
+            }
+            vec3 tint = mix(vec3(.51,.59,1.),vec3(1.,.63,.97),star.w);
+            float pulse = .3 + .25 * sin(star.x * 100. + time * 1.5);
+            sky += tint * min(1.,shine) * (pulse + (sparkle ? .5 : 0.))
+                        * (menu ? 1. : .42);
+        }
+        // The skyline formula below can never reach above seven rows.
+        float block = floor(26. * unit);
+        if (menu && pixel.y < 7. * block) {
             vec2 cell = floor(pixel / block);
             float side = pow(abs(uv.x * 2. - 1.), 2.);
             float skyline = 1. + floor((1. + side * 6.) * hash(vec2(cell.x,7.)));
@@ -222,6 +262,7 @@ struct Renderer::RenderData {
   GLuint quadVAO = 0, quadVBO = 0, quadEBO = 0;
   GLuint batchVAO = 0, batchVBO = 0;
   GLuint renderFBO = 0;
+  GLuint starTable = 0;
   std::unique_ptr<Shader> basicShader;
   std::unique_ptr<Shader> batchShader;
   std::unique_ptr<Shader> uiShapeShader;
@@ -253,7 +294,8 @@ bool Renderer::Initialize() {
     CreateBatchMesh();
 
     glGenFramebuffers(1, &m_data->renderFBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!CreateStarTable())
+      return false;
 
     SDL_Log("Renderer initialized successfully");
     return true;
@@ -295,6 +337,7 @@ void Renderer::Shutdown() {
   if (m_data->batchVBO != 0) {
     glDeleteBuffers(1, &m_data->batchVBO);
   }
+  glDeleteTextures(1, &m_data->starTable);
   if (m_data->renderFBO != 0) {
     glDeleteFramebuffers(1, &m_data->renderFBO);
   }
@@ -364,20 +407,65 @@ void Renderer::DrawTexturedQuad(const glm::mat4 &transform,
   glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+// Both backdrop passes replace every pixel in their viewport.
+static void DrawFullscreenQuad(GLuint vao) {
+  const bool blending = glIsEnabled(GL_BLEND);
+  glDisable(GL_BLEND);
+  glBindVertexArray(vao);
+  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  glBindVertexArray(0);
+  if (blending)
+    glEnable(GL_BLEND);
+}
+
+bool Renderer::CreateStarTable() {
+  Shader shader;
+  if (!shader.LoadFromSource(fullscreenVertexShader, starTableFragmentShader))
+    return false;
+
+  // 64 KiB covers aspect ratios up to 3.68:1, even on Retina displays.
+  constexpr int side = 64;
+  glGenTextures(1, &m_data->starTable);
+  glBindTexture(GL_TEXTURE_2D, m_data->starTable);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, side, side, 0, GL_RGBA, GL_FLOAT,
+               nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glBindTexture(GL_TEXTURE_2D, 0);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, m_data->renderFBO);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         m_data->starTable, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    SDL_Log("Cannot render the star table");
+    return false;
+  }
+  GLint viewport[4];
+  glGetIntegerv(GL_VIEWPORT, viewport);
+  glViewport(0, 0, side, side);
+  shader.Use();
+  DrawFullscreenQuad(m_data->quadVAO);
+  Shader::Unuse();
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+  return true;
+}
+
 void Renderer::DrawBackdrop(glm::vec2 size, glm::vec4 blue, glm::vec4 violet,
                             float time, bool menu) {
   auto &shader = *m_data->backdropShader;
   shader.Use();
-  shader.SetMat4("uProjection", glm::mat4(1));
-  shader.SetMat4("uModel", glm::scale(glm::mat4(1), glm::vec3(2, 2, 1)));
   shader.SetVec2("size", size);
   shader.SetVec4("blue", blue);
   shader.SetVec4("violet", violet);
   shader.SetFloat("time", time);
   shader.SetBool("menu", menu);
-  glBindVertexArray(m_data->quadVAO);
-  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
-  glBindVertexArray(0);
+  shader.SetInt("starTable", 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, m_data->starTable);
+  DrawFullscreenQuad(m_data->quadVAO);
+  glBindTexture(GL_TEXTURE_2D, 0);
 }
 
 void Renderer::DrawRoundedPanel(const glm::vec2 &position,
@@ -636,8 +724,8 @@ bool Renderer::CreateShaders() {
     return false;
   }
   m_data->backdropShader = std::make_unique<Shader>();
-  if (!m_data->backdropShader->LoadFromSource(uiShapeVertexShader,
-                                             backdropFragmentShader)) {
+  if (!m_data->backdropShader->LoadFromSource(fullscreenVertexShader,
+                                              backdropFragmentShader)) {
     return false;
   }
   m_data->fboShader = std::make_unique<Shader>();

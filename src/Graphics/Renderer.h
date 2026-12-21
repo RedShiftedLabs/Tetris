@@ -66,6 +66,7 @@ private:
   void CreateQuadMesh();
   void CreateBatchMesh();
   bool CreateShaders();
+  bool CreateStarTable();
 
   void _drawBlockToFBO(const glm::vec4 &color);
 };

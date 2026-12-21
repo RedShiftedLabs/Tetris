@@ -194,18 +194,31 @@ void Application::SetupExitPrompt() {
 }
 
 void Application::Run() {
-  while (m_isRunning && !m_gameStateManager->IsEmpty())
-    RunFrame();
+  constexpr auto invisible =
+      SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
+  while (m_isRunning && !m_gameStateManager->IsEmpty()) {
+    if (SDL_GetWindowFlags(m_window) & invisible) {
+      // No swap to pace the loop. Keep paused network matches responsive.
+      SDL_WaitEventTimeout(nullptr, 16);
+      PumpEventsAndUpdate();
+    } else {
+      RunFrame();
+    }
+  }
 }
 
 void Application::RunFrame() {
+  PumpEventsAndUpdate();
+  Render();
+}
+
+void Application::PumpEventsAndUpdate() {
   SDL_Event event;
   while (SDL_PollEvent(&event))
     HandleSDLEvent(event);
 
   UpdateTiming();
   Update();
-  Render();
 }
 
 void Application::UpdateTiming() {

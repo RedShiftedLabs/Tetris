@@ -99,6 +99,7 @@ private:
   void SetupExitPrompt();
   void LoadFonts();
 
+  void PumpEventsAndUpdate();
   void UpdateTiming();
   void Update();
   void Render();
