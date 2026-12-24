@@ -81,6 +81,30 @@ PlaceResult Grid::clearCompleteLines() {
   return result;
 }
 
+bool Grid::pushGarbage(int count, int holeX) {
+  if (count <= 0) {
+    return true;
+  }
+  const int safeHole = std::clamp(holeX, 0, WIDTH - 1);
+  bool overflow = count > ACTUAL_HEIGHT;
+  const int shift = std::min(count, ACTUAL_HEIGHT);
+  for (int y = 0; y < shift; ++y) {
+    for (int x = 0; x < WIDTH; ++x) {
+      if (m_grid[y][x] != CELL_EMPTY) {
+        overflow = true;
+      }
+    }
+  }
+  for (int y = 0; y < ACTUAL_HEIGHT - shift; ++y) {
+    m_grid[y] = m_grid[y + shift];
+  }
+  for (int y = ACTUAL_HEIGHT - shift; y < ACTUAL_HEIGHT; ++y) {
+    m_grid[y].fill(CELL_GARBAGE);
+    m_grid[y][safeHole] = CELL_EMPTY;
+  }
+  return !overflow;
+}
+
 int Grid::getCell(int x, int y) const {
   if (!isValidPosition(x, y)) {
     return -1;

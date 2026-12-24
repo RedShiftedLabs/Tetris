@@ -94,6 +94,8 @@ public:
   // Wall kick data for SRS (Super Rotation System) - advanced feature
   static std::array<Position, 5>
   GetWallKickData(TetrominoType type, uint8_t fromRotation, uint8_t toRotation);
+  static std::array<Position, 6>
+  Get180WallKickData(TetrominoType type, uint8_t fromRotation);
 
 private:
   TetrominoType m_type : 3; // Only need 3 bits for 7 types

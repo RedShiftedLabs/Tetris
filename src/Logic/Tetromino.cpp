@@ -27,6 +27,24 @@ constexpr std::array<WallKickTests, 8> I_KICKS = {{
 constexpr WallKickTests O_KICKS_SINGLE_TEST = {
     {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}}};
 
+// SRS+ / TETR.IO 180-degree wall kick tables converted to screen Y-down coords.
+constexpr std::array<std::array<Position, 6>, 4> JLSTZ_180_KICKS = {{
+    {{{0, 0}, {0, -1}, {+1, -1}, {-1, -1}, {+1, 0}, {-1, 0}}},   // 0 -> 2
+    {{{0, 0}, {+1, 0}, {+1, -2}, {+1, -1}, {0, -2}, {0, -1}}},   // 1 -> 3
+    {{{0, 0}, {0, +1}, {-1, +1}, {+1, +1}, {-1, 0}, {+1, 0}}},   // 2 -> 0
+    {{{0, 0}, {-1, 0}, {-1, -2}, {-1, -1}, {0, -2}, {0, -1}}},   // 3 -> 1
+}};
+
+constexpr std::array<std::array<Position, 6>, 4> I_180_KICKS = {{
+    {{{0, 0}, {0, -1}, {-1, 0}, {+1, 0}, {-2, 0}, {+2, 0}}},     // 0 -> 2
+    {{{0, 0}, {+1, 0}, {0, -1}, {0, +1}, {0, -2}, {0, +2}}},     // 1 -> 3
+    {{{0, 0}, {0, +1}, {+1, 0}, {-1, 0}, {+2, 0}, {-2, 0}}},     // 2 -> 0
+    {{{0, 0}, {-1, 0}, {0, +1}, {0, -1}, {0, +2}, {0, -2}}},     // 3 -> 1
+}};
+
+constexpr std::array<Position, 6> O_180_KICKS = {
+    {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}}};
+
 RotationTransition GetTransitionType(uint8_t fromRotation, uint8_t toRotation) {
   if (fromRotation == 0 && toRotation == 1) {
     return RotationTransition::R01;
@@ -110,4 +128,15 @@ std::array<Position, 5> Tetromino::GetWallKickData(TetrominoType type,
     return I_KICKS[static_cast<uint8_t>(transition)];
   } // J, L, S, Z, T pieces
   return JLSTZ_KICKS[static_cast<uint8_t>(transition)];
+}
+
+std::array<Position, 6> Tetromino::Get180WallKickData(TetrominoType type,
+                                                      uint8_t fromRotation) {
+  if (type == TetrominoType::O) {
+    return O_180_KICKS;
+  }
+  if (type == TetrominoType::I) {
+    return I_180_KICKS[fromRotation & 3];
+  }
+  return JLSTZ_180_KICKS[fromRotation & 3];
 }

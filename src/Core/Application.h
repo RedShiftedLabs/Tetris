@@ -35,34 +35,56 @@ public:
   void RunFrame();
   void Quit();
 
-  bool IsRunning() const { return m_isRunning; }
-  SDL_Window *GetWindow() const { return m_window; }
-  SDL_GLContext GetGLContext() const { return m_glContext; }
-  glm::vec2 GetWindowDimensions() const;
-  glm::vec2 GetFramebufferDimensions() const {
+  [[nodiscard]] bool IsRunning() const {
+    return m_isRunning;
+  }
+  [[nodiscard]] SDL_Window *GetWindow() const {
+    return m_window;
+  }
+  [[nodiscard]] SDL_GLContext GetGLContext() const {
+    return m_glContext;
+  }
+  [[nodiscard]] glm::vec2 GetWindowDimensions() const;
+  [[nodiscard]] glm::vec2 GetFramebufferDimensions() const {
     return {static_cast<float>(m_framebufferWidth),
             static_cast<float>(m_framebufferHeight)};
   }
-  double GetDeltaTime() const { return m_deltaTime; }
-  bool IsVSyncEnabled() const { return m_vsyncEnabled; }
+  [[nodiscard]] double GetDeltaTime() const {
+    return m_deltaTime;
+  }
+  [[nodiscard]] bool IsVSyncEnabled() const {
+    return m_vsyncEnabled;
+  }
 
-  InputManager *GetInputManager() const { return m_inputManager.get(); }
+  [[nodiscard]] InputManager *GetInputManager() const {
+    return m_inputManager.get();
+  }
 
-  Renderer *GetRenderer() const { return m_renderer.get(); }
-  TextRenderer *GetTextRenderer() const { return m_textRenderer.get(); }
-  GameStateManager *GetStateManager() const { return m_gameStateManager.get(); }
+  [[nodiscard]] Renderer *GetRenderer() const {
+    return m_renderer.get();
+  }
+  [[nodiscard]] TextRenderer *GetTextRenderer() const {
+    return m_textRenderer.get();
+  }
+  [[nodiscard]] GameStateManager *GetStateManager() const {
+    return m_gameStateManager.get();
+  }
 
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
+  void TriggerBloom(float boost);
   void ToggleExitPrompt();
   void HandleMenuNavigation(std::vector<Button> &buttons, int &selected);
 
-  AudioManager *GetAudioManager() const { return m_audioManager.get(); }
+  [[nodiscard]] AudioManager *GetAudioManager() const {
+    return m_audioManager.get();
+  }
   Profile profile;
   RunStore runs;
   void ApplySettings();
   HighScoreManager *GetHighScoreManager(GameMode mode = GameMode::Marathon,
-                                        uint32_t seed = 0);
+                                        uint32_t seed = 0,
+                                        int targetLines = 40);
 
 private:
   SDL_Window *m_window = nullptr;
@@ -73,6 +95,7 @@ private:
   std::unique_ptr<AudioManager> m_audioManager;
   std::array<std::unique_ptr<HighScoreManager>, 5> m_scores;
   uint32_t m_dailySeed = 0;
+  int m_sprintTarget = 40;
 
   std::string m_windowTitle;
   bool m_isRunning;
@@ -92,6 +115,7 @@ private:
   bool m_focused = true;
   bool m_isExitPromptActive = false;
   float m_exitPromptAnimTimer = 0.0f;
+  float m_bloomBoost = 0.0f;
   std::vector<Button> m_exitPromptButtons;
   int m_selectedExitButton = 0;
 

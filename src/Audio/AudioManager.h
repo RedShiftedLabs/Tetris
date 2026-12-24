@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioID.h"
+#include "GameMode.h"
 #include <array>
 #include <map>
 #include <memory>
@@ -23,9 +24,11 @@ public:
 
   void Play(SFX_ID id, float pitch = 1.f);
   void Play(Music_ID id, bool loop = true);
-  void StartRun(int countdown);
+  void StartRun(int countdown, Music_ID track = Music_ID::GameBGM);
+  static Music_ID TrackForMode(GameMode mode);
   void PlayCountdown(int seconds);
   void SetPaused(bool paused);
+  void SetMusicIntensity(float pitch);
   void StopMusic();
 
   void SetMasterVolume(float volume);
@@ -35,12 +38,14 @@ public:
   float GetMasterVolume() const { return m_masterVolume; }
   float GetMusicVolume() const { return m_musicVolume; }
   float GetSfxVolume() const { return m_sfxVolume; }
+  float GetMusicPitch() const { return m_musicPitch; }
+  bool IsMusicPlaying() const { return m_musicPlaying; }
 
 private:
   void LoadAudioFiles();
   void LoadSound(SFX_ID id, const char *name, float gain,
                  unsigned intervalMs = 0);
-  bool LoadMusic(Music_ID id, const std::string &path);
+  bool LoadMusic(Music_ID id, const std::string &path, float gain);
 
   ma_engine m_engine;
   ma_sound_group m_masterGroup;
@@ -50,8 +55,10 @@ private:
   float m_masterVolume = 1.0f;
   float m_musicVolume = 1.0f;
   float m_sfxVolume = 1.0f;
+  float m_musicPitch = 1.0f;
 
   bool m_isInitialized = false;
+  bool m_musicPlaying = false;
 
   struct Effect {
     std::unique_ptr<ma_sound> sound;

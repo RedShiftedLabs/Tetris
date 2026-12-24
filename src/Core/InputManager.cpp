@@ -2,6 +2,7 @@
 #include "Keys.h"
 #include "UI/Button.h"
 #include <algorithm>
+#include <array>
 
 InputManager::InputManager() = default;
 InputManager::~InputManager() {
@@ -14,6 +15,7 @@ InputManager::~InputManager() {
 void InputManager::HandleEvent(const SDL_Event &event) {
   switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
+      m_usingGamepad = false;
       if (event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT) {
         if (!m_keysPressed[event.key.scancode]) {
           m_keysJustPressed[event.key.scancode] = true;
@@ -30,6 +32,7 @@ void InputManager::HandleEvent(const SDL_Event &event) {
       break;
 
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+      m_usingGamepad = false;
       m_mousePos = {event.button.x, event.button.y};
       int button = event.button.button;
       if (button >= 1 && button <= 5) {
@@ -76,6 +79,9 @@ void InputManager::HandleEvent(const SDL_Event &event) {
           SDL_CloseGamepad(p.device);
           p = {};
         }
+      if (!HasGamepad(0) && !HasGamepad(1)) {
+        m_usingGamepad = false;
+      }
       break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -86,9 +92,12 @@ void InputManager::HandleEvent(const SDL_Event &event) {
             break;
           }
           bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-          if (down && !p.held[b]) {
-            p.pressed[b] = true;
-            p.last = b;
+          if (down) {
+            m_usingGamepad = true;
+            if (!p.held[b]) {
+              p.pressed[b] = true;
+              p.last = b;
+            }
           }
           p.held[b] = down;
         }
@@ -143,6 +152,60 @@ bool InputManager::IsGamepadButtonPressed(int button, int player) const {
 bool InputManager::IsGamepadButtonJustPressed(int button, int player) const {
   return player >= 0 && player < 2 && button >= 0 &&
          button < SDL_GAMEPAD_BUTTON_COUNT && m_pads[player].pressed[button];
+}
+
+bool InputManager::HasGamepad(int player) const {
+  return player >= 0 && player < 2 && m_pads[player].device != nullptr;
+}
+
+bool InputManager::UsingGamepad() const {
+  return m_usingGamepad && (HasGamepad(0) || HasGamepad(1));
+}
+
+std::string InputManager::GamepadButtonName(int button, int player,
+    bool compact) const {
+  const auto btn = static_cast<SDL_GamepadButton>(button);
+  SDL_Gamepad *pad =
+    (player >= 0 && player < 2) ? m_pads[player].device : nullptr;
+  if (!pad && player == 0 && m_pads[1].device) {
+    pad = m_pads[1].device;
+  }
+  if (pad) {
+    switch (SDL_GetGamepadButtonLabel(pad, btn)) {
+      case SDL_GAMEPAD_BUTTON_LABEL_A:
+        return "A";
+      case SDL_GAMEPAD_BUTTON_LABEL_B:
+        return "B";
+      case SDL_GAMEPAD_BUTTON_LABEL_X:
+        return "X";
+      case SDL_GAMEPAD_BUTTON_LABEL_Y:
+        return "Y";
+      case SDL_GAMEPAD_BUTTON_LABEL_CROSS:
+        return "Cross";
+      case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE:
+        return "Circle";
+      case SDL_GAMEPAD_BUTTON_LABEL_SQUARE:
+        return "Square";
+      case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:
+        return compact ? "Tri" : "Triangle";
+      default:
+        break;
+    }
+  }
+  static constexpr std::array fullNames{
+    "South",       "East",          "West",           "North",
+    "Back",        "Guide",         "Start",          "Left stick",
+    "Right stick", "Left shoulder", "Right shoulder", "D-pad up",
+    "D-pad down",  "D-pad left",    "D-pad right"};
+  static constexpr std::array shortNames{
+    "South", "East",  "West",   "North",  "Back",
+    "Guide", "Start", "L3",     "R3",     "LB",
+    "RB",    "D-Up",  "D-Down", "D-Left", "D-Right"};
+  if (button >= 0 && static_cast<size_t>(button) < fullNames.size()) {
+    return compact ? shortNames[button] : fullNames[button];
+  }
+  const char *sdlName = SDL_GetGamepadStringForButton(btn);
+  return sdlName ? sdlName : "-";
 }
 
 glm::vec2 InputManager::GetMousePositionInFramebuffer(

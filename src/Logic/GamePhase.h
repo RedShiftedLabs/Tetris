@@ -1,3 +1,3 @@
 #pragma once
 
-enum class GamePhase { GetReady, Playing, Paused, GameOver };
+enum class GamePhase { GetReady, Playing, Paused, ConfirmRestart, GameOver };

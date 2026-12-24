@@ -90,13 +90,13 @@ bool AudioManager::Mix(float *output, ma_uint64 frames) {
 void AudioManager::LoadAudioFiles() {
   // Keep repeated actions behind the melodic cues. Intervals use the audio
   // clock so key repeat, frame rate and network catch-up cannot flood the mix.
-  LoadSound(SFX_ID::Move, "move_in_sideways.wav", .33f, 70);
-  LoadSound(SFX_ID::Rotate, "rotate_piece.wav", .55f, 45);
-  LoadSound(SFX_ID::Lock, "lock.wav", 1.f);
-  LoadSound(SFX_ID::SoftDrop, "chimes/step.wav", .25f, 85);
-  LoadSound(SFX_ID::HardDrop, "retro-zap-sound.mp3", .82f);
-  LoadSound(SFX_ID::Hold, "hold_piece_spawn.wav", .50f);
-  LoadSound(SFX_ID::Swap, "hold_piece_taken.wav", .50f);
+  LoadSound(SFX_ID::Move, "game/move.wav", .36f, 65);
+  LoadSound(SFX_ID::Rotate, "game/rotate.wav", .52f, 45);
+  LoadSound(SFX_ID::Lock, "game/lock.wav", .82f);
+  LoadSound(SFX_ID::SoftDrop, "chimes/step.wav", .30f, 85);
+  LoadSound(SFX_ID::HardDrop, "game/hard_drop.wav", .72f);
+  LoadSound(SFX_ID::Hold, "game/hold.wav", .54f);
+  LoadSound(SFX_ID::Swap, "game/swap.wav", .56f);
   LoadSound(SFX_ID::HoldFail, "chimes/denied.wav", .44f, 180);
 
   LoadSound(SFX_ID::SingleLine, "chimes/clear1.wav", .64f);
@@ -105,25 +105,34 @@ void AudioManager::LoadAudioFiles() {
   LoadSound(SFX_ID::Tetris, "chimes/clear4.wav", .76f);
   LoadSound(SFX_ID::Spin, "chimes/spin.wav", .72f);
   LoadSound(SFX_ID::PerfectClear, "chimes/perfect.wav", .75f);
-  LoadSound(SFX_ID::LevelUp, "level_up.wav", .58f);
+  LoadSound(SFX_ID::LevelUp, "game/level_up.wav", .62f);
+  LoadSound(SFX_ID::GarbageSend, "game/attack.wav", .54f, 80);
+  LoadSound(SFX_ID::GarbageHit, "game/garbage.wav", .68f, 120);
 
-  LoadSound(SFX_ID::Countdown, "counting..1..2..3.wav", 1.f);
-  LoadSound(SFX_ID::TimeWarning, "counting..1..2..3.wav", .72f);
-  LoadSound(SFX_ID::Pause, "pause.wav", .42f);
-  LoadSound(SFX_ID::Resume, "remuse.wav", .80f);
-  LoadSound(SFX_ID::GameOver, "game_over.wav", .62f);
+  LoadSound(SFX_ID::Countdown, "game/countdown.wav", .72f);
+  LoadSound(SFX_ID::TimeWarning, "chimes/time_warn.wav", .52f);
+  LoadSound(SFX_ID::Danger, "chimes/danger.wav", .44f, 2400);
+  LoadSound(SFX_ID::Pause, "ui/pause.wav", .54f);
+  LoadSound(SFX_ID::Resume, "ui/resume.wav", .58f);
+  LoadSound(SFX_ID::GameOver, "game/game_over.wav", .68f);
   LoadSound(SFX_ID::Victory, "chimes/finish.wav", .72f);
   LoadSound(SFX_ID::Draw, "chimes/draw.wav", .62f);
-  LoadSound(SFX_ID::PersonalBest, "universfield-video-game-bonus-323603.mp3",
-            .40f);
-  LoadSound(SFX_ID::Unlock, "mixkit-unlock-game-notification-253.wav", .44f);
+  LoadSound(SFX_ID::PersonalBest, "game/personal_best.wav", .62f);
+  LoadSound(SFX_ID::Unlock, "game/unlock.wav", .60f);
 
-  LoadSound(SFX_ID::MenuMove, "chimes/focus.wav", .32f, 60);
-  LoadSound(SFX_ID::MenuSelect, "juniorsoundays-ui-sound-95-532185.mp3", 1.25f);
-  LoadSound(SFX_ID::MenuBack, "chimes/back.wav", .43f);
-  LoadSound(SFX_ID::MenuClick, "back.wav", .33f, 40);
-  LoadSound(SFX_ID::Error, "ALERT_Error.wav", .46f, 350);
-  LoadMusic(Music_ID::GameBGM, "Audios/BGM/gameBGM.mp3");
+  LoadSound(SFX_ID::MenuMove, "ui/focus.wav", .44f, 55);
+  LoadSound(SFX_ID::MenuSelect, "ui/select.wav", .60f);
+  LoadSound(SFX_ID::MenuBack, "ui/back.wav", .52f);
+  LoadSound(SFX_ID::MenuClick, "ui/click.wav", .48f, 40);
+  LoadSound(SFX_ID::MenuTab, "ui/tab.wav", .52f, 60);
+  LoadSound(SFX_ID::Error, "ui/error.wav", .56f, 350);
+  LoadMusic(Music_ID::MenuBGM, "Audios/BGM/menuBGM.wav", .34f);
+  LoadMusic(Music_ID::GameBGM, "Audios/BGM/gameBGM.mp3", .29f);
+  LoadMusic(Music_ID::ArcadeBGM, "Audios/BGM/arcadeBGM.wav", .20f);
+  LoadMusic(Music_ID::ZenBGM, "Audios/BGM/zenBGM.wav", .34f);
+  LoadMusic(Music_ID::DailyBGM, "Audios/BGM/dailyBGM.wav", .32f);
+  LoadMusic(Music_ID::VersusBGM, "Audios/BGM/versusBGM.wav", .30f);
+  LoadMusic(Music_ID::KingBGM, "Audios/BGM/kingBGM.wav", .31f);
 }
 
 void AudioManager::LoadSound(SFX_ID id, const char *name, float gain,
@@ -136,14 +145,14 @@ void AudioManager::LoadSound(SFX_ID id, const char *name, float gain,
   m_sfx[static_cast<size_t>(id)] = {std::move(sound), intervalMs};
 }
 
-bool AudioManager::LoadMusic(Music_ID id, const std::string &path) {
+bool AudioManager::LoadMusic(Music_ID id, const std::string &path, float gain) {
   auto music = std::make_unique<ma_sound>();
   // Load music as a stream to save memory
   if (!LoadAudio(&m_engine, &m_musicGroup, music.get(), path,
                  MA_SOUND_FLAG_STREAM))
     return false;
   // Leave headroom for impacts and score cues at full slider volume.
-  ma_sound_set_volume(music.get(), .29f);
+  ma_sound_set_volume(music.get(), gain);
   m_music[id] = std::move(music);
   return true;
 }
@@ -169,6 +178,7 @@ void AudioManager::Shutdown() {
   ma_sound_group_uninit(&m_masterGroup);
   ma_engine_uninit(&m_engine);
   m_isInitialized = false;
+  m_musicPlaying = false;
 }
 
 void AudioManager::Play(SFX_ID id, float pitch) {
@@ -187,7 +197,26 @@ void AudioManager::Play(SFX_ID id, float pitch) {
   ma_sound_start(sound);
 }
 
-void AudioManager::StartRun(int countdown) {
+Music_ID AudioManager::TrackForMode(GameMode mode) {
+  switch (mode) {
+  case GameMode::Zen:
+    return Music_ID::ZenBGM;
+  case GameMode::Daily:
+    return Music_ID::DailyBGM;
+  case GameMode::Bot:
+  case GameMode::Local:
+  case GameMode::Online:
+    return Music_ID::VersusBGM;
+  case GameMode::Sprint:
+  case GameMode::Ultra:
+    return Music_ID::ArcadeBGM;
+  case GameMode::Marathon:
+    return Music_ID::GameBGM;
+  }
+  return Music_ID::GameBGM;
+}
+
+void AudioManager::StartRun(int countdown, Music_ID track) {
   // A fast restart can arrive while the previous result is still ringing.
   for (auto id : {SFX_ID::GameOver, SFX_ID::Victory, SFX_ID::Draw,
                   SFX_ID::PersonalBest, SFX_ID::Unlock, SFX_ID::PerfectClear}) {
@@ -195,13 +224,16 @@ void AudioManager::StartRun(int countdown) {
     if (sound && ma_sound_is_playing(sound))
       ma_sound_set_fade_in_milliseconds(sound, -1.f, 0.f, 20);
   }
-  Play(Music_ID::GameBGM);
+  StopMusic();
+  Play(track);
   PlayCountdown(countdown);
 }
 
 void AudioManager::PlayCountdown(int seconds) {
-  if (seconds > 0)
-    Play(SFX_ID::Countdown);
+  if (seconds > 0) {
+    static constexpr float pitches[] = {1.12f, 1.f, .89f};
+    Play(SFX_ID::Countdown, seconds <= 3 ? pitches[seconds - 1] : 1.f);
+  }
 }
 
 void AudioManager::SetPaused(bool paused) {
@@ -212,26 +244,46 @@ void AudioManager::SetPaused(bool paused) {
   Play(paused ? SFX_ID::Pause : SFX_ID::Resume);
 }
 
+void AudioManager::SetMusicIntensity(float pitch) {
+  if (!m_isInitialized)
+    return;
+  m_musicPitch = std::clamp(pitch, 1.f, 1.15f);
+  if (m_musicPlaying && m_music.contains(m_currentMusic))
+    ma_sound_set_pitch(m_music[m_currentMusic].get(), m_musicPitch);
+}
+
 void AudioManager::Play(Music_ID id, bool loop) {
   if (!m_isInitialized || !m_music.contains(id)) {
     return;
   }
 
-  if (id != m_currentMusic)
+  if (m_musicPlaying && id == m_currentMusic) {
+    return;
+  }
+
+  if (m_musicPlaying)
     StopMusic();
 
   ma_sound_group_set_fade_in_milliseconds(&m_musicGroup, 1.f, 1.f, 0);
   m_currentMusic = id;
+  m_musicPitch = 1.f;
   ma_sound *pMusic = m_music[m_currentMusic].get();
+  ma_sound_set_pitch(pMusic, 1.f);
+  ma_sound_seek_to_pcm_frame(pMusic, 0);
   ma_sound_set_looping(pMusic, static_cast<ma_bool32>(loop));
   ma_sound_start(pMusic);
+  m_musicPlaying = true;
 }
 
 void AudioManager::StopMusic() {
   if (!m_isInitialized || !m_music.contains(m_currentMusic)) {
     return;
   }
-  ma_sound_stop(m_music[m_currentMusic].get());
+  ma_sound *pMusic = m_music[m_currentMusic].get();
+  ma_sound_stop(pMusic);
+  ma_sound_set_pitch(pMusic, 1.f);
+  m_musicPitch = 1.f;
+  m_musicPlaying = false;
 }
 
 void AudioManager::SetMasterVolume(float volume) {

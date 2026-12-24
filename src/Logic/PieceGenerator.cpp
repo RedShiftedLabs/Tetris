@@ -9,6 +9,32 @@ uint32_t DailySeed() {
          unsigned(today.day());
 }
 
+uint32_t ShiftDailySeed(uint32_t yyyymmdd, int deltaDays) {
+  using namespace std::chrono;
+  const int y = static_cast<int>(yyyymmdd / 10000);
+  const unsigned m = (yyyymmdd / 100) % 100;
+  const unsigned d = yyyymmdd % 100;
+  const year_month_day ymd{year{y}, month{m}, day{d}};
+  if (!ymd.ok()) {
+    return DailySeed();
+  }
+  const sys_days nextDays = sys_days{ymd} + days{deltaDays};
+  const year_month_day out{nextDays};
+  const year_month_day today{floor<days>(system_clock::now())};
+  const year_month_day clamped = (sys_days{out} > sys_days{today}) ? today : out;
+  return static_cast<uint32_t>(int(clamped.year()) * 10000 +
+                               unsigned(clamped.month()) * 100 +
+                               unsigned(clamped.day()));
+}
+
+std::string FormatDailyDate(uint32_t yyyymmdd) {
+  auto s = std::to_string(yyyymmdd);
+  if (s.size() != 8) {
+    return "Today";
+  }
+  return s.substr(0, 4) + "-" + s.substr(4, 2) + "-" + s.substr(6, 2);
+}
+
 PieceGenerator::PieceGenerator(uint32_t seed) : m_rng(seed) { fillBag(); }
 
 TetrominoType PieceGenerator::getNext() {

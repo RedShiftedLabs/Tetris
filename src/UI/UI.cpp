@@ -1,7 +1,12 @@
 #include "UI.h"
 #include "Icons.h"
+#include "InputManager.h"
 #include "RenderUtils.h"
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
 
 using namespace Theme;
 
@@ -10,6 +15,12 @@ constexpr float Cell = 35;
 constexpr float Rail = 198;
 constexpr float BoardWidth = Grid::WIDTH * Cell;
 constexpr float BoardHeight = Grid::VISIBLE_HEIGHT * Cell;
+
+std::string FormatRate(double val, const char *suffix) {
+  std::ostringstream oss;
+  oss << std::fixed << std::setprecision(1) << val << suffix;
+  return oss.str();
+}
 } // namespace
 
 glm::vec2 UI::At(float x, float y) const {
@@ -51,19 +62,29 @@ void UI::Update(float dt, const TetrisGame &game) {
   m_level = game.GetLevel();
 }
 
-void UI::RenderBoard(const Canvas &ui) const {
+void UI::RenderBoard(const Canvas &ui, float danger) const {
   const auto size = glm::vec2(BoardWidth, BoardHeight) * m_scale;
   const glm::vec2 center(m_boardCenter.x, m_screen.y - m_boardCenter.y);
+  const float time = static_cast<float>(SDL_GetTicks() % 3600000) / 1000.f;
+  const float pulse =
+      ReducedMotion ? 0.85f
+                    : 0.55f + 0.45f * std::sin(time * (6.f + 6.f * danger));
+  const glm::vec4 borderColor =
+      danger > 0.f ? glm::mix(Tint(Edge, .18f), Cherry, danger * pulse)
+                   : Tint(Edge, .18f);
   ui.Panel(center, size + glm::vec2(18 * m_scale), m_scale, Surface,
-           Tint(Edge, .18f));
+           borderColor);
   ui.Rect(center, size, Ink);
   // Inlaid corner markers keep the playfield distinct from the side panels.
   for (int x : {-1, 1}) {
     for (int y : {-1, 1}) {
       const auto corner =
           center + glm::vec2(x, y) * (size * .5f + glm::vec2(5 * m_scale));
-      const auto color =
+      auto color =
           y < 0 ? (x < 0 ? Pink : Lime) : (x < 0 ? Tint(Blue, .25f) : Cherry);
+      if (danger >= 0.5f) {
+        color = glm::mix(color, Cherry, danger * pulse);
+      }
       ui.Rect(corner - glm::vec2(x * 12 * m_scale, 0),
               glm::vec2(28, 4) * m_scale, color);
       ui.Rect(corner - glm::vec2(0, y * 12 * m_scale),
@@ -72,7 +93,8 @@ void UI::RenderBoard(const Canvas &ui) const {
   }
 }
 
-void UI::Stats(const Canvas &ui, const TetrisGame &game, int best) const {
+void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
+               const TetrisGame *pbGhost, int pbTimeMs) const {
   const float s = m_scale;
   const float h = m_portrait ? 250 : 348;
   const auto center = m_portrait ? At(189, 197) : At(-302, 64);
@@ -82,45 +104,121 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best) const {
   const float label = std::max(10.f, 13 * s);
   const float number = (m_portrait ? 18 : 22) * s;
   ui.Panel(center, glm::vec2(Rail, h) * s, s);
-  bool sprint = game.Mode() == GameMode::Sprint;
-  bool ultra = game.Mode() == GameMode::Ultra;
-  ui.Label(ModeName(game.Mode()), at(0, 138), label, Lime, "Title", 166 * s);
+  const bool sprint = game.Mode() == GameMode::Sprint;
+  const bool ultra = game.Mode() == GameMode::Ultra;
+  const std::string modeTitle =
+      sprint ? ("Sprint " + std::to_string(game.GoalLines()) + "L")
+             : ModeName(game.Mode());
+  ui.Label(modeTitle, at(0, 140), label, Lime, "Title", 166 * s);
   ui.Label(sprint ? FormatTime(game.ElapsedMs())
                   : PaddedNumber(game.GetScore(), 6),
-           at(0, 95), (26 + m_scorePulse * 2) * s,
+           at(0, 98), (25 + m_scorePulse * 2) * s,
            glm::mix(Paper, Lime, m_scorePulse), "Title", 166 * s);
-  ui.Icon(ICON_FA_TROPHY, at(-71, 45), 18 * s, Pink);
-  ui.Label("BEST", at(-34, 45), label * .92f, Muted, "Default", 45 * s);
+  ui.Icon(ICON_FA_TROPHY, at(-71, 50), 17 * s, Pink);
+  ui.Label("BEST", at(-34, 50), label * .90f, Muted, "Default", 45 * s);
   ui.Label(sprint ? (best ? FormatTime(best) : "--:--.--")
                   : PaddedNumber(std::max(best, game.GetScore()), 6),
-           at(80, 45), label, Paper, "Default", 90 * s, 1);
-  ui.Rect(at(0, 12), {156 * s, 1.5f * s}, Edge);
-  ui.Label("Level", at(-78, -25), label, Pink, "Default", 80 * s, 0);
-  ui.Label(PaddedNumber(game.GetLevel(), 2), at(78, -25), number,
+           at(80, 50), label, Paper, "Default", 90 * s, 1);
+  ui.Rect(at(0, 22), {156 * s, 1.5f * s}, Edge);
+  ui.Label("Level", at(-78, -11), label, Pink, "Default", 80 * s, 0);
+  ui.Label(PaddedNumber(game.GetLevel(), 2), at(78, -11), number * .92f,
            glm::mix(Paper, Pink, m_levelPulse), "Title", 68 * s, 1);
-  ui.Label("Lines", at(-78, -73), label, Tint(Blue, .55f), "Default", 80 * s,
+  ui.Label("Lines", at(-78, -48), label, Tint(Blue, .55f), "Default", 80 * s,
            0);
-  ui.Label(std::to_string(game.GetLinesCleared()), at(78, -73), number, Paper,
-           "Title", 68 * s, 1);
+  ui.Label(sprint ? (std::to_string(game.GetLinesCleared()) + "/" +
+                     std::to_string(game.GoalLines()))
+                  : std::to_string(game.GetLinesCleared()),
+           at(78, -48), number * .92f, Paper, "Title", 80 * s, 1);
+
+  const int faults = game.FinesseFaults();
+  ui.Label(FormatRate(game.PiecesPerSec(), " PPS"), at(-78, -83), label * .90f,
+           Tint(Blue, .6f), "Default", 92 * s, 0);
+  ui.Label(std::to_string(faults) + "F", at(78, -83), label * .90f,
+           faults == 0 ? Lime : Pink, "Default", 64 * s, 1);
+
   if (ultra) {
-    ui.Label("Time left", at(0, -112), label, Muted, "Default");
-    ui.Label(FormatTime(120000 - game.ElapsedMs()), at(0, -148), number,
-             game.ElapsedMs() > 110000 ? Cherry : Lime, "Title", 166 * s);
+    ui.Label("Time left", at(0, -116), label * .92f, Muted, "Default");
+    ui.Label(FormatTime(std::max(0, 120000 - game.ElapsedMs())), at(0, -148),
+             number, game.ElapsedMs() > 110000 ? Cherry : Lime, "Title",
+             166 * s);
     return;
   }
-  int lines = game.GetLinesCleared() % 10;
-  ui.Meter(at(0, -119), glm::vec2(161, 10) * s,
-           sprint ? game.GetLinesCleared() / 4 : lines, Pink);
-  ui.Label(sprint ? std::to_string(std::max(0, 40 - game.GetLinesCleared())) +
-                        " remaining"
-           : game.Mode() == GameMode::Zen
-               ? "Hard drop to lock"
-               : std::to_string(10 - lines) + " to level up",
-           at(0, -146), std::max(9.f, 11 * s), Muted, "Default", 168 * s);
+  const int goal = std::max(1, game.GoalLines());
+  const int linesMod = game.GetLinesCleared() % 10;
+  const int segments =
+      sprint ? std::clamp((game.GetLinesCleared() * 10) / goal, 0, 10)
+             : linesMod;
+  ui.Meter(at(0, -120), glm::vec2(161, 10) * s, segments, Pink);
+
+  if (sprint && pbGhost && pbTimeMs > 0) {
+    const float ghostFrac =
+        std::clamp(static_cast<float>(pbGhost->GetLinesCleared()) / goal, 0.f,
+                   1.f);
+    const float barW = 161.f * s;
+    const float markerX = at(0, -120).x - barW * 0.5f + barW * ghostFrac;
+    ui.Rect({markerX, at(0, -120).y}, glm::vec2(3.f * s, 15.f * s), Lime);
+    const int diff = game.GetLinesCleared() - pbGhost->GetLinesCleared();
+    const std::string pace =
+        diff == 0 ? ("PB " + FormatTime(pbTimeMs))
+                  : ((diff > 0 ? "+" : "") + std::to_string(diff) +
+                     "L vs PB");
+    ui.Label(pace, at(0, -147), std::max(9.f, 10.5f * s),
+             diff >= 0 ? Lime : Cherry, "Default", 168 * s);
+  } else {
+    ui.Label(sprint ? std::to_string(std::max(0, goal - game.GetLinesCleared())) +
+                          " remaining"
+             : game.Mode() == GameMode::Zen
+                 ? "Hard drop to lock"
+                 : std::to_string(10 - linesMod) + " to level up",
+             at(0, -147), std::max(9.f, 10.5f * s), Muted, "Default", 168 * s);
+  }
+}
+
+void UI::GhostBoard(const Canvas &ui, const TetrisGame &ghost,
+                    int pbTimeMs) const {
+  const float s = m_scale;
+  const auto center = At(-485, 0);
+  ui.Panel(center, glm::vec2(138, 286) * s, s, Surface, Pink);
+  ui.Label("PB GHOST", center + glm::vec2(0, 124 * s), 12 * s, Pink, "Title",
+           124 * s);
+  ui.Rect(center + glm::vec2(0, -8 * s), glm::vec2(114, 224) * s, Ink);
+
+  const float cellSize = 10.8f * s;
+  auto drawCell = [&](int x, int y, glm::vec4 col) {
+    if (y < Grid::BUFFER_ZONE || y >= Grid::ACTUAL_HEIGHT)
+      return;
+    const float px = center.x + (x - 4.5f) * cellSize;
+    const float py =
+        center.y - 8.f * s + (9.5f - (y - Grid::BUFFER_ZONE)) * cellSize;
+    ui.Rect({px, py}, glm::vec2(cellSize * 0.9f), col);
+  };
+  for (int y = Grid::BUFFER_ZONE; y < Grid::ACTUAL_HEIGHT; ++y) {
+    for (int x = 0; x < Grid::WIDTH; ++x) {
+      const int v = ghost.GetGrid().getCell(x, y);
+      if (v > 0) {
+        auto col = v == Grid::CELL_GARBAGE
+                       ? TetrisCell::GarbageColor()
+                       : TetrisCell::PieceColor(Color(v - 1));
+        drawCell(x, y, Alpha(col, 0.72f));
+      }
+    }
+  }
+  if (ghost.CanAct()) {
+    const auto &cur = ghost.Current();
+    auto col = TetrisCell::PieceColor(cur.GetColor());
+    for (const auto &b : cur.GetBlocks()) {
+      drawCell(cur.GetX() + b.x, cur.GetY() + b.y, col);
+    }
+  }
+  ui.Label(std::to_string(ghost.GetLinesCleared()) + "/" +
+               std::to_string(ghost.GoalLines()) +
+               (pbTimeMs > 0 ? ("  " + FormatTime(pbTimeMs)) : ""),
+           center + glm::vec2(0, -129 * s), 10 * s, Muted, "Default", 128 * s);
 }
 
 void UI::Preview(const Canvas &ui, glm::vec2 center, const TetrisGame &game,
-                 bool hold, const Bindings &bindings) const {
+                 bool hold, const Bindings &bindings,
+                 const InputManager *input) const {
   const auto piece =
       hold ? game.GetHeldPiece() : std::optional{game.GetNextPiece()};
   const float s = m_scale;
@@ -146,41 +244,87 @@ void UI::Preview(const Canvas &ui, glm::vec2 center, const TetrisGame &game,
     RenderUtils::RenderPiecePreview(&ui.renderer, *piece, content,
                                     (m_portrait ? 30 : 35) * s);
   } else {
-    ui.Key(
-        SDL_GetScancodeName(SDL_Scancode(bindings.keys[size_t(Action::Hold)])),
-        content + glm::vec2(0, 13 * s), 74, s);
+    const bool usePad = input && input->UsingGamepad();
+    const std::string prompt =
+        usePad ? input->GamepadButtonName(bindings.pad[size_t(Action::Hold)], 0,
+                                          true)
+               : SDL_GetScancodeName(
+                     SDL_Scancode(bindings.keys[size_t(Action::Hold)]));
+    ui.Key(prompt, content + glm::vec2(0, 13 * s), 74, s);
     ui.Label("Press to hold", content - glm::vec2(0, 17 * s),
              std::max(9.f, 11 * s), Muted, "Default", 166 * s);
   }
 }
 
-void UI::Controls(const Canvas &ui, const Bindings &bindings) const {
+void UI::Controls(const Canvas &ui, const Bindings &bindings,
+                  const InputManager *input) const {
   float s = m_scale;
+  const bool usePad = input && input->UsingGamepad();
   if (!m_portrait) {
     ui.Panel(At(302, -72), glm::vec2(Rail, 364) * s, s);
-    ui.Label("Controls", At(302, 74), 16 * s, Tint(Blue, .53f));
+    if (usePad) {
+      ui.Icon(ICON_FA_GAMEPAD, At(239, 82), 16 * s, Tint(Blue, .53f));
+      ui.Label("Controls", At(314, 82), 16 * s, Tint(Blue, .53f));
+    } else {
+      ui.Label("Controls", At(302, 82), 16 * s, Tint(Blue, .53f));
+    }
   }
-  auto name = [&](int i) {
-    return std::string(SDL_GetScancodeName(SDL_Scancode(bindings.keys[i])));
+  auto name = [&](int i) -> std::string {
+    if (usePad) {
+      return input->GamepadButtonName(bindings.pad[i], 0, true);
+    }
+    return SDL_GetScancodeName(SDL_Scancode(bindings.keys[i]));
   };
-  for (int i = 0; i < 8; i++) {
-    auto pos = m_portrait ? At(-286 + (i % 4) * 147, -352 - (i / 4) * 44)
-                          : At(221, 30 - i * 36);
+  for (int i = 0; i < 9; i++) {
+    auto pos = m_portrait ? At(-228 + (i % 3) * 195, -346 - (i / 3) * 35)
+                          : At(221, 43 - i * 32);
     float w = m_portrait ? 50 : 63;
-    ui.Key(i == 0 ? name(0) + " " + name(1) : name(i + 1),
-           pos + glm::vec2(w * s * .5f, 0), w, s);
+    std::string cap;
+    if (i == 0) {
+      if (usePad && bindings.pad[0] == SDL_GAMEPAD_BUTTON_DPAD_LEFT &&
+          bindings.pad[1] == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+        cap = "D-L / R";
+      } else {
+        cap = name(0) + " " + name(1);
+      }
+    } else {
+      cap = name(i + 1);
+    }
+    ui.Key(cap, pos + glm::vec2(w * s * .5f, 0), w, s);
     ui.Label(i == 0 ? "Move" : ActionNames[i + 1],
              pos + glm::vec2((w + 8) * s, 0), 12 * s, Paper, "Default",
-             (m_portrait ? 82 : 94) * s, 0);
+             (m_portrait ? 118 : 94) * s, 0);
   }
 }
 
 void UI::Render(const Canvas &ui, const TetrisGame &game, int best,
-                const Bindings &bindings) const {
+                const Bindings &bindings, const InputManager *input,
+                bool isReplay, int replaySpeed, const TetrisGame *pbGhost,
+                int pbTimeMs) const {
   ui.Logo(m_portrait ? At(189, 373) : At(-302, 314), Rail * m_scale);
-  Stats(ui, game, best);
-  Preview(ui, m_portrait ? At(189, -10) : At(302, 242), game, false, bindings);
+  Stats(ui, game, best, pbGhost, pbTimeMs);
+  if (!m_portrait && pbGhost && m_screen.x >= 1140 * m_scale) {
+    GhostBoard(ui, *pbGhost, pbTimeMs);
+  }
+  Preview(ui, m_portrait ? At(189, -10) : At(302, 242), game, false, bindings,
+          input);
   Preview(ui, m_portrait ? At(189, -156) : At(-302, -242), game, true,
-          bindings);
-  Controls(ui, bindings);
+          bindings, input);
+  Controls(ui, bindings, input);
+  if (isReplay) {
+    ui.Label("REPLAY   " + std::to_string(replaySpeed) + "x",
+             m_boardCenter + glm::vec2(0, (BoardHeight * .5f + 22) * m_scale),
+             13 * m_scale, Tint(Blue, 0.55f), "Title");
+  }
+  const float danger = game.DangerLevel();
+  if (danger >= 0.5f && !isReplay) {
+    const float time = static_cast<float>(SDL_GetTicks() % 3600000) / 1000.f;
+    const float pulse =
+        ReducedMotion ? 0.9f
+                      : 0.55f + 0.45f * std::sin(time * (6.f + 6.f * danger));
+    ui.Label("DANGER",
+             m_boardCenter + glm::vec2(0, (BoardHeight * .5f + 22) * m_scale),
+             13 * m_scale, Alpha(Tint(Cherry, .35f * pulse), 0.7f + 0.3f * pulse),
+             "Title");
+  }
 }

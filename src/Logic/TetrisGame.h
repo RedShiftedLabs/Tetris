@@ -12,16 +12,30 @@ class TetrisGame {
 public:
   explicit TetrisGame(GameMode mode = GameMode::Marathon,
                       AudioManager *audio = nullptr,
-                      std::optional<uint32_t> seed = {});
+                      std::optional<uint32_t> seed = {},
+                      bool endlessVersus = false,
+                      int startLevel = 1,
+                      int targetLines = 0);
   void Reset(std::optional<uint32_t> seed = {});
   PlaceResult Update(float deltaTime);
-  void Render(Renderer *renderer, bool reducedMotion = false);
+  void Render(Renderer *renderer, bool reducedMotion = false,
+              bool showGhost = true);
   void MoveLeft();
   void MoveRight();
   void MoveDown();
   void Rotate(bool clockwise = true);
+  void Rotate180();
   void HoldPiece();
+  bool SonicDrop();
   PlaceResult Drop();
+  bool ApplyGarbage(int count, int holeX);
+  void QueueInitialInput(bool hold, int rot);
+  void RecordManualPress(int count = 1) { m_piecePresses += count; }
+  [[nodiscard]] float FallInterval() const;
+  [[nodiscard]] float EffectiveLockDelay() const;
+  [[nodiscard]] int AttackPower(const PlaceResult &result) const;
+  [[nodiscard]] bool HasLineGoal() const { return m_hasLineGoal; }
+  [[nodiscard]] bool IsClearingLines() const { return m_clearingLines; }
 
   [[nodiscard]] bool IsGameOver() const {
     return m_gameOver;
@@ -35,6 +49,14 @@ public:
   [[nodiscard]] bool CanHold() const {
     return CanAct() && m_canSwap;
   }
+  [[nodiscard]] bool IsGrounded() const {
+    return CanAct() && Grounded();
+  }
+  [[nodiscard]] float LockProgress() const;
+  [[nodiscard]] int LockResetsRemaining() const {
+    return std::max(0, MAX_LOCK_RESETS - m_lockResets);
+  }
+  [[nodiscard]] float DangerLevel() const;
   [[nodiscard]] GameMode Mode() const {
     return m_mode;
   }
@@ -74,6 +96,24 @@ public:
   [[nodiscard]] int Quads() const {
     return m_quads;
   }
+  [[nodiscard]] bool B2BActive() const {
+    return m_difficult;
+  }
+  [[nodiscard]] int StartLevel() const {
+    return m_startLevel;
+  }
+  [[nodiscard]] int GoalLines() const {
+    return m_targetLines;
+  }
+  [[nodiscard]] int TotalAttack() const {
+    return m_totalAttack;
+  }
+  [[nodiscard]] int FinesseFaults() const {
+    return m_finesseFaults;
+  }
+  [[nodiscard]] double PiecesPerSec() const;
+  [[nodiscard]] double LinesPerMin() const;
+  [[nodiscard]] double AttackPerMin() const;
   void SetBoardLayout(glm::vec2 topLeft, float cellSize, Renderer *renderer);
   [[nodiscard]] std::optional<Tetromino> GetHeldPiece() const {
     return m_heldPiece;
@@ -106,13 +146,18 @@ private:
   Tetromino m_currentPiece{TetrominoType::I};
   std::optional<Tetromino> m_heldPiece;
   bool m_gameOver = false, m_completed = false, m_canSwap = true,
-       m_rotated = false, m_difficult = false;
-  int m_score = 0, m_level = 1, m_totalLinesCleared = 0, m_comboCount = 0;
+       m_rotated = false, m_difficult = false, m_hasLineGoal = false;
+  int m_score = 0, m_startLevel = 1, m_level = 1, m_targetLines = 40,
+      m_totalLinesCleared = 0, m_comboCount = 0;
   int m_pieces = 0, m_bestCombo = 0, m_spins = 0, m_perfects = 0, m_quads = 0;
+  int m_totalAttack = 0, m_finesseFaults = 0, m_piecePresses = 0;
   double m_elapsed = 0;
   float m_fallTimer = 0, m_lockTimer = 0;
   int m_lockResets = 0;
+  int m_lastKickIndex = 0;
   bool m_clearingLines = false;
+  bool m_queuedHold = false;
+  int m_queuedRot = 0;
   float m_clearAnimationTimer = 0;
   std::vector<int> m_linesToClear;
   static constexpr float CLEAR_ANIMATION_DURATION = 0.3f;
@@ -121,7 +166,7 @@ private:
 
   [[nodiscard]] bool Fits(const Tetromino &piece) const;
   [[nodiscard]] bool Grounded() const;
-  void Reposition(Tetromino piece, bool rotated);
+  void Reposition(Tetromino piece, bool rotated, int kickIndex = 0);
   void Shift(int dx);
   bool Fall();
   PlaceResult Lock();

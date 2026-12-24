@@ -15,33 +15,37 @@
 #include <string_view>
 
 namespace {
-void SetWindowIcon(SDL_Window *window) {
+  void SetWindowIcon(SDL_Window *window) {
 #ifdef __APPLE__
-  // Let the Dock choose the matching Retina size from the bundle's ICNS.
-  const char *base = SDL_GetBasePath();
-  if (base && std::string_view(base).ends_with(".app/Contents/Resources/"))
-    return;
+    // Let the Dock choose the matching Retina size from the bundle's ICNS.
+    const char *base = SDL_GetBasePath();
+    if (base && std::string_view(base).ends_with(".app/Contents/Resources/")) {
+      return;
+    }
 #endif
-  const auto path = Paths::Asset("icon.bmp").u8string();
-  if (auto *icon = SDL_LoadBMP(reinterpret_cast<const char *>(path.c_str()))) {
-    if (!SDL_SetWindowIcon(window, icon))
-      SDL_Log("Failed to set window icon: %s", SDL_GetError());
-    SDL_DestroySurface(icon);
-  } else {
-    SDL_Log("Failed to load window icon: %s", SDL_GetError());
+    const auto path = Paths::Asset("icon.bmp").u8string();
+    if (auto *icon = SDL_LoadBMP(reinterpret_cast<const char *>(path.c_str()))) {
+      if (!SDL_SetWindowIcon(window, icon)) {
+        SDL_Log("Failed to set window icon: %s", SDL_GetError());
+      }
+      SDL_DestroySurface(icon);
+    } else {
+      SDL_Log("Failed to load window icon: %s", SDL_GetError());
+    }
   }
-}
 } // namespace
 
 Application::Application()
-    : m_window(nullptr), m_glContext(nullptr),
-      m_windowTitle(GameConfig::WindowTitle), m_isRunning(false),
-      m_vsyncEnabled(true), m_backgroundColor(Theme::Ink),
-      m_windowWidth(DEFAULT_WIDTH), m_windowHeight(DEFAULT_HEIGHT),
-      m_framebufferWidth(DEFAULT_WIDTH), m_framebufferHeight(DEFAULT_HEIGHT),
-      m_lastFrameTime(0.0), m_deltaTime(0.0) {}
+  : m_window(nullptr), m_glContext(nullptr),
+    m_windowTitle(GameConfig::WindowTitle), m_isRunning(false),
+    m_vsyncEnabled(true), m_backgroundColor(Theme::Ink),
+    m_windowWidth(DEFAULT_WIDTH), m_windowHeight(DEFAULT_HEIGHT),
+    m_framebufferWidth(DEFAULT_WIDTH), m_framebufferHeight(DEFAULT_HEIGHT),
+    m_lastFrameTime(0.0), m_deltaTime(0.0) {}
 
-Application::~Application() { Shutdown(); }
+Application::~Application() {
+  Shutdown();
+}
 
 void Application::Quit() {
   m_isRunning = false;
@@ -49,9 +53,10 @@ void Application::Quit() {
 
 void Application::LoadFonts() {
   const auto load = [this](const char *name, const char *file, GLuint size,
-                           FontType type = FontType::REGULAR) {
-    if (!m_textRenderer->LoadFont(name, FontWeight::REGULAR, file, type, size))
+  FontType type = FontType::REGULAR) {
+    if (!m_textRenderer->LoadFont(name, FontWeight::REGULAR, file, type, size)) {
       throw std::runtime_error(std::string("Failed to load font ") + file);
+    }
   };
   load("Default", "fonts/RussoOne-Regular.ttf", 32);
   load("Title", "fonts/Bungee-Regular.ttf", 64);
@@ -65,7 +70,7 @@ bool Application::Initialize() {
     InitializeSDL();
     InitializeOpenGL();
 
-    m_lastFrameTime = SDL_GetTicks() / 1000.0;
+    m_lastFrameTime = static_cast<double>(SDL_GetTicks()) / 1000.0;
 
     m_renderer = std::make_unique<Renderer>();
     if (!m_renderer->Initialize()) {
@@ -128,18 +133,22 @@ void Application::InitializeSDL() {
     m_windowHeight = std::clamp(desktop.h - 60, MIN_HEIGHT, DEFAULT_HEIGHT);
   }
   // Some drivers expose a core context but no multisampled pixel format.
-  for (int samples : {4, 0}) {
+  for (int samples : {
+         4, 0
+       }) {
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples ? 1 : 0);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
     m_window =
-        SDL_CreateWindow(m_windowTitle.c_str(), m_windowWidth, m_windowHeight,
-                         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
-                             SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!m_window)
+      SDL_CreateWindow(m_windowTitle.c_str(), m_windowWidth, m_windowHeight,
+                       SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
+                       SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!m_window) {
       continue;
+    }
     m_glContext = SDL_GL_CreateContext(m_window);
-    if (m_glContext)
+    if (m_glContext) {
       break;
+    }
     SDL_DestroyWindow(m_window);
     m_window = nullptr;
   }
@@ -155,9 +164,9 @@ void Application::InitializeSDL() {
 
 void Application::InitializeOpenGL() {
   if (!gladLoadGLLoader([](const char *name) {
-        return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name));
-      }) ||
-      !GLAD_GL_VERSION_3_3) {
+  return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name));
+  }) ||
+  !GLAD_GL_VERSION_3_3) {
     throw std::runtime_error("OpenGL 3.3 or later is required");
   }
 
@@ -183,16 +192,16 @@ void Application::SetupExitPrompt() {
   const auto size = glm::vec2(158, 52) * scale;
   m_exitPromptButtons.clear();
   m_exitPromptButtons.emplace_back(
-      "Stay", screen * .5f + glm::vec2(-88, -44) * scale, size,
-      [this] { ToggleExitPrompt(); }, Theme::Lime);
+    "Stay", screen * .5f + glm::vec2(-88, -44) * scale, size,
+    [this] { ToggleExitPrompt(); }, Theme::Lime);
   m_exitPromptButtons.emplace_back(
-      "Quit", screen * .5f + glm::vec2(88, -44) * scale, size,
-      [this] { Quit(); }, Theme::Cherry);
+    "Quit", screen * .5f + glm::vec2(88, -44) * scale, size,
+    [this] { Quit(); }, Theme::Cherry);
 }
 
 void Application::Run() {
   constexpr auto invisible =
-      SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
+    SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
   while (m_isRunning && !m_gameStateManager->IsEmpty()) {
     if (SDL_GetWindowFlags(m_window) & invisible) {
       // No swap to pace the loop. Keep paused network matches responsive.
@@ -211,15 +220,16 @@ void Application::RunFrame() {
 
 void Application::PumpEventsAndUpdate() {
   SDL_Event event;
-  while (SDL_PollEvent(&event))
+  while (SDL_PollEvent(&event)) {
     HandleSDLEvent(event);
+  }
 
   UpdateTiming();
   Update();
 }
 
 void Application::UpdateTiming() {
-  double currentTime = SDL_GetTicks() / 1000.0;
+  double currentTime = static_cast<double>(SDL_GetTicks()) / 1000.0;
   m_deltaTime = currentTime - m_lastFrameTime;
   m_lastFrameTime = currentTime;
 }
@@ -239,11 +249,25 @@ void Application::Update() {
 
   // Suppress play while inactive, but keep exchanging paused match frames.
   if (!m_focused || m_isExitPromptActive) {
-    if (auto *state = m_gameStateManager->GetCurrentState())
+    if (auto *state = m_gameStateManager->GetCurrentState()) {
       state->FocusLost();
+    }
   }
+  if (Theme::ReducedMotion) {
+    m_bloomBoost = 0.0f;
+  } else if (m_bloomBoost > 0.0f) {
+    m_bloomBoost =
+        std::max(0.0f, m_bloomBoost - static_cast<float>(m_deltaTime) * 0.65f);
+  }
+
   m_gameStateManager->Update(static_cast<float>(m_deltaTime));
   ResetInputFrameState();
+}
+
+void Application::TriggerBloom(float boost) {
+  if (!Theme::ReducedMotion) {
+    m_bloomBoost = std::max(m_bloomBoost, std::clamp(boost, 0.0f, 0.35f));
+  }
 }
 
 void Application::UpdateWindowSize() {
@@ -258,14 +282,22 @@ void Application::UpdateWindowSize() {
 }
 
 void Application::Render() {
-  glClearColor(m_backgroundColor.r, m_backgroundColor.g, m_backgroundColor.b,
-               m_backgroundColor.a);
-  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  const bool bloom = m_renderer->BeginSceneCapture(
+      m_framebufferWidth, m_framebufferHeight, m_backgroundColor);
+  if (!bloom) {
+    glClearColor(m_backgroundColor.r, m_backgroundColor.g, m_backgroundColor.b,
+                 m_backgroundColor.a);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  }
 
   m_gameStateManager->Render(m_renderer.get());
 
   if (m_isExitPromptActive) {
     RenderExitPrompt();
+  }
+
+  if (bloom) {
+    m_renderer->EndSceneAndDrawBloom(0.26f + m_bloomBoost, 0.70f);
   }
 
   SDL_GL_SwapWindow(m_window);
@@ -290,11 +322,13 @@ void Application::HandleMenuNavigation(std::vector<Button> &buttons,
   const int previous = selected;
   // Activations provide their own cue and may destroy the current menu.
   if (m_inputManager->HandleMenuNavigation(buttons, selected,
-                                           GetWindowDimensions(),
-                                           GetFramebufferDimensions()))
+      GetWindowDimensions(),
+      GetFramebufferDimensions())) {
     return;
-  if (selected != previous)
+  }
+  if (selected != previous) {
     m_audioManager->Play(SFX_ID::MenuMove);
+  }
 }
 
 void Application::HandleExitPromptInput() {
@@ -306,7 +340,7 @@ void Application::HandleExitPromptInput() {
 void Application::ToggleExitPrompt() {
   m_isExitPromptActive = !m_isExitPromptActive;
   m_audioManager->Play(m_isExitPromptActive ? SFX_ID::MenuSelect
-                                            : SFX_ID::MenuBack);
+                       : SFX_ID::MenuBack);
   if (m_isExitPromptActive) {
     m_exitPromptAnimTimer = Theme::ReducedMotion ? 0.f : 1.f;
     m_selectedExitButton = 0;
@@ -316,8 +350,9 @@ void Application::ToggleExitPrompt() {
 void Application::Shutdown() {
   m_gameStateManager.reset();
   for (auto &scores : m_scores)
-    if (scores)
+    if (scores) {
       scores->Save();
+    }
   m_inputManager.reset();
   m_audioManager.reset();
   m_textRenderer.reset();
@@ -337,8 +372,8 @@ void Application::Shutdown() {
 }
 
 glm::vec2 Application::GetWindowDimensions() const {
-  return glm::vec2(static_cast<float>(m_windowWidth),
-                   static_cast<float>(m_windowHeight));
+  return {static_cast<float>(m_windowWidth),
+          static_cast<float>(m_windowHeight)};
 }
 
 void Application::HandleSDLEvent(const SDL_Event &event) {
@@ -347,69 +382,75 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
   }
 
   switch (event.type) {
-  case SDL_EVENT_TEXT_INPUT:
-    if (!m_isExitPromptActive)
-      if (auto *state = m_gameStateManager->GetCurrentState())
-        state->TextInput(event.text.text);
-    break;
-  case SDL_EVENT_WINDOW_FOCUS_GAINED:
-    m_focused = true;
-    break;
-  case SDL_EVENT_WINDOW_FOCUS_LOST:
-    m_focused = false;
-    [[fallthrough]];
-  case SDL_EVENT_WINDOW_MINIMIZED:
-  case SDL_EVENT_QUIT:
-    if (auto *state = m_gameStateManager->GetCurrentState())
-      state->FocusLost();
-    if (event.type == SDL_EVENT_QUIT && !m_isExitPromptActive)
-      ToggleExitPrompt();
-    break;
-
-  case SDL_EVENT_KEY_DOWN:
-    if (event.key.repeat)
-      break;
-    if (event.key.scancode == SDL_SCANCODE_F11) {
-      profile.settings.fullscreen = !profile.settings.fullscreen;
-      ApplySettings();
-      profile.Save();
-    }
-    if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
-      if (m_isExitPromptActive)
-        ToggleExitPrompt();
-      else {
-        auto *state = m_gameStateManager->GetCurrentState();
-        if (!state || !state->Back()) {
-          if (m_gameStateManager->HasPreviousState())
-            m_gameStateManager->PopState();
-          else
-            ToggleExitPrompt();
+    case SDL_EVENT_TEXT_INPUT:
+      if (!m_isExitPromptActive)
+        if (auto *state = m_gameStateManager->GetCurrentState()) {
+          state->TextInput(event.text.text);
         }
-      }
-      m_inputManager->ResetFrameState();
-    }
-    break;
-
-  case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-  case SDL_EVENT_WINDOW_RESIZED:
-    // Update logical window size
-    UpdateWindowSize();
-
-    int width, height;
-    SDL_GetWindowSizeInPixels(m_window, &width, &height);
-    if (width <= 0 || height <= 0 ||
-        (width == m_framebufferWidth && height == m_framebufferHeight))
       break;
-    m_framebufferWidth = width;
-    m_framebufferHeight = height;
-    glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+      m_focused = true;
+      break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+      m_focused = false;
+      [[fallthrough]];
+    case SDL_EVENT_WINDOW_MINIMIZED:
+    case SDL_EVENT_QUIT:
+      if (auto *state = m_gameStateManager->GetCurrentState()) {
+        state->FocusLost();
+      }
+      if (event.type == SDL_EVENT_QUIT && !m_isExitPromptActive) {
+        ToggleExitPrompt();
+      }
+      break;
 
-    SetupExitPrompt();
-    if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
-      m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth,
-                                                      m_framebufferHeight);
-    }
-    break;
+    case SDL_EVENT_KEY_DOWN:
+      if (event.key.repeat) {
+        break;
+      }
+      if (event.key.scancode == SDL_SCANCODE_F11) {
+        profile.settings.fullscreen = !profile.settings.fullscreen;
+        ApplySettings();
+        profile.Save();
+      }
+      if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
+        if (m_isExitPromptActive) {
+          ToggleExitPrompt();
+        } else {
+          auto *state = m_gameStateManager->GetCurrentState();
+          if (!state || !state->Back()) {
+            if (m_gameStateManager->HasPreviousState()) {
+              m_gameStateManager->PopState();
+            } else {
+              ToggleExitPrompt();
+            }
+          }
+        }
+        m_inputManager->ResetFrameState();
+      }
+      break;
+
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_RESIZED:
+      // Update logical window size
+      UpdateWindowSize();
+
+      int width, height;
+      SDL_GetWindowSizeInPixels(m_window, &width, &height);
+      if (width <= 0 || height <= 0 ||
+          (width == m_framebufferWidth && height == m_framebufferHeight)) {
+        break;
+      }
+      m_framebufferWidth = width;
+      m_framebufferHeight = height;
+      glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
+
+      SetupExitPrompt();
+      if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
+        m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth,
+            m_framebufferHeight);
+      }
+      break;
   }
 }
 
@@ -431,26 +472,42 @@ void Application::ResetInputFrameState() {
 }
 
 HighScoreManager *Application::GetHighScoreManager(GameMode mode,
-                                                   uint32_t seed) {
-  const size_t index = static_cast<size_t>(mode);
+    uint32_t seed,
+    int targetLines) {
+  const auto index = static_cast<size_t>(mode);
   auto &scores = m_scores.at(index);
   if (mode == GameMode::Daily) {
-    if (!seed)
+    if (!seed) {
       seed = DailySeed();
+    }
     if (m_dailySeed != seed) {
-      if (scores)
+      if (scores) {
         scores->Save();
+      }
       scores.reset();
       m_dailySeed = seed;
+    }
+  } else if (mode == GameMode::Sprint) {
+    const int safeTarget = targetLines > 0 ? targetLines : 40;
+    if (m_sprintTarget != safeTarget) {
+      if (scores) {
+        scores->Save();
+      }
+      scores.reset();
+      m_sprintTarget = safeTarget;
     }
   }
   if (!scores) {
     auto path = Paths::HighScores();
     if (!path.empty()) {
-      if (mode == GameMode::Daily)
+      if (mode == GameMode::Daily) {
         path.replace_filename("daily-" + std::to_string(seed) + ".txt");
-      else if (mode != GameMode::Marathon)
+      } else if (mode == GameMode::Sprint && m_sprintTarget != 40) {
+        path.replace_filename("Sprint-" + std::to_string(m_sprintTarget) +
+                              ".txt");
+      } else if (mode != GameMode::Marathon) {
         path.replace_filename(std::string(ModeName(mode)) + ".txt");
+      }
     }
     scores = std::make_unique<HighScoreManager>(path, mode == GameMode::Sprint);
     scores->Load();
@@ -460,15 +517,17 @@ HighScoreManager *Application::GetHighScoreManager(GameMode mode,
 
 void Application::ApplySettings() {
   auto &s = profile.settings;
-  m_audioManager->SetMasterVolume(s.master * .1f);
-  m_audioManager->SetMusicVolume(s.music * .1f);
-  m_audioManager->SetSfxVolume(s.effects * .1f);
-  if (s.vsync != m_vsyncEnabled)
+  m_audioManager->SetMasterVolume(static_cast<float>(s.master) * .1f);
+  m_audioManager->SetMusicVolume(static_cast<float>(s.music) * .1f);
+  m_audioManager->SetSfxVolume(static_cast<float>(s.effects) * .1f);
+  if (s.vsync != m_vsyncEnabled) {
     SetVSync(s.vsync);
+  }
   bool fullscreen = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) != 0;
   if (fullscreen != s.fullscreen &&
-      !SDL_SetWindowFullscreen(m_window, s.fullscreen))
+      !SDL_SetWindowFullscreen(m_window, s.fullscreen)) {
     s.fullscreen = fullscreen;
+  }
   Theme::ReducedMotion = s.reducedMotion;
   TetrisCell::palette = s.palette;
 }

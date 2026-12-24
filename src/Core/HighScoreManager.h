@@ -8,9 +8,11 @@
 struct ScoreEntry {
   int score;
   std::string date;
+  std::string name;
 
-  ScoreEntry() : score(0), date("") {}
-  ScoreEntry(int s, std::string d) : score(s), date(std::move(d)) {}
+  ScoreEntry() : score(0), date(), name("YOU") {}
+  ScoreEntry(int s, std::string d, std::string n = "YOU")
+      : score(s), date(std::move(d)), name(std::move(n)) {}
 };
 
 class HighScoreManager {
@@ -23,11 +25,16 @@ public:
   void Load();
   void Save();
 
-  bool IsHighScore(int score) const;
-  void AddScore(int score);
-  int GetScorePosition(int score) const; // Returns 1-10, or 0 if not in top 10
+  [[nodiscard]] bool IsHighScore(int score) const;
+  void AddScore(int score, const std::string &name = "YOU");
+  bool RenameEntry(int position1Based, const std::string &name);
+  [[nodiscard]] int GetScorePosition(int score) const;
 
-  const std::vector<ScoreEntry> &GetScores() const { return m_scores; }
+  [[nodiscard]] const std::vector<ScoreEntry> &GetScores() const {
+    return m_scores;
+  }
+
+  static std::string SanitizeTag(const std::string &raw);
 
 private:
   std::vector<ScoreEntry> m_scores;

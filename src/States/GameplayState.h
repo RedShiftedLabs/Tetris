@@ -4,21 +4,26 @@
 #include "GamePhase.h"
 #include "GameState.h"
 #include "Graphics/ParticleSystem.h"
+#include "Replay.h"
 #include "TetrisGame.h"
 #include "UI.h"
 #include "UI/Button.h"
+#include <optional>
 #include <vector>
 
 class GameplayState : public GameState {
 public:
-  explicit GameplayState(GameMode mode = GameMode::Marathon) : m_mode(mode) {}
-  explicit GameplayState(std::shared_ptr<TetrisGame> run)
-      : m_tetrisGame(std::move(run)), m_mode(m_tetrisGame->Mode()) {}
+  explicit GameplayState(GameMode mode = GameMode::Marathon);
+  explicit GameplayState(RunConfig config);
+  explicit GameplayState(ReplayData replay);
+  explicit GameplayState(std::shared_ptr<TetrisGame> run);
+
   bool Back() override;
   void FocusLost() override { PauseGame(); }
   void OnEnter(Application *app) override;
   void OnExit() override;
   void HandleInput(Application *app) override;
+  void TextInput(const char *text) override;
   void Update(Application *app, float deltaTime) override;
   void Render(Application *app, Renderer *renderer) override;
   void OnResize(int newWidth, int newHeight) override;
@@ -35,20 +40,37 @@ private:
   // UI Elements
   std::vector<Button> m_pauseButtons;
   int m_selectedPauseButton = 0;
+  std::vector<Button> m_confirmButtons;
+  int m_selectedConfirmButton = 0;
   std::vector<Button> m_gameOverButtons;
   int m_selectedGameOverButton = 0;
   std::vector<Button> m_hudButtons;
-  int m_selectedHudButton = -1; // -1 for no selection
+  int m_selectedHudButton = -1;
 
+  RunConfig m_config;
   GameMode m_mode;
+  bool m_resumed = false;
+  bool m_isReplay = false;
+  bool m_recordReplay = true;
+  int m_replaySpeed = 1;
+  ReplayData m_replay;
+  ReplayReader m_replayReader;
+  ReplayRecorder m_recorder;
+  ReplayData m_lastReplay;
+
+  std::optional<ReplayData> m_pbGhostReplay;
+  std::unique_ptr<TetrisGame> m_pbGhostGame;
+  ReplayReader m_pbGhostReader;
+  PlayerInput m_pbGhostInput;
+
   GamePhase m_beforePause = GamePhase::Playing;
   PlayerInput m_player;
   Controls m_controls;
+  float m_simTime = 0.0f;
   HighScoreManager *Scores() const;
   float m_screenShakeTimer = 0.0f;
   float m_screenShakeIntensity = 0.0f;
 
-  // Floating text system
   struct FloatingText {
     glm::vec2 position;
     std::string text;
@@ -57,34 +79,39 @@ private:
   };
   std::vector<FloatingText> m_floatingTexts;
 
-  // Combo counter display
   float m_comboDisplayScale = 1.0f;
   int m_lastComboCount = 0;
 
-  // High Score State
+  // High Score State & Tag Editing
   bool m_isNewHighScore = false;
   bool m_personalBest = false;
+  bool m_editingTag = false;
+  std::string m_tagDraft;
   float m_rewardDelay = 0;
   std::vector<const char *> m_unlocks;
   bool m_saved = false;
   float m_sinceSave = 0;
-  int m_highScorePosition = 0; // 1-10, or 0 if not in top 10
+  int m_highScorePosition = 0;
 
   void ResetGame();
   void PrepareRun();
   void Checkpoint();
   void PauseGame();
   void ResumeGame();
+  void OpenRestartPrompt();
 
   void HandleHudInput(Application *app);
 
   void SetupPauseUI();
+  void SetupConfirmUI();
   void SetupGameOverUI();
   void SetupHudUI();
 
   void OpenSettings();
+  void OpenGuide();
   void MainMenu();
   void RenderPauseOverlay(const Theme::Canvas &ui);
+  void RenderConfirmOverlay(const Theme::Canvas &ui);
   void RenderGameOver(const Theme::Canvas &ui);
 
   void TriggerTetrisEffect(const PlaceResult &result);
@@ -93,7 +120,7 @@ private:
 
   void UpdateScreenShake(float deltaTime);
 
-  // Update Helpers
+  void FinishRun(Application *app);
   void UpdatePlayingPhase(Application *app, float deltaTime);
   void UpdateGetReadyPhase(Application *app, float deltaTime);
   void UpdateFloatingTexts(float deltaTime);

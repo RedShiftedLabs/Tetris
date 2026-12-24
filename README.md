@@ -101,12 +101,12 @@ Install the Xcode Command Line Tools, then use Homebrew for the build tools and 
 brew install cmake ninja sdl3 freetype
 CC=/usr/bin/clang CXX=/usr/bin/clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-open build/bin/Tetris.app
+open /Applications/Tetris.app
 ```
 
 You can also launch `./build/bin/Tetris` from Terminal. The app bundle includes the game data and a multi-resolution Finder and Dock icon.
 
-To install the app in `~/Applications` after each rebuild, run `touch .install-macos-app` in the project root before configuring CMake. This setting stays local to your checkout. To stop automatic installs, remove the file and reconfigure with `cmake -S . -B build`.
+macOS builds automatically remove older copies in `/Applications` and `~/Applications` and install `Tetris.app` in `/Applications` after each rebuild. Pass `-DTETRIS_INSTALL_MACOS_APP=OFF` when configuring CMake to skip automatic installation.
 
 ### Linux
 

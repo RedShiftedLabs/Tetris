@@ -53,10 +53,12 @@ bool RunStore::Save(const TetrisGame &g) const {
   out.imbue(std::locale::classic());
   out << std::setprecision(std::numeric_limits<double>::max_digits10);
   const auto &piece = g.Current();
-  out << "RUN1 " << int(g.Mode()) << ' ' << g.Seed() << '\n'
+  out << "RUN2 " << int(g.Mode()) << ' ' << g.Seed() << ' ' << g.m_startLevel
+      << ' ' << g.m_targetLines << '\n'
       << g.m_score << ' ' << g.m_totalLinesCleared << ' ' << g.m_pieces << ' '
       << g.m_comboCount << ' ' << g.m_bestCombo << ' ' << g.m_spins << ' '
-      << g.m_perfects << ' ' << g.m_quads << ' ' << g.m_difficult << '\n'
+      << g.m_perfects << ' ' << g.m_quads << ' ' << g.m_totalAttack << ' '
+      << g.m_finesseFaults << ' ' << g.m_difficult << '\n'
       << int(piece.GetType()) << ' ' << int(piece.GetRotation()) << ' '
       << int(piece.GetX()) << ' ' << int(piece.GetY()) << ' '
       << (g.m_heldPiece ? int(g.m_heldPiece->GetType()) : NoHold) << ' '
@@ -93,19 +95,40 @@ std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
   std::string version;
   int savedMode;
   uint32_t seed;
-  if (!(in >> version >> savedMode >> seed) || version != "RUN1" ||
-      savedMode != int(mode))
+  if (!(in >> version >> savedMode >> seed) ||
+      (version != "RUN1" && version != "RUN2") || savedMode != int(mode))
     return {};
 
-  auto game = std::make_shared<TetrisGame>(mode, audio, seed);
+  int startLevel = 1;
+  int targetLines = 40;
+  if (version == "RUN2" && !(in >> startLevel >> targetLines))
+    return {};
+  if (startLevel < 1 || startLevel > 20 || targetLines < 1 || targetLines > 1000)
+    return {};
+
+  auto game = std::make_shared<TetrisGame>(mode, audio, seed, false, startLevel,
+                                           targetLines);
   auto &g = *game;
   int type, rotation, x, y, held;
-  if (!(in >> g.m_score >> g.m_totalLinesCleared >> g.m_pieces >>
+  bool readOk = false;
+  if (version == "RUN2") {
+    readOk = bool(
+        in >> g.m_score >> g.m_totalLinesCleared >> g.m_pieces >>
+        g.m_comboCount >> g.m_bestCombo >> g.m_spins >> g.m_perfects >>
+        g.m_quads >> g.m_totalAttack >> g.m_finesseFaults >> g.m_difficult >>
+        type >> rotation >> x >> y >> held >> g.m_canSwap >> g.m_rotated >>
+        g.m_elapsed >> g.m_fallTimer >> g.m_lockTimer >> g.m_lockResets >>
+        g.m_clearingLines >> g.m_clearAnimationTimer);
+  } else {
+    readOk = bool(
+        in >> g.m_score >> g.m_totalLinesCleared >> g.m_pieces >>
         g.m_comboCount >> g.m_bestCombo >> g.m_spins >> g.m_perfects >>
         g.m_quads >> g.m_difficult >> type >> rotation >> x >> y >> held >>
         g.m_canSwap >> g.m_rotated >> g.m_elapsed >> g.m_fallTimer >>
         g.m_lockTimer >> g.m_lockResets >> g.m_clearingLines >>
-        g.m_clearAnimationTimer))
+        g.m_clearAnimationTimer);
+  }
+  if (!readOk)
     return {};
 
   // Validate values before narrowing coordinates, indexing shapes or advancing
@@ -119,7 +142,7 @@ std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
       g.m_pieces > 1000000 || g.m_totalLinesCleared < 0 ||
       g.m_totalLinesCleared > g.m_pieces * 4 || g.m_comboCount < 0 ||
       g.m_comboCount > g.m_bestCombo ||
-      (mode == GameMode::Sprint && g.m_totalLinesCleared >= 40))
+      (mode == GameMode::Sprint && g.m_totalLinesCleared >= g.m_targetLines))
     return {};
   for (int count : {
          g.m_bestCombo, g.m_spins, g.m_perfects, g.m_quads
@@ -143,8 +166,8 @@ std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
     bool full = true;
     for (int col = 0; col < Grid::WIDTH; col++) {
       int value = cells[col] - '0';
-      if (value < 0 || value > int(TetrisCell::Color::Count) ||
-          (row < Grid::BUFFER_ZONE && value))
+      if (value < 0 || value > Grid::CELL_GARBAGE ||
+          (row == 0 && value))
         return {};
       g.m_grid.setCell(col, row, value);
       if (!value) {
@@ -175,7 +198,7 @@ std::shared_ptr<TetrisGame> RunStore::Load(GameMode mode,
   if (held != NoHold) {
     g.m_heldPiece = Tetromino(TetrominoType(held));
   }
-  g.m_level = 1 + g.m_totalLinesCleared / 10;
+  g.m_level = g.m_startLevel + g.m_totalLinesCleared / 10;
   // The constructor consumed the opening piece. Only the first hold draws
   // an extra one. A clear defers its next draw until the rows collapse.
   const int draws =

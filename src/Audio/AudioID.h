@@ -16,8 +16,11 @@ enum class SFX_ID {
   Spin,
   PerfectClear,
   LevelUp,
+  GarbageSend,
+  GarbageHit,
   Countdown,
   TimeWarning,
+  Danger,
   Pause,
   Resume,
   GameOver,
@@ -29,8 +32,17 @@ enum class SFX_ID {
   MenuSelect,
   MenuBack,
   MenuClick,
+  MenuTab,
   Error,
   Count
 };
 
-enum class Music_ID { GameBGM };
+enum class Music_ID {
+  MenuBGM,
+  GameBGM,
+  ArcadeBGM,
+  ZenBGM,
+  DailyBGM,
+  VersusBGM,
+  KingBGM
+};

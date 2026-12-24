@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <glm/vec2.hpp>
+#include <string>
 #include <vector>
 
 struct Button;
@@ -41,6 +42,10 @@ public:
   // Gamepad support
   [[nodiscard]] bool IsGamepadButtonPressed(int button, int player = 0) const;
   [[nodiscard]] bool IsGamepadButtonJustPressed(int button, int player = 0) const;
+  [[nodiscard]] bool HasGamepad(int player = 0) const;
+  [[nodiscard]] bool UsingGamepad() const;
+  [[nodiscard]] std::string GamepadButtonName(int button, int player = 0,
+      bool compact = false) const;
 
 private:
   bool m_keysPressed[SDL_SCANCODE_COUNT] = {};
@@ -48,6 +53,7 @@ private:
   bool m_mouseButtonsPressed[5] = {};
   bool m_mouseButtonsJustPressed[5] = {};
   bool m_mouseMoved = false;
+  bool m_usingGamepad = false;
   glm::vec2 m_mousePos{0.0f, 0.0f};
 
   int m_lastKey = -1;

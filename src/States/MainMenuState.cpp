@@ -1,40 +1,76 @@
 #include "MainMenuState.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
+#include "GuideState.h"
 #include "HighScoreManager.h"
 #include "Icons.h"
+#include "Paths.h"
 #include "RenderUtils.h"
 #include "SettingsState.h"
 #include "VersusState.h"
+#include <algorithm>
+#include <cctype>
+#include <random>
 
 namespace {
 float MenuScale(glm::vec2 screen) { return Theme::Fit(screen, 610, 760); }
 constexpr std::array descriptions{
     "Clear lines as the speed increases",
-    "Clear 40 lines as fast as possible",
+    "Clear a target line count as fast as possible",
     "Score as much as you can in two minutes",
     "No gravity or lock timer. Hard drop to place.",
     "A shared sequence that changes at midnight UTC",
-    "Race to 40 lines on one keyboard or two pads",
-    "Host or join a two-player race by IP address",
+    "Battle or race an AI opponent across six skill tiers",
+    "Battle or race on one keyboard or two controllers",
+    "Host or join over LAN discovery or IPv4:port",
     "Return to the main menu"};
+constexpr std::array kSprintTargets{20, 40, 100};
 } // namespace
+
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
   m_runs = app->runs.List(app->GetAudioManager());
+  app->GetAudioManager()->Play(Music_ID::MenuBGM);
   Layout();
 }
+
+void MainMenuState::RefreshSetupReplays() {
+  const auto dir = Paths::HighScores().parent_path();
+  m_bestReplay = ReplayData::Load(
+      ReplayData::BestPath(dir, m_soloConfig.mode, m_soloConfig.targetLines));
+  m_lastReplay = ReplayData::Load(ReplayData::LastPath(dir));
+  if (m_lastReplay && m_lastReplay->mode != m_soloConfig.mode) {
+    m_lastReplay.reset();
+  }
+}
+
 void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
   m_app->GetAudioManager()->Play(cue);
   m_page = page;
   m_selected = selected;
+  m_editingSeed = false;
+  if (page == Page::SoloSetup) {
+    RefreshSetupReplays();
+  } else if (page == Page::Records) {
+    const auto dir = Paths::HighScores().parent_path();
+    const GameMode mode = GameMode(m_record);
+    m_bestReplay = ReplayData::Load(
+        ReplayData::BestPath(dir, mode, m_recordSprintTarget));
+  }
   Layout();
 }
+
 bool MainMenuState::Back() {
+  if (m_editingSeed) {
+    m_editingSeed = false;
+    return true;
+  }
   if (m_page == Page::Home)
     return false;
   if (m_page == Page::Replace)
     Open(Page::Saved, SFX_ID::MenuBack, 1);
+  else if (m_page == Page::SoloSetup)
+    Open(Page::Play, SFX_ID::MenuBack, int(m_soloConfig.mode));
   else if (m_page == Page::Saved) {
     if (m_fromPlay)
       Open(Page::Play, SFX_ID::MenuBack, int(m_runs[m_slot]->Mode()));
@@ -47,19 +83,104 @@ bool MainMenuState::Back() {
          int(!m_runs.empty()) + (m_page == Page::Play ? 0 : 1));
   return true;
 }
+
 void MainMenuState::SwitchRun(int direction) {
   int count = int(m_runs.size());
   if (count < 2)
     return;
   m_slot = (m_slot + count + direction) % count;
-  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
 }
+
 void MainMenuState::SwitchRecord(int direction) {
   m_record = (m_record + direction + 5) % 5;
-  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
+  const auto dir = Paths::HighScores().parent_path();
+  m_bestReplay = ReplayData::Load(
+      ReplayData::BestPath(dir, GameMode(m_record), m_recordSprintTarget));
+  Layout();
 }
+
+void MainMenuState::AdjustSoloSetup(int row, int dir) {
+  if (row == 1) {
+    if (m_soloConfig.mode == GameMode::Marathon ||
+        m_soloConfig.mode == GameMode::Ultra) {
+      int next = m_soloConfig.startLevel + dir;
+      if (next > 20)
+        next = 1;
+      if (next < 1)
+        next = 20;
+      m_soloConfig.startLevel = next;
+      m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+    } else if (m_soloConfig.mode == GameMode::Sprint) {
+      auto it = std::find(kSprintTargets.begin(), kSprintTargets.end(),
+                          m_soloConfig.targetLines);
+      int idx = it == kSprintTargets.end()
+                    ? 1
+                    : static_cast<int>(it - kSprintTargets.begin());
+      idx = (idx + dir + int(kSprintTargets.size())) % int(kSprintTargets.size());
+      m_soloConfig.targetLines = kSprintTargets[idx];
+      RefreshSetupReplays();
+      m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+    } else if (m_soloConfig.mode == GameMode::Daily) {
+      const uint32_t current = m_soloConfig.seed.value_or(DailySeed());
+      m_soloConfig.seed = ShiftDailySeed(current, dir);
+      m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+    }
+  } else if (row == 2 && m_soloConfig.mode == GameMode::Sprint) {
+    m_soloConfig.ghostRacer = !m_soloConfig.ghostRacer;
+    m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  } else {
+    // Toggle Random vs custom entered seed
+    if (m_editingSeed) {
+      m_editingSeed = false;
+      m_soloConfig.seed = m_seedInput.empty()
+                              ? std::nullopt
+                              : std::optional<uint32_t>{static_cast<uint32_t>(
+                                    std::stoul(m_seedInput))};
+    } else {
+      m_editingSeed = true;
+      m_seedInput =
+          m_soloConfig.seed ? std::to_string(*m_soloConfig.seed) : "";
+    }
+    m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  }
+  Layout();
+}
+
+void MainMenuState::TextInput(const char *text) {
+  if (m_page != Page::SoloSetup || !m_editingSeed) {
+    return;
+  }
+  for (; *text && m_seedInput.size() < 9; ++text) {
+    if (*text >= '0' && *text <= '9') {
+      m_seedInput.push_back(*text);
+    }
+  }
+  Layout();
+}
+
 void MainMenuState::HandleInput(Application *app) {
   auto *input = app->GetInputManager();
+  if (m_page == Page::SoloSetup && m_editingSeed) {
+    if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) &&
+        !m_seedInput.empty()) {
+      m_seedInput.pop_back();
+      Layout();
+      return;
+    }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_RETURN)) {
+      m_soloConfig.seed =
+          m_seedInput.empty()
+              ? std::nullopt
+              : std::optional<uint32_t>{
+                    static_cast<uint32_t>(std::stoul(m_seedInput))};
+      m_editingSeed = false;
+      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      Layout();
+      return;
+    }
+  }
   if (input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_EAST)) {
     if (!Back())
       app->ToggleExitPrompt();
@@ -79,11 +200,26 @@ void MainMenuState::HandleInput(Application *app) {
       return;
     }
   }
+  if (m_page == Page::SoloSetup) {
+    int change =
+        int(input->IsKeyJustPressed(SDL_SCANCODE_RIGHT) ||
+            input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) -
+        int(input->IsKeyJustPressed(SDL_SCANCODE_LEFT) ||
+            input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_LEFT));
+    if (change != 0 && m_selected >= 1 && m_selected <= 3) {
+      if (!(m_soloConfig.mode == GameMode::Zen && m_selected > 1)) {
+        AdjustSoloSetup(m_selected, change);
+        return;
+      }
+    }
+  }
   app->HandleMenuNavigation(m_buttons, m_selected);
 }
+
 void MainMenuState::Update(Application *, float dt) {
   UpdateButtons(m_buttons, m_selected, dt);
 }
+
 void MainMenuState::Layout() {
   using namespace Theme;
   auto screen = m_app->GetFramebufferDimensions();
@@ -164,9 +300,101 @@ void MainMenuState::Layout() {
             return;
           }
           m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-          m_app->GetStateManager()->ChangeState(
-              std::make_unique<GameplayState>(mode));
+          m_soloConfig = {mode, 1, 40,
+                          mode == GameMode::Daily
+                              ? std::optional<uint32_t>{DailySeed()}
+                              : std::nullopt,
+                          true};
+          Open(Page::SoloSetup);
         },
+        Cherry);
+    return;
+  }
+  if (m_page == Page::SoloSetup) {
+    float y = 148.f;
+    m_buttons.emplace_back(
+        "Start run", at(0, y), glm::vec2(360, 50) * s,
+        [this] {
+          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+          m_app->GetStateManager()->ChangeState(
+              std::make_unique<GameplayState>(m_soloConfig));
+        },
+        Lime, ICON_FA_PLAY);
+    y -= 64.f;
+    if (m_soloConfig.mode == GameMode::Marathon ||
+        m_soloConfig.mode == GameMode::Ultra) {
+      const std::string lbl =
+          "Start level: Lv " + std::to_string(m_soloConfig.startLevel) +
+          (m_soloConfig.startLevel >= 20 ? " (20G)" : "");
+      m_buttons.emplace_back(
+          lbl.c_str(), at(0, y), glm::vec2(360, 46) * s,
+          [this] { AdjustSoloSetup(1, 1); }, Pink);
+      y -= 58.f;
+    } else if (m_soloConfig.mode == GameMode::Sprint) {
+      const std::string lbl =
+          "Target: " + std::to_string(m_soloConfig.targetLines) + " lines";
+      m_buttons.emplace_back(
+          lbl.c_str(), at(0, y), glm::vec2(360, 46) * s,
+          [this] { AdjustSoloSetup(1, 1); }, Pink);
+      y -= 58.f;
+      const std::string ghostLbl =
+          std::string("PB Ghost: ") +
+          (m_soloConfig.ghostRacer
+               ? (m_bestReplay ? "On" : "On (no PB yet)")
+               : "Off");
+      m_buttons.emplace_back(
+          ghostLbl.c_str(), at(0, y), glm::vec2(360, 46) * s,
+          [this] { AdjustSoloSetup(2, 1); }, Blue);
+      y -= 58.f;
+    } else if (m_soloConfig.mode == GameMode::Daily) {
+      const std::string lbl =
+          "Date: " +
+          FormatDailyDate(m_soloConfig.seed.value_or(DailySeed())) + " UTC";
+      m_buttons.emplace_back(
+          lbl.c_str(), at(0, y), glm::vec2(360, 46) * s,
+          [this] { AdjustSoloSetup(1, -1); }, Pink);
+      y -= 58.f;
+    }
+
+    if (m_soloConfig.mode != GameMode::Daily) {
+      const std::string seedLbl =
+          m_editingSeed
+              ? ("Seed: " + (m_seedInput.empty() ? "_" : m_seedInput + "_") +
+                 "  [Enter]")
+              : ("Seed: " + (m_soloConfig.seed
+                                 ? std::to_string(*m_soloConfig.seed)
+                                 : "Random"));
+      m_buttons.emplace_back(
+          seedLbl.c_str(), at(0, y), glm::vec2(360, 46) * s,
+          [this] { AdjustSoloSetup(3, 1); },
+          m_editingSeed ? Lime : Tint(Blue, .45f));
+      y -= 58.f;
+    }
+
+    if (m_bestReplay) {
+      m_buttons.emplace_back(
+          "Watch PB replay", at(0, y), glm::vec2(360, 44) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->ChangeState(
+                std::make_unique<GameplayState>(*m_bestReplay));
+          },
+          Pink, ICON_FA_TROPHY);
+      y -= 54.f;
+    } else if (m_lastReplay) {
+      m_buttons.emplace_back(
+          "Watch last replay", at(0, y), glm::vec2(360, 44) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->ChangeState(
+                std::make_unique<GameplayState>(*m_lastReplay));
+          },
+          Blue, ICON_FA_PLAY);
+      y -= 54.f;
+    }
+
+    m_buttons.emplace_back(
+        "Back", at(0, -281), glm::vec2(218, 49) * s, [this] { Back(); },
         Cherry);
     return;
   }
@@ -179,7 +407,7 @@ void MainMenuState::Layout() {
           });
       int slot = run == m_runs.end() ? -1 : int(run - m_runs.begin());
       m_buttons.emplace_back(
-          ModeName(mode), at(0, 205 - 65 * int(i)), glm::vec2(375, 50) * s,
+          ModeName(mode), at(0, 212 - 57 * int(i)), glm::vec2(375, 45) * s,
           [this, mode, slot] {
             if (slot >= 0) {
               m_fromPlay = true;
@@ -187,12 +415,18 @@ void MainMenuState::Layout() {
               Open(Page::Saved);
               return;
             }
-            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-            auto *manager = m_app->GetStateManager();
-            if (mode == GameMode::Local || mode == GameMode::Online)
-              manager->ChangeState(std::make_unique<VersusState>(mode));
-            else
-              manager->ChangeState(std::make_unique<GameplayState>(mode));
+            if (IsVersus(mode)) {
+              m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+              m_app->GetStateManager()->ChangeState(
+                  std::make_unique<VersusState>(mode));
+            } else {
+              m_soloConfig = {mode, 1, 40,
+                              mode == GameMode::Daily
+                                  ? std::optional<uint32_t>{DailySeed()}
+                                  : std::nullopt,
+                              true};
+              Open(Page::SoloSetup);
+            }
           },
           i < 4    ? Lime
           : i == 4 ? Pink
@@ -208,22 +442,48 @@ void MainMenuState::Layout() {
             d < 0 ? ICON_FA_ARROW_LEFT : ICON_FA_ARROW_RIGHT);
     }
     m_buttons.emplace_back(
-        m_page == Page::Stats ? "Leaderboard" : "Statistics", at(-125, -207),
-        glm::vec2(232, 50) * s,
-        [this] { Open(m_page == Page::Stats ? Page::Records : Page::Stats); },
+        m_page == Page::Stats ? "Leaderboard" : "Statistics", at(-168, -207),
+        glm::vec2(156, 48) * s,
+        [this] {
+          Open(m_page == Page::Stats ? Page::Records : Page::Stats,
+               SFX_ID::MenuTab);
+        },
         Blue);
     m_buttons.emplace_back(
         m_page == Page::Achievements ? "Leaderboard" : "Achievements",
-        at(125, -207), glm::vec2(232, 50) * s,
+        at(0, -207), glm::vec2(156, 48) * s,
         [this] {
           Open(m_page == Page::Achievements ? Page::Records
-                                            : Page::Achievements);
+                                            : Page::Achievements,
+               SFX_ID::MenuTab);
         },
         Pink);
+    m_buttons.emplace_back(
+        "Guide", at(168, -207), glm::vec2(156, 48) * s,
+        [this] {
+          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+          m_app->GetStateManager()->PushState(std::make_unique<GuideState>());
+        },
+        Lime);
+    if (m_page == Page::Records && m_bestReplay) {
+      m_buttons.emplace_back(
+          "Watch PB", at(-132, -281), glm::vec2(190, 49) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->ChangeState(
+                std::make_unique<GameplayState>(*m_bestReplay));
+          },
+          Blue, ICON_FA_PLAY);
+      m_buttons.emplace_back(
+          "Back", at(132, -281), glm::vec2(190, 49) * s, [this] { Back(); },
+          Cherry);
+      return;
+    }
   }
   m_buttons.emplace_back(
       "Back", at(0, -281), glm::vec2(218, 49) * s, [this] { Back(); }, Cherry);
 }
+
 void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
                             float s) const {
   using namespace Theme;
@@ -236,23 +496,26 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
            : stats ? "Statistics"
                    : "Achievements",
            at(0, 309), 34 * s);
-  ui.Panel(at(0, 15), glm::vec2(485, 325) * s, s);
+  ui.Panel(at(0, 15), glm::vec2(506, 325) * s, s);
   if (board) {
     auto mode = GameMode(m_record);
     ui.Label(ModeName(mode), at(0, 214), 21 * s, Pink, "Title", 300 * s);
-    const auto &scores = m_app->GetHighScoreManager(mode)->GetScores();
+    const auto &scores =
+        m_app->GetHighScoreManager(mode, 0, m_recordSprintTarget)->GetScores();
     if (scores.empty())
       ui.Label(mode == GameMode::Sprint ? "Finish a sprint to set a time"
                                         : "Finish a run to set a score",
                at(0, 15), 15 * s, Muted, "Default", 422 * s);
     for (size_t i = 0; i < scores.size(); i++) {
       float y = 149 - 30 * int(i);
-      ui.Label(PaddedNumber(i + 1, 2), at(-211, y), 14 * s, Muted, "Default", 0,
+      ui.Label(PaddedNumber(i + 1, 2), at(-226, y), 14 * s, Muted, "Default", 0,
                0);
       ui.Label(mode == GameMode::Sprint ? FormatTime(scores[i].score)
                                         : PaddedNumber(scores[i].score, 6),
-               at(-123, y), 15 * s, i ? Paper : Lime, "Default", 156 * s, 0);
-      ui.Label(scores[i].date, at(210, y), 13 * s, Muted, "Default", 146 * s,
+               at(-158, y), 15 * s, i ? Paper : Lime, "Default", 132 * s, 0);
+      ui.Label(scores[i].name, at(28, y), 14 * s, i ? Pink : Lime, "Title",
+               100 * s);
+      ui.Label(scores[i].date, at(224, y), 13 * s, Muted, "Default", 136 * s,
                1);
     }
     return;
@@ -269,9 +532,9 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
         t.runs,  t.timeMs / 60000, t.pieces, t.lines,   t.quads,
         t.spins, t.perfects,       t.combo,  t.sprints, t.wins};
     for (int i = 0; i < 10; i++) {
-      ui.Label(names[i], at(-208, 149 - i * 30), 15 * s, Paper, "Default",
+      ui.Label(names[i], at(-216, 149 - i * 30), 15 * s, Paper, "Default",
                288 * s, 0);
-      ui.Label(std::to_string(values[i]), at(208, 149 - i * 30), 15 * s, Lime,
+      ui.Label(std::to_string(values[i]), at(216, 149 - i * 30), 15 * s, Lime,
                "Default", 117 * s, 1);
     }
   } else {
@@ -282,14 +545,15 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
         at(0, 214), 21 * s, Pink);
     for (size_t i = 0; i < AchievementGoals.size(); i++) {
       float y = 145.f - 37.f * i;
-      ui.Icon(ICON_FA_TROPHY, at(-202, y), 18 * s, unlocked[i] ? Lime : Edge);
-      ui.Label(AchievementGoals[i], at(-168, y), 15 * s,
+      ui.Icon(ICON_FA_TROPHY, at(-208, y), 18 * s, unlocked[i] ? Lime : Edge);
+      ui.Label(AchievementGoals[i], at(-174, y), 15 * s,
                unlocked[i] ? Paper : Muted, "Default", 301 * s, 0);
-      ui.Label(unlocked[i] ? "Done" : "Locked", at(212, y), 13 * s,
+      ui.Label(unlocked[i] ? "Done" : "Locked", at(216, y), 13 * s,
                unlocked[i] ? Lime : Muted, "Default", 78 * s, 1);
     }
   }
 }
+
 void MainMenuState::Render(Application *app, Renderer *renderer) {
   using namespace Theme;
   auto screen = app->GetFramebufferDimensions();
@@ -312,15 +576,29 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
       ui.Rect(at(sign * 151, 87), {55 * s, 2 * s}, Edge);
       ui.Rect(at(sign * 123, 87), glm::vec2(5 * s), Pink);
     }
-    ui.Key(ICON_FA_ARROW_UP, at(-137, -303), 25, s, true);
-    ui.Key(ICON_FA_ARROW_DOWN, at(-107, -303), 25, s, true);
-    ui.Label("Navigate", at(-44, -303), 11 * s, Muted, "Default");
-    ui.Key("ENTER", at(44, -303), 61, s);
-    ui.Label("Select", at(112, -303), 11 * s, Muted, "Default");
+    if (app->GetInputManager()->UsingGamepad()) {
+      ui.Key("D-PAD", at(-115, -303), 68, s);
+      ui.Label("Navigate", at(-42, -303), 11 * s, Muted, "Default");
+      ui.Key(app->GetInputManager()->GamepadButtonName(
+                 SDL_GAMEPAD_BUTTON_SOUTH, 0, true),
+             at(48, -303), 58, s);
+      ui.Label("Select", at(112, -303), 11 * s, Muted, "Default");
+    } else {
+      ui.Key(ICON_FA_ARROW_UP, at(-137, -303), 25, s, true);
+      ui.Key(ICON_FA_ARROW_DOWN, at(-107, -303), 25, s, true);
+      ui.Label("Navigate", at(-44, -303), 11 * s, Muted, "Default");
+      ui.Key("ENTER", at(44, -303), 61, s);
+      ui.Label("Select", at(112, -303), 11 * s, Muted, "Default");
+    }
   } else if (m_page == Page::Play) {
     ui.Label("Choose mode", at(0, 322), 34 * s);
     ui.Label(descriptions[m_selected], at(0, 269), 14 * s, Muted, "Default",
              535 * s);
+  } else if (m_page == Page::SoloSetup) {
+    ui.Label(ModeName(m_soloConfig.mode), at(0, 286), 32 * s);
+    ui.Label(m_editingSeed ? "Type digits (0-9)   /   Enter saves (empty = random)"
+                           : "Left / right to customize   /   Enter starts",
+             at(0, 232), 13 * s, Muted, "Default", 520 * s);
   } else if (m_page == Page::Saved || m_page == Page::Replace)
     Saved(ui, screen, s);
   else
@@ -361,7 +639,6 @@ void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
   }
   ui.Panel(at(0, 34), glm::vec2(452, 300) * s, s);
   ui.Panel(at(-128, 34), glm::vec2(144, 272) * s, s, Ink, Edge);
-  // Draw a read-only preview. The game clock and its pending clear stay frozen.
   auto cell = [&](int x, int y, glm::vec4 color) {
     if (y >= Grid::BUFFER_ZONE)
       ui.Rect(
@@ -395,7 +672,9 @@ void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
        53);
   stat("Lines",
        std::to_string(game.GetLinesCleared()) +
-           (mode == GameMode::Sprint ? " / 40" : ""),
+           (mode == GameMode::Sprint
+                ? (" / " + std::to_string(game.GoalLines()))
+                : ""),
        18);
   stat("Level", std::to_string(game.GetLevel()), -17);
   ui.Rect(at(82, -43), glm::vec2(214, 1.5f) * s, Edge);

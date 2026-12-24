@@ -13,6 +13,7 @@ add_library(tetris_core STATIC
     src/Core/Paths.cpp
     src/Core/Profile.cpp
     src/Core/RaceLink.cpp
+    src/Core/Replay.cpp
     src/Core/RunStore.cpp
     src/Audio/AudioManager.cpp
     src/Audio/miniaudio.c
@@ -21,6 +22,7 @@ add_library(tetris_core STATIC
     src/Graphics/RenderUtils.cpp
     src/Graphics/Shader.cpp
     src/Graphics/TextRenderer.cpp
+    src/Logic/BotPlayer.cpp
     src/Logic/Grid.cpp
     src/Logic/PieceGenerator.cpp
     src/Logic/Race.cpp
@@ -29,6 +31,7 @@ add_library(tetris_core STATIC
     src/Logic/Tetromino.cpp
     src/States/GameStateManager.cpp
     src/States/GameplayState.cpp
+    src/States/GuideState.cpp
     src/States/MainMenuState.cpp
     src/States/SettingsState.cpp
     src/States/VersusState.cpp
@@ -62,7 +65,7 @@ if(APPLE)
     set_target_properties(TetrisApp PROPERTIES
         OUTPUT_NAME Tetris
         CXX_EXTENSIONS OFF
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bundle.noindex"
         MACOSX_BUNDLE_BUNDLE_NAME Tetris
         MACOSX_BUNDLE_GUI_IDENTIFIER com.redshiftedlabs.Tetris
         MACOSX_BUNDLE_ICON_FILE Tetris.icns
@@ -78,23 +81,25 @@ if(APPLE)
     endforeach()
     target_sources(TetrisApp PRIVATE ${bundle_assets})
     if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
-        # The linker's ad hoc signature covers only the executable. Sign the
-        # complete local bundle again whenever its icon or game data changes.
+        # The linker's ad hoc signature covers only the executable. Sync clean
+        # assets and sign the complete bundle whenever its icon or data changes.
         set_property(TARGET TetrisApp APPEND PROPERTY LINK_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.icns" ${bundle_assets})
         add_custom_command(TARGET TetrisApp POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" "-Ddestination=$<TARGET_BUNDLE_DIR:TetrisApp>/Contents/Resources"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GameAssets.cmake"
             COMMAND /usr/bin/codesign --force --sign - "$<TARGET_BUNDLE_DIR:TetrisApp>"
             VERBATIM)
     endif()
     install(TARGETS TetrisApp BUNDLE DESTINATION .)
 
-    # Local opt-in survives a clean build directory without affecting other checkouts.
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.install-macos-app")
+    option(TETRIS_INSTALL_MACOS_APP "Install Tetris.app in /Applications after each build" ON)
+    if(TETRIS_INSTALL_MACOS_APP)
         add_dependencies(Tetris TetrisApp)
         add_custom_command(TARGET TetrisApp POST_BUILD
             COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallMacApp.sh"
-                    "$<TARGET_BUNDLE_DIR:TetrisApp>" "$ENV{HOME}/Applications"
-            COMMENT "Installing Tetris.app in ~/Applications"
+                    "$<TARGET_BUNDLE_DIR:TetrisApp>" "/Applications" "$ENV{HOME}/Applications"
+            COMMENT "Removing older builds and installing Tetris.app in /Applications"
             VERBATIM)
     endif()
 

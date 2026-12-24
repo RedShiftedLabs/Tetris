@@ -1,6 +1,9 @@
 #include "Renderer.h"
-#include <map>
+#include "Paths.h"
 #include <SDL3/SDL_log.h>
+#include <algorithm>
+#include <filesystem>
+#include <map>
 #include <vector>
 
 static const char *basicVertexShader = R"(
@@ -260,15 +263,29 @@ struct Renderer::StaticGrid {
 
 struct Renderer::RenderData {
   GLuint quadVAO = 0, quadVBO = 0, quadEBO = 0;
+  GLuint screenQuadVAO = 0, screenQuadVBO = 0;
   GLuint batchVAO = 0, batchVBO = 0;
   GLuint renderFBO = 0;
   GLuint starTable = 0;
+  GLuint msaaFBO = 0, msaaColorRBO = 0;
+  GLuint sceneFBO = 0, sceneColorTex = 0;
+  GLuint pingpongFBO[2] = {0, 0};
+  GLuint pingpongTex[2] = {0, 0};
+  int bloomWidth = 0, bloomHeight = 0;
+  int blurWidth = 0, blurHeight = 0;
+  int msaaSamples = 0;
+  bool bloomShadersReady = false;
+  bool bloomTargetsReady = false;
+  bool sceneCaptureActive = false;
   std::unique_ptr<Shader> basicShader;
   std::unique_ptr<Shader> batchShader;
   std::unique_ptr<Shader> uiShapeShader;
   std::unique_ptr<Shader> backdropShader;
   std::unique_ptr<Shader> fboShader;
   std::unique_ptr<Shader> simpleColorShader;
+  std::unique_ptr<Shader> bloomExtractShader;
+  std::unique_ptr<Shader> blurShader;
+  std::unique_ptr<Shader> bloomCombineShader;
   glm::mat4 projectionMatrix;
   glm::mat4 viewMatrix;
   bool isFrameActive = false;
@@ -281,7 +298,9 @@ struct Renderer::RenderData {
 
 Renderer::Renderer() : m_data(std::make_unique<RenderData>()) {}
 
-Renderer::~Renderer() { Shutdown(); }
+Renderer::~Renderer() {
+  Shutdown();
+}
 
 bool Renderer::Initialize() {
   try {
@@ -291,11 +310,15 @@ bool Renderer::Initialize() {
     }
 
     CreateQuadMesh();
+    CreateScreenQuadMesh();
     CreateBatchMesh();
 
+    m_data->bloomShadersReady = CreateBloomShaders();
+
     glGenFramebuffers(1, &m_data->renderFBO);
-    if (!CreateStarTable())
+    if (!CreateStarTable()) {
       return false;
+    }
 
     SDL_Log("Renderer initialized successfully");
     return true;
@@ -321,6 +344,7 @@ void Renderer::Shutdown() {
   m_data->staticGrids.clear();
 
   ClearBlockTextureCache();
+  DestroyBloomTargets();
 
   if (m_data->quadVAO != 0) {
     glDeleteVertexArrays(1, &m_data->quadVAO);
@@ -330,6 +354,12 @@ void Renderer::Shutdown() {
   }
   if (m_data->quadEBO != 0) {
     glDeleteBuffers(1, &m_data->quadEBO);
+  }
+  if (m_data->screenQuadVAO != 0) {
+    glDeleteVertexArrays(1, &m_data->screenQuadVAO);
+  }
+  if (m_data->screenQuadVBO != 0) {
+    glDeleteBuffers(1, &m_data->screenQuadVBO);
   }
   if (m_data->batchVAO != 0) {
     glDeleteVertexArrays(1, &m_data->batchVAO);
@@ -345,6 +375,231 @@ void Renderer::Shutdown() {
   m_data.reset();
 }
 
+void Renderer::DestroyBloomTargets() {
+  if (!m_data) {
+    return;
+  }
+  if (m_data->msaaFBO != 0) {
+    glDeleteFramebuffers(1, &m_data->msaaFBO);
+    m_data->msaaFBO = 0;
+  }
+  if (m_data->msaaColorRBO != 0) {
+    glDeleteRenderbuffers(1, &m_data->msaaColorRBO);
+    m_data->msaaColorRBO = 0;
+  }
+  if (m_data->sceneFBO != 0) {
+    glDeleteFramebuffers(1, &m_data->sceneFBO);
+    m_data->sceneFBO = 0;
+  }
+  if (m_data->sceneColorTex != 0) {
+    glDeleteTextures(1, &m_data->sceneColorTex);
+    m_data->sceneColorTex = 0;
+  }
+  for (int i = 0; i < 2; ++i) {
+    if (m_data->pingpongFBO[i] != 0) {
+      glDeleteFramebuffers(1, &m_data->pingpongFBO[i]);
+      m_data->pingpongFBO[i] = 0;
+    }
+    if (m_data->pingpongTex[i] != 0) {
+      glDeleteTextures(1, &m_data->pingpongTex[i]);
+      m_data->pingpongTex[i] = 0;
+    }
+  }
+  m_data->bloomWidth = 0;
+  m_data->bloomHeight = 0;
+  m_data->blurWidth = 0;
+  m_data->blurHeight = 0;
+  m_data->msaaSamples = 0;
+  m_data->bloomTargetsReady = false;
+  m_data->sceneCaptureActive = false;
+}
+
+bool Renderer::EnsureBloomTargets(int width, int height) {
+  if (!m_data || !m_data->bloomShadersReady || width <= 0 || height <= 0) {
+    return false;
+  }
+  if (m_data->bloomTargetsReady && m_data->bloomWidth == width &&
+      m_data->bloomHeight == height) {
+    return true;
+  }
+
+  DestroyBloomTargets();
+
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  GLint samples = 0;
+  GLint maxSamples = 0;
+  glGetIntegerv(GL_SAMPLES, &samples);
+  glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+  samples = std::clamp(samples, 0, maxSamples);
+
+  if (samples > 0) {
+    glGenFramebuffers(1, &m_data->msaaFBO);
+    glGenRenderbuffers(1, &m_data->msaaColorRBO);
+    glBindRenderbuffer(GL_RENDERBUFFER, m_data->msaaColorRBO);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA16F,
+                                     width, height);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_data->msaaFBO);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                              GL_RENDERBUFFER, m_data->msaaColorRBO);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+      glDeleteFramebuffers(1, &m_data->msaaFBO);
+      glDeleteRenderbuffers(1, &m_data->msaaColorRBO);
+      m_data->msaaFBO = 0;
+      m_data->msaaColorRBO = 0;
+      samples = 0;
+    }
+  }
+  m_data->msaaSamples = samples;
+
+  glGenFramebuffers(1, &m_data->sceneFBO);
+  glGenTextures(1, &m_data->sceneColorTex);
+  glBindTexture(GL_TEXTURE_2D, m_data->sceneColorTex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA,
+               GL_FLOAT, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, m_data->sceneFBO);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         m_data->sceneColorTex, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    DestroyBloomTargets();
+    return false;
+  }
+
+  const int blurW = std::max(1, width / 4);
+  const int blurH = std::max(1, height / 4);
+  glGenFramebuffers(2, m_data->pingpongFBO);
+  glGenTextures(2, m_data->pingpongTex);
+  for (int i = 0; i < 2; ++i) {
+    glBindTexture(GL_TEXTURE_2D, m_data->pingpongTex[i]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, blurW, blurH, 0, GL_RGBA,
+                 GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_data->pingpongFBO[i]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           m_data->pingpongTex[i], 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+      glBindTexture(GL_TEXTURE_2D, 0);
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      DestroyBloomTargets();
+      return false;
+    }
+  }
+
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  m_data->bloomWidth = width;
+  m_data->bloomHeight = height;
+  m_data->blurWidth = blurW;
+  m_data->blurHeight = blurH;
+  m_data->bloomTargetsReady = true;
+  return true;
+}
+
+bool Renderer::BeginSceneCapture(int width, int height,
+                                 const glm::vec4 &clearColor) {
+  if (!EnsureBloomTargets(width, height)) {
+    m_data->sceneCaptureActive = false;
+    return false;
+  }
+
+  const GLuint targetFBO =
+      m_data->msaaSamples > 0 ? m_data->msaaFBO : m_data->sceneFBO;
+  glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
+  glViewport(0, 0, width, height);
+  glClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  m_data->sceneCaptureActive = true;
+  return true;
+}
+
+void Renderer::EndSceneAndDrawBloom(float intensity, float threshold) {
+  if (!m_data || !m_data->sceneCaptureActive) {
+    return;
+  }
+  m_data->sceneCaptureActive = false;
+
+  const bool blending = glIsEnabled(GL_BLEND);
+  const bool depthTest = glIsEnabled(GL_DEPTH_TEST);
+  if (blending) {
+    glDisable(GL_BLEND);
+  }
+  if (depthTest) {
+    glDisable(GL_DEPTH_TEST);
+  }
+
+  if (m_data->msaaSamples > 0) {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_data->msaaFBO);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_data->sceneFBO);
+    glBlitFramebuffer(0, 0, m_data->bloomWidth, m_data->bloomHeight, 0, 0,
+                      m_data->bloomWidth, m_data->bloomHeight,
+                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  }
+
+  glBindVertexArray(m_data->screenQuadVAO);
+
+  // Extract bright pixels into quarter-res pingpongTex[0].
+  glBindFramebuffer(GL_FRAMEBUFFER, m_data->pingpongFBO[0]);
+  glViewport(0, 0, m_data->blurWidth, m_data->blurHeight);
+  m_data->bloomExtractShader->Use();
+  m_data->bloomExtractShader->SetInt("sceneTexture", 0);
+  m_data->bloomExtractShader->SetFloat("threshold", threshold);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, m_data->sceneColorTex);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+  // Separable Gaussian blur passes (even count ends in pingpongTex[0]).
+  m_data->blurShader->Use();
+  m_data->blurShader->SetInt("image", 0);
+  bool horizontal = true;
+  for (int i = 0; i < 6; ++i) {
+    const int src = horizontal ? 0 : 1;
+    const int dst = horizontal ? 1 : 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, m_data->pingpongFBO[dst]);
+    m_data->blurShader->SetBool("horizontal", horizontal);
+    glBindTexture(GL_TEXTURE_2D, m_data->pingpongTex[src]);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    horizontal = !horizontal;
+  }
+
+  // Composite scene + blurred glow onto the default framebuffer.
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, m_data->bloomWidth, m_data->bloomHeight);
+  m_data->bloomCombineShader->Use();
+  m_data->bloomCombineShader->SetInt("sceneTexture", 0);
+  m_data->bloomCombineShader->SetInt("bloomTexture", 1);
+  m_data->bloomCombineShader->SetFloat("bloomIntensity", intensity);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, m_data->sceneColorTex);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, m_data->pingpongTex[0]);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glBindVertexArray(0);
+  Shader::Unuse();
+
+  if (depthTest) {
+    glEnable(GL_DEPTH_TEST);
+  }
+  if (blending) {
+    glEnable(GL_BLEND);
+  }
+}
+
 void Renderer::BeginFrame(const glm::mat4 &projection, const glm::mat4 &view) {
   m_data->projectionMatrix = projection;
   m_data->viewMatrix = view;
@@ -358,11 +613,14 @@ void Renderer::EndFrame() {
   m_data->isFrameActive = false;
 }
 
-void Renderer::SetLineWidth(float width) { glLineWidth(width); }
+void Renderer::SetLineWidth(float width) {
+  glLineWidth(width);
+}
 
 void Renderer::DrawQuad(const glm::mat4 &transform, const glm::vec4 &color) {
-  if (!m_data->isFrameActive || !m_data->simpleColorShader)
+  if (!m_data->isFrameActive || !m_data->simpleColorShader) {
     return;
+  }
 
   auto &shader = *m_data->simpleColorShader;
   shader.Use();
@@ -414,14 +672,16 @@ static void DrawFullscreenQuad(GLuint vao) {
   glBindVertexArray(vao);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   glBindVertexArray(0);
-  if (blending)
+  if (blending) {
     glEnable(GL_BLEND);
+  }
 }
 
 bool Renderer::CreateStarTable() {
   Shader shader;
-  if (!shader.LoadFromSource(fullscreenVertexShader, starTableFragmentShader))
+  if (!shader.LoadFromSource(fullscreenVertexShader, starTableFragmentShader)) {
     return false;
+  }
 
   // 64 KiB covers aspect ratios up to 3.68:1, even on Retina displays.
   constexpr int side = 64;
@@ -485,7 +745,8 @@ void Renderer::DrawRoundedPanel(const glm::vec2 &position,
   m_data->uiShapeShader->SetVec4("u_borderColor", borderColor);
   glm::mat4 model = glm::mat4(1.0f);
   model = glm::translate(model, {position.x + (size.x * 0.5f),
-                                 position.y + (size.y * 0.5f), 0.0f});
+                                 position.y + (size.y * 0.5f), 0.0f
+                                });
   model = glm::scale(model, {size.x, size.y, 1.0f});
   m_data->uiShapeShader->SetMat4("uModel", model);
   glBindVertexArray(m_data->quadVAO);
@@ -494,10 +755,10 @@ void Renderer::DrawRoundedPanel(const glm::vec2 &position,
 }
 
 void Renderer::DrawPanelWithShadow(
-    const glm::vec2 &position, const glm::vec2 &size, const glm::vec4 &color,
-    float cornerRadius, float borderWidth, const glm::vec4 &borderColor,
-    const glm::vec2 &shadowOffset, float shadowBlur,
-    const glm::vec4 &shadowColor, const glm::mat4 &projection) {
+  const glm::vec2 &position, const glm::vec2 &size, const glm::vec4 &color,
+  float cornerRadius, float borderWidth, const glm::vec4 &borderColor,
+  const glm::vec2 &shadowOffset, float shadowBlur,
+  const glm::vec4 &shadowColor, const glm::mat4 &projection) {
   // Draw shadow layers (simple multi-layer approximation)
   for (int i = 3; i > 0; --i) {
     float alpha = shadowColor.a * (1.0f - (i / 4.0f));
@@ -507,7 +768,7 @@ void Renderer::DrawPanelWithShadow(
 
     DrawRoundedPanel(position + layerOffset - glm::vec2(shadowBlur * i / 6.0f),
                      layerSize, layerColor, cornerRadius + (i * 2.0f), 0.0f,
-                     {0, 0, 0, 0}, projection);
+    {0, 0, 0, 0}, projection);
   }
 
   // Draw main panel on top
@@ -581,7 +842,7 @@ void Renderer::DestroyStaticGrid(uint32_t gridId) {
 void Renderer::_drawBlockToFBO(const glm::vec4 &color) {
   const int TEXTURE_SIZE = 64;
   glm::mat4 ortho =
-      glm::ortho(0.0f, (float)TEXTURE_SIZE, 0.0f, (float)TEXTURE_SIZE);
+    glm::ortho(0.0f, (float)TEXTURE_SIZE, 0.0f, (float)TEXTURE_SIZE);
 
   m_data->fboShader->Use();
   m_data->fboShader->SetMat4("uProjection", ortho);
@@ -590,27 +851,27 @@ void Renderer::_drawBlockToFBO(const glm::vec4 &color) {
   // Draw main block
   glm::vec3 center = {TEXTURE_SIZE / 2.0f, TEXTURE_SIZE / 2.0f, 0.0f};
   glm::mat4 model =
-      glm::translate(glm::mat4(1.0f), center) *
-      glm::scale(glm::mat4(1.0f), {TEXTURE_SIZE, TEXTURE_SIZE, 1.0f});
+    glm::translate(glm::mat4(1.0f), center) *
+    glm::scale(glm::mat4(1.0f), {TEXTURE_SIZE, TEXTURE_SIZE, 1.0f});
   m_data->fboShader->SetMat4("uModel", model);
   m_data->fboShader->SetVec4("u_Color", color);
-  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
 
   // Draw highlights
   float highlightSize = TEXTURE_SIZE / 7.0f;
   glm::vec4 highlightColor(1.0f, 1.0f, 1.0f, std::min(color.a * 2.0f, 1.0f));
   m_data->fboShader->SetVec4("u_Color", highlightColor);
   const glm::vec3 positions[] = {
-      {center.x - (highlightSize * 3), center.y - (highlightSize * 3), 0.0f},
-      {center.x - (highlightSize * 2), center.y - (highlightSize * 2), 0.0f},
-      {center.x - (highlightSize * 2), center.y - (highlightSize * 1), 0.0f},
-      {center.x - (highlightSize * 1), center.y - (highlightSize * 2), 0.0f},
+    {center.x - (highlightSize * 3), center.y - (highlightSize * 3), 0.0f},
+    {center.x - (highlightSize * 2), center.y - (highlightSize * 2), 0.0f},
+    {center.x - (highlightSize * 2), center.y - (highlightSize * 1), 0.0f},
+    {center.x - (highlightSize * 1), center.y - (highlightSize * 2), 0.0f},
   };
   for (const auto &pos : positions) {
     model = glm::translate(glm::mat4(1.0f), pos) *
             glm::scale(glm::mat4(1.0f), {highlightSize, highlightSize, 1.0f});
     m_data->fboShader->SetMat4("uModel", model);
-    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
   }
   glBindVertexArray(0);
 }
@@ -673,7 +934,8 @@ void Renderer::CreateQuadMesh() {
                           0.0f,  0.5f,  -0.5f, 0.0f,  1.0f, 1.0f, 1.0f, 1.0f,
                           1.0f,  0.0f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f, 1.0f,
                           1.0f,  1.0f,  1.0f,  -0.5f, 0.5f, 0.0f, 1.0f, 1.0f,
-                          1.0f,  1.0f,  0.0f,  1.0f};
+                          1.0f,  1.0f,  0.0f,  1.0f
+                         };
   uint32_t quadIndices[] = {0, 1, 2, 2, 3, 0};
   glGenVertexArrays(1, &m_data->quadVAO);
   glGenBuffers(1, &m_data->quadVBO);
@@ -685,7 +947,7 @@ void Renderer::CreateQuadMesh() {
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_data->quadEBO);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(quadIndices), quadIndices,
                GL_STATIC_DRAW);
-  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 9 * sizeof(float),
                         (void *)(3 * sizeof(float)));
@@ -693,6 +955,27 @@ void Renderer::CreateQuadMesh() {
   glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 9 * sizeof(float),
                         (void *)(7 * sizeof(float)));
   glEnableVertexAttribArray(2);
+  glBindVertexArray(0);
+}
+
+void Renderer::CreateScreenQuadMesh() {
+  static constexpr float screenQuadVertices[] = {
+      -1.0f, -1.0f, 0.0f, 0.0f,
+       1.0f, -1.0f, 1.0f, 0.0f,
+      -1.0f,  1.0f, 0.0f, 1.0f,
+       1.0f,  1.0f, 1.0f, 1.0f,
+  };
+  glGenVertexArrays(1, &m_data->screenQuadVAO);
+  glGenBuffers(1, &m_data->screenQuadVBO);
+  glBindVertexArray(m_data->screenQuadVAO);
+  glBindBuffer(GL_ARRAY_BUFFER, m_data->screenQuadVBO);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(screenQuadVertices), screenQuadVertices,
+               GL_STATIC_DRAW);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
+                        (void *)(2 * sizeof(float)));
+  glEnableVertexAttribArray(1);
   glBindVertexArray(0);
 }
 
@@ -707,25 +990,25 @@ void Renderer::CreateBatchMesh() {
 bool Renderer::CreateShaders() {
   m_data->basicShader = std::make_unique<Shader>();
   if (!m_data->basicShader->LoadFromSource(basicVertexShader,
-                                           basicFragmentShader)) {
+      basicFragmentShader)) {
     SDL_Log("Failed to create Basic shader");
     return false;
   }
   m_data->batchShader = std::make_unique<Shader>();
   if (!m_data->batchShader->LoadFromSource(batchVertexShaderSrc,
-                                           batchFragmentShaderSrc)) {
+      batchFragmentShaderSrc)) {
     SDL_Log("Failed to create Batch shader");
     return false;
   }
   m_data->uiShapeShader = std::make_unique<Shader>();
   if (!m_data->uiShapeShader->LoadFromSource(uiShapeVertexShader,
-                                             uiShapeFragmentShader)) {
+      uiShapeFragmentShader)) {
     SDL_Log("Failed to create UI Shape shader");
     return false;
   }
   m_data->backdropShader = std::make_unique<Shader>();
   if (!m_data->backdropShader->LoadFromSource(fullscreenVertexShader,
-                                              backdropFragmentShader)) {
+      backdropFragmentShader)) {
     return false;
   }
   m_data->fboShader = std::make_unique<Shader>();
@@ -736,8 +1019,38 @@ bool Renderer::CreateShaders() {
   }
   m_data->simpleColorShader = std::make_unique<Shader>();
   if (!m_data->simpleColorShader->LoadFromSource(
-          simpleColorVertexShaderSrc, simpleColorFragmentShaderSrc)) {
+        simpleColorVertexShaderSrc, simpleColorFragmentShaderSrc)) {
     SDL_Log("Failed to create Simple Color shader");
+    return false;
+  }
+  return true;
+}
+
+bool Renderer::CreateBloomShaders() {
+  std::error_code error;
+  if (!std::filesystem::exists(Paths::Asset("shaders/screen_quad.vert"),
+                               error)) {
+    return false;
+  }
+  m_data->bloomExtractShader = std::make_unique<Shader>();
+  if (!m_data->bloomExtractShader->LoadFromFiles(
+          "shaders/screen_quad.vert", "shaders/bloom_extract.frag")) {
+    m_data->bloomExtractShader.reset();
+    return false;
+  }
+  m_data->blurShader = std::make_unique<Shader>();
+  if (!m_data->blurShader->LoadFromFiles("shaders/screen_quad.vert",
+                                         "shaders/blur.frag")) {
+    m_data->bloomExtractShader.reset();
+    m_data->blurShader.reset();
+    return false;
+  }
+  m_data->bloomCombineShader = std::make_unique<Shader>();
+  if (!m_data->bloomCombineShader->LoadFromFiles(
+          "shaders/screen_quad.vert", "shaders/bloom_combine.frag")) {
+    m_data->bloomExtractShader.reset();
+    m_data->blurShader.reset();
+    m_data->bloomCombineShader.reset();
     return false;
   }
   return true;

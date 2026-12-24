@@ -6,9 +6,12 @@
 struct PlaceResult {
   int linesCleared = 0;
   int points = 0;
+  int attackSent = 0;
+  int garbageCanceled = 0;
   std::vector<int> clearedLineIndices;
   bool locked = false;
   bool tSpin = false;
+  bool tSpinMini = false;
   bool perfect = false;
   bool backToBack = false;
 };
@@ -20,6 +23,7 @@ public:
   static constexpr int BUFFER_ZONE = 2;
   static constexpr int ACTUAL_HEIGHT = VISIBLE_HEIGHT + BUFFER_ZONE;
   static constexpr int CELL_EMPTY = 0;
+  static constexpr int CELL_GARBAGE = 8;
 
   Grid();
   ~Grid();
@@ -36,6 +40,7 @@ public:
   void setCell(int x, int y, int value);
 
   PlaceResult clearCompleteLines();
+  bool pushGarbage(int count, int holeX);
 
   static bool isValidPosition(int x, int y);
 

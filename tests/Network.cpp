@@ -35,8 +35,10 @@ int main() {
       remote.controls.pressed = tick % 44 ? 0 : Controls::Mask(Action::Counter);
       remote.controls.held = Controls::Mask(Action::Soft);
       remote.delay = 280;
-      remote.rate = 65;
+      remote.rate = (tick == 100) ? 0 : 65;
+      remote.sdf = (tick == 100) ? 0 : (tick == 101 ? 40 : 20);
       remote.forcePause = tick == 200;
+      local.rules = (tick % 2) ? VersusRules::Race : VersusRules::Battle;
       if (tick == 225)
         local.controls.pressed = Controls::Mask(Action::Pause);
       if (!host.Send(local, seed) || !peer.Send(remote, 0))
@@ -51,7 +53,9 @@ int main() {
             return gotA && gotB;
           }))
         return 4;
-      if (one != seed || two != 0 || second.delay != 280 || second.rate != 65)
+      if (one != seed || two != 0 || second.delay != 280 ||
+          second.rate != remote.rate || second.sdf != remote.sdf ||
+          first.rules != local.rules)
         return 5;
       a.Tick(local, second);
       b.Tick(first, remote);
@@ -82,5 +86,46 @@ int main() {
   RaceLink invalid;
   if (invalid.Join("300.400.500.600"))
     return 10;
+
+  std::string parsedIp;
+  uint16_t parsedPort = 0;
+  if (!RaceLink::ParseEndpoint("192.168.1.42:49000", RaceLink::Port, parsedIp,
+                               parsedPort) ||
+      parsedIp != "192.168.1.42" || parsedPort != 49000)
+    return 11;
+  if (!RaceLink::ParseEndpoint("10.0.0.5", 47835, parsedIp, parsedPort) ||
+      parsedIp != "10.0.0.5" || parsedPort != 47835)
+    return 12;
+  if (!RaceLink::ParseEndpoint("", RaceLink::Port, parsedIp, parsedPort) ||
+      parsedIp != "127.0.0.1" || parsedPort != RaceLink::Port)
+    return 13;
+  for (const char *bad :
+       {":80", "1.2.3.4:", "1.2.3.4:0", "1.2.3.4:70000", "1.2.3.4:abc",
+        "1.2.3.4:1:2"}) {
+    if (RaceLink::ParseEndpoint(bad, RaceLink::Port, parsedIp, parsedPort))
+      return 14;
+  }
+
+  // Loopback LAN discovery check (AdvertiseLan beacons on DiscoveryPort).
+  RaceLink lanHost, scanner;
+  if (lanHost.Host(0, true)) {
+    const uint16_t tcpPort = lanHost.LocalPort();
+    scanner.ScanLan();
+    const bool found = wait([&] {
+      lanHost.AdvertiseLan(tcpPort, VersusRules::Race, true);
+      scanner.ScanLan();
+      for (const auto &room : scanner.LanRooms()) {
+        if (room.ip == "127.0.0.1" && room.port == tcpPort &&
+            room.rules == VersusRules::Race)
+          return true;
+      }
+      return false;
+    });
+    lanHost.StopLan();
+    scanner.StopLan();
+    if (!found)
+      return 15;
+  }
+
   std::cout << "Local peers stayed synchronized and detected disconnect\n";
 }

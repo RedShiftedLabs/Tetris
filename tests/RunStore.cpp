@@ -104,6 +104,15 @@ void Timers(const RunStore &store) {
   resumed->Update(.25f);
   Check(resumed->Completed() && !store.Save(*resumed),
         "Expired Ultra could be saved");
+
+  TetrisGame customSprint(GameMode::Sprint, nullptr, 777, false, 10, 100);
+  Check(store.Save(customSprint), "Custom sprint save");
+  auto loadedCustom = store.Load(GameMode::Sprint);
+  Check(loadedCustom && loadedCustom->StartLevel() == 10 &&
+            loadedCustom->GetLevel() == 10 &&
+            loadedCustom->GoalLines() == 100,
+        "Custom start level or goal lines lost across RunStore reload");
+  Check(store.Remove(GameMode::Sprint), "Cleanup custom sprint failed");
 }
 
 void Clear(const RunStore &store) {

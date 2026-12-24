@@ -15,20 +15,29 @@ int main() {
   }
 
   for (int score = 0; score <= 1000; score += 100) {
-    scores.AddScore(score);
+    scores.AddScore(score, score == 600 ? "pro 1" : "AAA");
   }
   scores.Save();
 
   HighScoreManager reloaded(path);
   reloaded.Load();
-  std::filesystem::remove(path);
   const auto &entries = reloaded.GetScores();
   if (entries.size() != 10 || entries.front().score != 1000 ||
       entries.back().score != 100 || entries.front().date.size() != 10 ||
+      entries.front().name != "AAA" ||
+      entries[4].name != "PRO1" ||
       reloaded.GetScorePosition(600) != 5 || reloaded.IsHighScore(100) ||
       !reloaded.IsHighScore(101)) {
-    std::cerr << "Top ten scores did not survive a save and reload\n";
+    std::filesystem::remove(path);
+    std::cerr << "Top ten scores or tags did not survive a save and reload\n";
     return 1;
   }
+  if (!reloaded.RenameEntry(5, "king") ||
+      reloaded.GetScores()[4].name != "KING") {
+    std::filesystem::remove(path);
+    std::cerr << "RenameEntry failed\n";
+    return 1;
+  }
+  std::filesystem::remove(path);
   return 0;
 }

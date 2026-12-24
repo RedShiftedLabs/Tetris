@@ -31,6 +31,9 @@ public:
 
   static inline int palette = 0;
   static glm::vec4 PieceColor(Color color);
+  static constexpr glm::vec4 GarbageColor() {
+    return {0.42f, 0.43f, 0.53f, 1.0f};
+  }
   static constexpr glm::vec4 GetColor(Color color) {
     return ColorMap[static_cast<size_t>(color)];
   }
