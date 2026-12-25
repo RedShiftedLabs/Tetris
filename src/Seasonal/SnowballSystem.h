@@ -2,6 +2,8 @@
 
 #include "Seasonal/SnowSimulation.h"
 #include "UI/Theme.h"
+#include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <glm/glm.hpp>
 #include <optional>

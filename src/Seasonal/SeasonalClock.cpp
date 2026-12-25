@@ -1,4 +1,5 @@
 #include "SeasonalClock.h"
+#include <SDL3/SDL_stdinc.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -72,7 +73,7 @@ bool SeasonalClock::ParseIsoDate(std::string_view text, SeasonalDate &outDate) {
 }
 
 SeasonalDate SeasonalClock::ResolveLocalDate() {
-  if (const char *env = std::getenv("TETRIS_SEASONAL_DATE")) {
+  if (const char *env = SDL_getenv("TETRIS_SEASONAL_DATE")) {
     SeasonalDate parsed;
     if (ParseIsoDate(env, parsed)) {
       return parsed;

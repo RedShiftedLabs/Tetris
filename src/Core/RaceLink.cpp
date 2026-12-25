@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 
 namespace {
@@ -331,12 +332,12 @@ bool RaceLink::Send(const RaceFrame &frame, uint32_t seed) {
                         (static_cast<uint8_t>(frame.rules) << 1) |
                         static_cast<uint8_t>((sdfIdx & 7u) << 2);
   data = {'T', 'R', 1, flags};
-  Put(data, 4, seed >> 16);
-  Put(data, 6, seed & 65535);
+  Put(data, 4, static_cast<uint16_t>((seed >> 16) & 0xFFFFu));
+  Put(data, 6, static_cast<uint16_t>(seed & 0xFFFFu));
   Put(data, 8, frame.controls.pressed);
   Put(data, 10, frame.controls.held);
-  Put(data, 12, frame.delay);
-  Put(data, 14, frame.rate);
+  Put(data, 12, static_cast<uint16_t>(std::clamp(frame.delay, 0, 65535)));
+  Put(data, 14, static_cast<uint16_t>(std::clamp(frame.rate, 0, 65535)));
   m->sent = 0;
   m->Flush();
   return Connected();

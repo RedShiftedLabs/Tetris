@@ -1,6 +1,9 @@
 #include "PieceGenerator.h"
 #include "GameMode.h"
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 
 uint32_t DailySeed() {
   using namespace std::chrono;
@@ -51,7 +54,7 @@ void PieceGenerator::fillBag() {
                     TetrominoType::L};
   // Unlike std::shuffle, this gives identical seeded bags across standard
   // libraries.
-  for (uint32_t n = pieces.size(); n > 1; --n) {
+  for (uint32_t n = static_cast<uint32_t>(pieces.size()); n > 1; --n) {
     uint32_t draw;
     do {
       draw = m_rng();

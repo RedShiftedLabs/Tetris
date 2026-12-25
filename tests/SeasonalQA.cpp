@@ -2,6 +2,7 @@
 #include "Seasonal/WinterPixelArt.h"
 #include "Seasonal/WinterWorld.h"
 #include "UI/Theme.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>

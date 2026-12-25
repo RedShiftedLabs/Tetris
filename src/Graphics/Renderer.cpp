@@ -3,6 +3,8 @@
 #include <SDL3/SDL_log.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <glm/gtc/matrix_transform.hpp>

@@ -1,5 +1,7 @@
 #include "RaceLink.h"
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <thread>
 

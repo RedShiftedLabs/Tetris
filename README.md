@@ -122,8 +122,8 @@ TETRIS_SEASONAL_DATE=2025-12-25 /Applications/Tetris.app/Contents/MacOS/Tetris
 ```sh
 sudo apt update
 sudo apt install build-essential cmake ninja-build pkg-config libfreetype-dev \
-  libvulkan-dev libwayland-dev libxkbcommon-dev libx11-dev libxext-dev \
-  libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
+  libvulkan-dev mesa-vulkan-drivers libwayland-dev libxkbcommon-dev libx11-dev \
+  libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
   libxtst-dev libasound2-dev libudev-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel

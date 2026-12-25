@@ -1,5 +1,6 @@
 #include "Button.h"
 #include <SDL3/SDL_timer.h>
+#include <algorithm>
 #include <cmath>
 
 void Button::Render(const Theme::Canvas &ui, bool selected) const {

@@ -6,7 +6,9 @@
 #include "Seasonal/WinterSave.h"
 #include <SDL3/SDL.h>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
@@ -384,11 +386,10 @@ void TestWinterSaveRoundTripAndCrossYearArchive() {
   // Corrupt primary winter.tsav -> must seamlessly recover from .bak
   {
     const auto primary = dir / "winter.tsav";
-    FILE *f = std::fopen(primary.string().c_str(), "wb");
-    Check(f != nullptr, "Open primary to corrupt");
+    std::ofstream out(primary, std::ios::binary | std::ios::trunc);
+    Check(out.is_open(), "Open primary to corrupt");
     const char garbage[] = "CORRUPTED";
-    std::fwrite(garbage, 1, sizeof(garbage), f);
-    std::fclose(f);
+    out.write(garbage, sizeof(garbage));
   }
   WinterSaveData recovered{};
   Check(WinterSave::Load(dir, recovered), "Recovered from winter.tsav.bak");

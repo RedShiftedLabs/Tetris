@@ -153,7 +153,7 @@ void UI::RenderBoard(const Canvas &ui, float danger) const {
 void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
                const TetrisGame *pbGhost, int pbTimeMs) const {
   const float s = m_scale;
-  const float h = m_portrait ? 250 : 348;
+  const float h = m_portrait ? 250.f : 348.f;
   const auto center = m_portrait ? At(189, 197) : At(-302, 64);
   const auto at = [&](float x, float y) {
     return center + glm::vec2(x, y * h / 348) * s;
@@ -298,7 +298,7 @@ void UI::Preview(const Canvas &ui, glm::vec2 center, const TetrisGame &game,
   const auto piece =
       hold ? game.GetHeldPiece() : std::optional{game.GetNextPiece()};
   const float s = m_scale;
-  const float h = m_portrait ? 128 : 216;
+  const float h = m_portrait ? 128.f : 216.f;
   const bool dimmedHold = hold && !game.CanHold();
   const glm::vec4 panelFill =
       dimmedHold ? Alpha(BoardWell, 0.78f) : Alpha(Surface, 0.90f);
@@ -394,7 +394,7 @@ void UI::Controls(const Canvas &ui, const Bindings &bindings,
                    ? At(static_cast<float>(-278 + col * 195),
                         static_cast<float>(-346 - row * 35))
                    : At(221, 43.f - static_cast<float>(i) * 32.f);
-    float w = m_portrait ? 50 : 63;
+    float w = m_portrait ? 50.f : 63.f;
     std::string cap;
     if (i == 0) {
       if (usePad && bindings.pad[0] == SDL_GAMEPAD_BUTTON_DPAD_LEFT &&

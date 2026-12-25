@@ -25,7 +25,7 @@ Controls Controls::Read(const InputManager &input, const Settings &settings,
     }
   }
   if (!shared) {
-    constexpr Settings defaults{};
+    static const Settings defaults{};
     for (size_t i = 0; i < 4; ++i) {
       int arrow = defaults.players[1].keys[i];
       if (p.keys[i] == defaults.players[0].keys[i] &&

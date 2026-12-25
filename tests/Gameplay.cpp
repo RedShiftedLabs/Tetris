@@ -6,6 +6,8 @@
 #include "InputManager.h"
 #include "Race.h"
 #include "Replay.h"
+#include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <set>

@@ -242,7 +242,7 @@ void WriteWindowsIcon(Renderer &r, const char *filename, IconStyle style) {
       SDL_IOFromFile(filename, "wb"), SDL_CloseIO);
   auto *out = stream.get();
   Require(out && SDL_WriteU16LE(out, 0) && SDL_WriteU16LE(out, 1) &&
-              SDL_WriteU16LE(out, sizes.size()),
+              SDL_WriteU16LE(out, static_cast<Uint16>(sizes.size())),
           "Cannot write ICO header");
   Sint64 offset = 6 + 16 * static_cast<Sint64>(sizes.size());
   for (size_t i = 0; i < sizes.size(); ++i) {
