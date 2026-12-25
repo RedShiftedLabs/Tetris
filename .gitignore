@@ -1,16 +1,87 @@
-# CMake and editor output
+# CMake, Ninja, and native build artifacts
 /build*/
-/cmake-build-*/
+cmake-build-*/
 /out/
 /dist/
+/bin/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest*.txt
+Testing/
 CMakeUserPresets.json
-/.install-macos-app
 compile_commands.json
-.cache/
+.ninja_deps
+.ninja_log
+build.ninja
+rules.ninja
+/.install-macos-app
+
+# Compiled binaries, libraries, debug symbols, and bundles
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.ilk
+*.pdb
+*.exp
+*.dSYM/
+*.app/
+*.dmg
+*.zip
+*.tar.gz
+*.xcodeproj/
+xcuserdata/
+*.xcuserstate
+
+# Generated root icon/script outputs (tracked icons live under /packaging)
+/render_icon
+/*.iconset/
+/Tetris.png
+/Tetris.ico
+/Tetris.icns
+/TetrisSave.png
+/TetrisSave.ico
+/TetrisSave.icns
+
+# IDEs, editors, caches, and toolchains
+.vscode/
 .vs/
 .idea/
+.cursor/
+.claude/
+.zed/
+.fleet/
+.cache/
+.clangd/
+.clang-tidy
+.env
+*.swp
+*.swo
+*~
+__pycache__/
+*.py[cod]
+.venv/
+venv/
 
-# Desktop metadata and legacy saves
+# OS metadata
 .DS_Store
+._*
+.AppleDouble
+.LSOverride
 Thumbs.db
+Desktop.ini
+
+# Runtime saves, backups, temp files, and logs
+*.tsav
+*.tsav.*
+*.bak
+*.tmp
+*.log
 /data/highscores.txt
+/saves/
