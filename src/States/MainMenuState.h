@@ -10,7 +10,7 @@
 class MainMenuState : public GameState {
 public:
   void OnEnter(Application *) override;
-  void OnExit() override {}
+  void OnExit() override;
   void HandleInput(Application *) override;
   void TextInput(const char *) override;
   void Update(Application *, float) override;

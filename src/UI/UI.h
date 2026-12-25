@@ -27,9 +27,15 @@ private:
   float m_scale = 1;
   bool m_portrait = false;
   int m_score = 0;
+  float m_displayScore = 0;
   int m_level = 1;
+  int m_quads = 0;
+  int m_spins = 0;
+  bool m_b2b = false;
   float m_scorePulse = 0;
   float m_levelPulse = 0;
+  float m_rimPulse = 0;
+  glm::vec4 m_rimColor = Theme::Lime;
 
   glm::vec2 At(float x, float y) const;
   void Stats(const Theme::Canvas &ui, const TetrisGame &game, int best,

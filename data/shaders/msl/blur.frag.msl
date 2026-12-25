@@ -1,0 +1,30 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct BlurParams
+{
+    float4 texelDir;
+};
+
+struct main0_out
+{
+    float4 FragColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 TexCoords [[user(locn0)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], constant BlurParams& u [[buffer(0)]], texture2d<float> image [[texture(0)]], sampler imageSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    float2 step1 = u.texelDir.xy * 1.384615421295166015625;
+    float2 step2 = u.texelDir.xy * 3.23076915740966796875;
+    float3 result = ((image.sample(imageSmplr, in.TexCoords).xyz * 0.227026998996734619140625) + ((image.sample(imageSmplr, (in.TexCoords + step1)).xyz + image.sample(imageSmplr, (in.TexCoords - step1)).xyz) * 0.3162162005901336669921875)) + ((image.sample(imageSmplr, (in.TexCoords + step2)).xyz + image.sample(imageSmplr, (in.TexCoords - step2)).xyz) * 0.0702702999114990234375);
+    out.FragColor = float4(result, 1.0);
+    return out;
+}
+

@@ -66,6 +66,19 @@ private:
   std::array<std::vector<FloatingText>, 2> m_floatingTexts;
   std::array<float, 2> m_comboScale{1.f, 1.f};
   std::array<int, 2> m_lastCombo{};
+  struct GarbageProjectile {
+    int sender = 0;
+    float startRow = 10.f;
+    int amount = 1;
+    float elapsed = 0.0f;
+    float duration = 0.75f;
+  };
+  std::vector<GarbageProjectile> m_projectiles;
+  std::array<float, 2> m_gaugeArrivalPulse{};
+  std::array<float, 2> m_rimPulse{};
+  std::array<glm::vec4, 2> m_rimColor{Theme::Lime, Theme::Pink};
+  float m_arenaIntensity = 0.15f;
+  float m_arenaDanger = 0.0f;
 
   // Series & rematch tracking
   std::array<int, 2> m_seriesWins{};
@@ -80,9 +93,6 @@ private:
   void Start(uint32_t seed);
   void Tick(RaceFrame a, RaceFrame b);
   void ProcessBoardEvents(int player);
-  void EmitHardDropParticles(int player, const Tetromino &piece);
-  void EmitLineClearParticles(int player, const PlaceResult &result);
-  void EmitGarbageParticles(int player, int lines);
   void SpawnCallout(int player, float yDown, const std::string &text,
                     glm::vec4 color);
   void RenderRace(const Theme::Canvas &, glm::vec2);

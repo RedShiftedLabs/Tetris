@@ -1,18 +1,26 @@
 // Application.cpp
 #include "Application.h"
 #include "GameStateManager.h"
+#include "GameplayState.h"
 #include "HighScoreManager.h"
 #include "Icons.h"
 #include "MainMenuState.h"
 #include "Paths.h"
 #include "RenderUtils.h"
 #include "Renderer.h"
+#include "TetrisCell.h"
+#include "TetrisGame.h"
 #include "TextRenderer.h"
 #include "UI/Button.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cstdio>
+#include <numeric>
 #include <stdexcept>
 #include <string_view>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 namespace {
   void SetWindowIcon(SDL_Window *window) {
@@ -36,7 +44,7 @@ namespace {
 } // namespace
 
 Application::Application()
-  : m_window(nullptr), m_glContext(nullptr),
+  : m_window(nullptr), m_gpuDevice(nullptr),
     m_windowTitle(GameConfig::WindowTitle), m_isRunning(false),
     m_vsyncEnabled(true), m_backgroundColor(Theme::Ink),
     m_windowWidth(DEFAULT_WIDTH), m_windowHeight(DEFAULT_HEIGHT),
@@ -52,7 +60,7 @@ void Application::Quit() {
 }
 
 void Application::LoadFonts() {
-  const auto load = [this](const char *name, const char *file, GLuint size,
+  const auto load = [this](const char *name, const char *file, uint32_t size,
   FontType type = FontType::REGULAR) {
     if (!m_textRenderer->LoadFont(name, FontWeight::REGULAR, file, type, size)) {
       throw std::runtime_error(std::string("Failed to load font ") + file);
@@ -68,17 +76,17 @@ void Application::LoadFonts() {
 bool Application::Initialize() {
   try {
     InitializeSDL();
-    InitializeOpenGL();
+    InitializeGPU();
 
     m_lastFrameTime = static_cast<double>(SDL_GetTicks()) / 1000.0;
 
     m_renderer = std::make_unique<Renderer>();
-    if (!m_renderer->Initialize()) {
-      throw std::runtime_error("Failed to initialize renderer");
+    if (!m_renderer->Initialize(m_gpuDevice, m_window)) {
+      throw std::runtime_error("Failed to initialize SDL_GPU renderer");
     }
 
     m_textRenderer = std::make_unique<TextRenderer>();
-    m_textRenderer->Initialize();
+    m_textRenderer->Initialize(m_renderer.get());
 
     m_audioManager = std::make_unique<AudioManager>();
     if (!m_audioManager->Initialize()) {
@@ -100,8 +108,8 @@ bool Application::Initialize() {
     m_gameStateManager->PushState(std::make_unique<MainMenuState>());
 
     m_isRunning = true;
-    SDL_Log("Tetris initialized with OpenGL %s",
-            reinterpret_cast<const char *>(glGetString(GL_VERSION)));
+    SDL_Log("Tetris initialized with SDL_GPU (%s)",
+            SDL_GetGPUDeviceDriver(m_gpuDevice));
     return true;
   } catch (const std::exception &e) {
     SDL_Log("Initialization failed: %s", e.what());
@@ -115,75 +123,52 @@ void Application::InitializeSDL() {
     throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
   }
 
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#ifdef __APPLE__
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS,
-                      SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-#else
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-#endif
-
   // Keep the initial layout inside the usable desktop on smaller displays.
   SDL_Rect desktop;
   if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &desktop)) {
     m_windowWidth = std::clamp(desktop.w - 40, MIN_WIDTH, DEFAULT_WIDTH);
     m_windowHeight = std::clamp(desktop.h - 60, MIN_HEIGHT, DEFAULT_HEIGHT);
   }
-  // Some drivers expose a core context but no multisampled pixel format.
-  for (int samples : {
-         4, 0
-       }) {
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples ? 1 : 0);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
-    m_window =
-      SDL_CreateWindow(m_windowTitle.c_str(), m_windowWidth, m_windowHeight,
-                       SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
-                       SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!m_window) {
-      continue;
-    }
-    m_glContext = SDL_GL_CreateContext(m_window);
-    if (m_glContext) {
-      break;
-    }
-    SDL_DestroyWindow(m_window);
-    m_window = nullptr;
-  }
-  if (!m_glContext)
-    throw std::runtime_error(std::string("Cannot open OpenGL window: ") +
+  m_window = SDL_CreateWindow(
+      m_windowTitle.c_str(), m_windowWidth, m_windowHeight,
+      SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  if (!m_window) {
+    throw std::runtime_error(std::string("Cannot open window: ") +
                              SDL_GetError());
+  }
 
   SetWindowIcon(m_window);
   SDL_SetWindowMinimumSize(m_window, MIN_WIDTH, MIN_HEIGHT);
-  // Set VSync
-  SDL_GL_SetSwapInterval(m_vsyncEnabled ? 1 : 0);
 }
 
-void Application::InitializeOpenGL() {
-  if (!gladLoadGLLoader([](const char *name) {
-  return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name));
-  }) ||
-  !GLAD_GL_VERSION_3_3) {
-    throw std::runtime_error("OpenGL 3.3 or later is required");
+void Application::InitializeGPU() {
+  SDL_GPUShaderFormat formats =
+      SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_SPIRV;
+  std::error_code ec;
+  if (std::filesystem::exists(Paths::Asset("shaders/dxil/sprite.vert.dxil"),
+                              ec)) {
+    formats |= SDL_GPU_SHADERFORMAT_DXIL;
+  }
+  if (std::filesystem::exists(Paths::Asset("shaders/dxbc/sprite.vert.dxbc"),
+                              ec)) {
+    formats |= SDL_GPU_SHADERFORMAT_DXBC;
   }
 
-  // Get logical window size
-  SDL_GetWindowSize(m_window, &m_windowWidth, &m_windowHeight);
+  m_gpuDevice = SDL_CreateGPUDevice(formats, false, nullptr);
+  if (!m_gpuDevice) {
+    throw std::runtime_error(std::string("SDL_CreateGPUDevice failed: ") +
+                             SDL_GetError());
+  }
+  if (!SDL_ClaimWindowForGPUDevice(m_gpuDevice, m_window)) {
+    throw std::runtime_error(
+        std::string("SDL_ClaimWindowForGPUDevice failed: ") + SDL_GetError());
+  }
 
-  // High-DPI framebuffers can be larger than the logical window.
+  SetVSync(m_vsyncEnabled);
+
+  SDL_GetWindowSize(m_window, &m_windowWidth, &m_windowHeight);
   SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth,
                             &m_framebufferHeight);
-
-  // Enable OpenGL features
-  glEnable(GL_MULTISAMPLE); // Enable MSAA
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-  // Set viewport to same pixel dimensions
-  glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
 }
 
 void Application::SetupExitPrompt() {
@@ -216,6 +201,147 @@ void Application::Run() {
 void Application::RunFrame() {
   PumpEventsAndUpdate();
   Render();
+}
+
+void Application::RunBenchmark(double initMs) {
+  SetVSync(false);
+  profile.settings.bloom = 0;
+  profile.settings.reducedMotion = false;
+  Theme::ReducedMotion = false;
+
+  const auto freq = static_cast<double>(SDL_GetPerformanceFrequency());
+  auto elapsedMs = [freq](Uint64 start, Uint64 end) {
+    return 1000.0 * static_cast<double>(end - start) / freq;
+  };
+  auto summarize = [](const char *label, const std::vector<double> &samples) {
+    std::vector<double> sorted = samples;
+    std::sort(sorted.begin(), sorted.end());
+    const double sum = std::accumulate(samples.begin(), samples.end(), 0.0);
+    const double avg = sum / static_cast<double>(samples.size());
+    const double p50 = sorted[sorted.size() / 2];
+    const double p95 = sorted[static_cast<size_t>(sorted.size() * 0.95)];
+    const double fps = avg > 0.0 ? 1000.0 / avg : 0.0;
+    std::printf("BENCH %-26s frames=%zu avg=%.3fms p50=%.3fms p95=%.3fms fps=%.1f\n",
+                label, samples.size(), avg, p50, p95, fps);
+  };
+
+  // Include first frame presentation in startup metric.
+  const Uint64 firstStart = SDL_GetPerformanceCounter();
+  RunFrame();
+  const double firstFrameMs =
+      elapsedMs(firstStart, SDL_GetPerformanceCounter());
+  std::printf("BENCH %-26s init=%.2fms first_frame=%.2fms total_startup=%.2fms fb=%dx%d\n",
+              "Startup", initMs, firstFrameMs, initMs + firstFrameMs,
+              m_framebufferWidth, m_framebufferHeight);
+
+  // 1) Main Menu + Bloom
+  for (int i = 0; i < 20; ++i) {
+    RunFrame();
+  }
+  std::vector<double> menuSamples(180);
+  for (double &ms : menuSamples) {
+    const Uint64 t0 = SDL_GetPerformanceCounter();
+    m_gameStateManager->Update(1.0f / 60.0f);
+    Render();
+    ms = elapsedMs(t0, SDL_GetPerformanceCounter());
+  }
+  summarize("MainMenu_BloomFull", menuSamples);
+
+  // 2) Active Gameplay (dense board + particles + HUD + Bloom)
+  auto demoGame =
+      std::make_shared<TetrisGame>(GameMode::Marathon, nullptr, 1337u);
+  auto &grid = demoGame->GetGrid();
+  for (int y = 8; y < Grid::ACTUAL_HEIGHT; ++y) {
+    for (int x = 0; x < Grid::WIDTH; ++x) {
+      if ((x + y) % 5 != 0) {
+        grid.setCell(x, y, 1 + ((x + y) % 7));
+      }
+    }
+  }
+  m_gameStateManager->PushState(std::make_unique<GameplayState>(demoGame));
+  for (int i = 0; i < 20; ++i) {
+    m_gameStateManager->Update(0.05f);
+    Render();
+  }
+  std::vector<double> playSamples(240);
+  for (size_t i = 0; i < playSamples.size(); ++i) {
+    const Uint64 t0 = SDL_GetPerformanceCounter();
+    if (i % 15 == 0) {
+      demoGame->Drop();
+    }
+    m_gameStateManager->Update(1.0f / 60.0f);
+    Render();
+    playSamples[i] = elapsedMs(t0, SDL_GetPerformanceCounter());
+  }
+  summarize("Gameplay_BloomFull", playSamples);
+
+  // 3) Pure Batch Stress: 1000 quads + 100 textured blocks + 24 panels + 24 text labels + Bloom
+  const auto fb = GetFramebufferDimensions();
+  const auto down = glm::ortho(0.f, fb.x, fb.y, 0.f, -1.f, 1.f);
+  const auto up = RenderUtils::CreateUIProjection(fb);
+  std::array<Renderer::TextureHandle, 7> blockTex{};
+  for (int i = 0; i < 7; ++i) {
+    blockTex[i] = m_renderer->GetOrCreateBlockTexture(
+        TetrisCell::PieceColor(static_cast<TetrisCell::Color>(i)));
+  }
+  auto runStressFrame = [&](int frameIdx) {
+    if (!m_renderer->BeginSceneCapture(m_framebufferWidth, m_framebufferHeight,
+                                       m_backgroundColor)) {
+      return;
+    }
+    m_renderer->BeginFrame(down);
+    m_renderer->DrawBackdrop(fb, Theme::Blue, Theme::Violet,
+                             frameIdx * 0.016f, false, 0.6f, 0.2f, false);
+    m_renderer->BeginBatchQuads();
+    for (int q = 0; q < 1000; ++q) {
+      const float x = static_cast<float>((q * 37) % std::max(1, int(fb.x)));
+      const float y = static_cast<float>((q * 53) % std::max(1, int(fb.y)));
+      glm::mat4 m = glm::translate(glm::mat4(1.f), {x, y, 0.f});
+      m = glm::scale(m, {12.f, 12.f, 1.f});
+      m_renderer->AddQuadToBatch(
+          m, TetrisCell::PieceColor(static_cast<TetrisCell::Color>(q % 7)));
+    }
+    m_renderer->EndBatchQuads();
+    for (int b = 0; b < 100; ++b) {
+      const float x = 40.f + (b % 10) * 32.f;
+      const float y = 40.f + (b / 10) * 32.f;
+      glm::mat4 m = glm::translate(glm::mat4(1.f), {x, y, 0.f});
+      m = glm::scale(m, {28.f, 28.f, 1.f});
+      m_renderer->DrawTexturedQuad(m, glm::vec4(1.f), blockTex[b % 7]);
+    }
+    m_renderer->EndFrame();
+
+    m_renderer->BeginFrame(up);
+    for (int p = 0; p < 24; ++p) {
+      const float px = 40.f + (p % 4) * 200.f;
+      const float py = 40.f + (p / 4) * 90.f;
+      m_renderer->DrawRoundedPanel({px, py}, {180.f, 70.f}, Theme::Surface,
+                                   10.f, 2.f, Theme::Lime, up, 0.5f, 0.4f);
+      m_textRenderer->RenderText("Default", up, "SCORE 012345 B2B", px + 14.f,
+                                 py + 28.f, 0.55f, Theme::Paper);
+    }
+    m_renderer->EndFrame();
+    m_renderer->EndSceneAndDrawBloom(0.30f, 0.68f, 0.25f);
+  };
+  for (int i = 0; i < 15; ++i) {
+    runStressFrame(i);
+  }
+  std::vector<double> stressSamples(120);
+  for (size_t i = 0; i < stressSamples.size(); ++i) {
+    const Uint64 t0 = SDL_GetPerformanceCounter();
+    runStressFrame(static_cast<int>(i));
+    stressSamples[i] = elapsedMs(t0, SDL_GetPerformanceCounter());
+  }
+  summarize("Stress_1kQuad_100Blk_24Txt", stressSamples);
+
+#ifndef _WIN32
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) == 0) {
+    std::printf("BENCH PeakRSS=%.2f MiB\n",
+                static_cast<double>(usage.ru_maxrss) / (1024.0 * 1024.0));
+  }
+#endif
+  std::fflush(stdout);
 }
 
 void Application::PumpEventsAndUpdate() {
@@ -282,12 +408,9 @@ void Application::UpdateWindowSize() {
 }
 
 void Application::Render() {
-  const bool bloom = m_renderer->BeginSceneCapture(
-      m_framebufferWidth, m_framebufferHeight, m_backgroundColor);
-  if (!bloom) {
-    glClearColor(m_backgroundColor.r, m_backgroundColor.g, m_backgroundColor.b,
-                 m_backgroundColor.a);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  if (!m_renderer->BeginSceneCapture(m_framebufferWidth, m_framebufferHeight,
+                                     m_backgroundColor)) {
+    return;
   }
 
   m_gameStateManager->Render(m_renderer.get());
@@ -296,11 +419,20 @@ void Application::Render() {
     RenderExitPrompt();
   }
 
-  if (bloom) {
-    m_renderer->EndSceneAndDrawBloom(0.26f + m_bloomBoost, 0.70f);
+  const int bloomMode = profile.settings.bloom;
+  if (bloomMode != 2) {
+    const float baseIntensity = (bloomMode == 1) ? 0.14f : 0.30f;
+    const float boostScale = (bloomMode == 1) ? 0.45f : 1.0f;
+    const float threshold = (bloomMode == 1) ? 0.78f : 0.68f;
+    const float punch =
+        Theme::ReducedMotion
+            ? 0.0f
+            : std::clamp((m_bloomBoost * boostScale) / 0.28f, 0.0f, 1.0f);
+    m_renderer->EndSceneAndDrawBloom(baseIntensity + m_bloomBoost * boostScale,
+                                     threshold, punch);
+  } else {
+    m_renderer->EndSceneWithoutBloom();
   }
-
-  SDL_GL_SwapWindow(m_window);
 }
 
 void Application::RenderExitPrompt() {
@@ -358,14 +490,16 @@ void Application::Shutdown() {
   m_textRenderer.reset();
   m_renderer.reset();
 
-  if (m_glContext) {
-    SDL_GL_DestroyContext(m_glContext);
-    m_glContext = nullptr;
+  if (m_gpuDevice && m_window) {
+    SDL_ReleaseWindowFromGPUDevice(m_gpuDevice, m_window);
   }
-
   if (m_window) {
     SDL_DestroyWindow(m_window);
     m_window = nullptr;
+  }
+  if (m_gpuDevice) {
+    SDL_DestroyGPUDevice(m_gpuDevice);
+    m_gpuDevice = nullptr;
   }
 
   SDL_Quit();
@@ -443,7 +577,6 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       }
       m_framebufferWidth = width;
       m_framebufferHeight = height;
-      glViewport(0, 0, m_framebufferWidth, m_framebufferHeight);
 
       SetupExitPrompt();
       if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
@@ -460,8 +593,25 @@ void Application::SetBackgroundColor(const glm::vec4 &color) {
 
 void Application::SetVSync(bool enabled) {
   m_vsyncEnabled = enabled;
-  if (m_window) {
-    SDL_GL_SetSwapInterval(enabled ? 1 : 0);
+  if (!m_gpuDevice || !m_window) {
+    return;
+  }
+  SDL_GPUPresentMode present = SDL_GPU_PRESENTMODE_VSYNC;
+  if (!enabled) {
+    if (SDL_WindowSupportsGPUPresentMode(m_gpuDevice, m_window,
+                                         SDL_GPU_PRESENTMODE_IMMEDIATE)) {
+      present = SDL_GPU_PRESENTMODE_IMMEDIATE;
+    } else if (SDL_WindowSupportsGPUPresentMode(m_gpuDevice, m_window,
+                                                SDL_GPU_PRESENTMODE_MAILBOX)) {
+      present = SDL_GPU_PRESENTMODE_MAILBOX;
+    }
+  }
+  if (SDL_SetGPUSwapchainParameters(m_gpuDevice, m_window,
+                                    SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
+                                    present)) {
+    if (m_renderer) {
+      m_renderer->OnSwapchainChanged();
+    }
   }
 }
 

@@ -332,12 +332,65 @@ Tetromino TetrisGame::GetGhostPiece() const {
   return ghost;
 }
 
+void TetrisGame::UpdateVisualEffects(float deltaTime) {
+  if (m_lockFlashTimer > 0.f) {
+    m_lockFlashTimer = std::max(0.f, m_lockFlashTimer - deltaTime);
+  }
+  if (m_garbageFlashTimer > 0.f) {
+    m_garbageFlashTimer = std::max(0.f, m_garbageFlashTimer - deltaTime);
+    if (m_garbageFlashTimer <= 0.f) {
+      m_garbageFlashRows = 0;
+    }
+  }
+  for (auto &beam : m_dropBeams) {
+    beam.timer -= deltaTime;
+  }
+  m_dropBeams.erase(
+      std::remove_if(m_dropBeams.begin(), m_dropBeams.end(),
+                     [](const DropBeam &b) { return b.timer <= 0.f; }),
+      m_dropBeams.end());
+}
+
 PlaceResult TetrisGame::Drop() {
   if (!CanAct())
     return {};
   auto ghost = GetGhostPiece();
   int distance = ghost.GetY() - m_currentPiece.GetY();
   if (distance > 0) {
+    DropBeam beam;
+    beam.color = TetrisCell::PieceColor(m_currentPiece.GetColor());
+    beam.timer = DROP_BEAM_DURATION;
+    beam.duration = DROP_BEAM_DURATION;
+    std::array<Position, Tetromino::BLOCKS_PER_PIECE> startPos;
+    std::array<Position, Tetromino::BLOCKS_PER_PIECE> ghostPos;
+    m_currentPiece.FillBlockPositions(startPos);
+    ghost.FillBlockPositions(ghostPos);
+    for (size_t i = 0; i < Tetromino::BLOCKS_PER_PIECE; ++i) {
+      const int colX = startPos[i].x;
+      const int topY = startPos[i].y;
+      const int botY = ghostPos[i].y;
+      int found = -1;
+      for (int c = 0; c < beam.columnCount; ++c) {
+        if (beam.columns[c].x == colX) {
+          found = c;
+          break;
+        }
+      }
+      if (found >= 0) {
+        beam.columns[found].topY = std::min(beam.columns[found].topY, topY);
+        beam.columns[found].bottomY =
+            std::max(beam.columns[found].bottomY, botY);
+      } else if (beam.columnCount < 4) {
+        beam.columns[beam.columnCount++] = {colX, topY, botY};
+      }
+    }
+    if (beam.columnCount > 0) {
+      if (m_dropBeams.size() >= 6) {
+        m_dropBeams.erase(m_dropBeams.begin());
+      }
+      m_dropBeams.push_back(beam);
+    }
+
     m_score += 2 * distance;
     m_rotated = false;
     m_currentPiece = ghost;
@@ -349,7 +402,10 @@ PlaceResult TetrisGame::Drop() {
 }
 
 PlaceResult TetrisGame::Update(float deltaTime) {
-  if (m_gameOver || deltaTime <= 0)
+  if (deltaTime <= 0)
+    return {};
+  UpdateVisualEffects(deltaTime);
+  if (m_gameOver)
     return {};
   const double previousElapsed = m_elapsed;
   m_elapsed += deltaTime;
@@ -441,14 +497,18 @@ PlaceResult TetrisGame::Lock() {
     }
   }
   bool allInBuffer = true;
+  m_lastLockedPiece = m_currentPiece;
+  size_t lockIdx = 0;
   for (auto b : m_currentPiece.GetBlocks()) {
     auto pos = m_currentPiece.GetPosition() + b;
     m_grid.setCell(pos.x, pos.y,
                    1 + static_cast<int>(m_currentPiece.GetColor()));
+    m_lastLockedCells[lockIdx++] = pos;
     if (pos.y >= Grid::BUFFER_ZONE) {
       allInBuffer = false;
     }
   }
+  m_lockFlashTimer = allInBuffer ? 0.f : LOCK_FLASH_DURATION;
   if (allInBuffer) {
     m_gameOver = true;
   } else if (m_piecePresses > 0) {
@@ -595,6 +655,17 @@ bool TetrisGame::ApplyGarbage(int count, int holeX) {
     m_gameOver = true;
     return false;
   }
+  for (auto &cell : m_lastLockedCells) {
+    cell.y = static_cast<int8_t>(std::max(-10, int(cell.y) - count));
+  }
+  for (auto &beam : m_dropBeams) {
+    for (int c = 0; c < beam.columnCount; ++c) {
+      beam.columns[c].topY -= count;
+      beam.columns[c].bottomY -= count;
+    }
+  }
+  m_garbageFlashTimer = GARBAGE_FLASH_DURATION;
+  m_garbageFlashRows = std::clamp(count, 1, Grid::VISIBLE_HEIGHT);
   if (!m_clearingLines && !Fits(m_currentPiece)) {
     bool lifted = false;
     for (int dy = 1; dy <= count; ++dy) {
@@ -659,13 +730,35 @@ float TetrisGame::DangerLevel() const {
 }
 
 void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
-                        bool showGhost) {
+                        bool showGhost, bool showDropTrail) {
   if (renderer == nullptr) {
     return;
   }
 
   const float cellSize = m_cell.GetSize();
   const glm::vec2 origin = m_cell.GetGridOffsets();
+  const float boardWidth = Grid::WIDTH * cellSize;
+
+  // Subtle checkerboard playfield shading (batched single draw call) for column readability.
+  renderer->BeginBatchQuads();
+  constexpr glm::vec4 checkerColor{0.136f, 0.124f, 0.243f, 0.16f};
+  for (int row = 0; row < Grid::VISIBLE_HEIGHT; ++row) {
+    for (int col = (row & 1); col < Grid::WIDTH; col += 2) {
+      const float cx = origin.x + (col + 0.5f) * cellSize;
+      const float cy = origin.y + (row + 0.5f) * cellSize;
+      glm::mat4 model = glm::translate(glm::mat4(1.0f), {cx, cy, 0.f});
+      model = glm::scale(model, {cellSize, cellSize, 1.0f});
+      renderer->AddQuadToBatch(model, checkerColor);
+    }
+  }
+  renderer->EndBatchQuads();
+
+  // Vanish-zone top horizon separator line between visible row 0 and buffer row 1.
+  renderer->DrawQuad(
+      {origin.x, origin.y - std::max(1.f, cellSize * 0.04f), 0.f},
+      {boardWidth, std::max(1.5f, cellSize * 0.055f)},
+      {0.42f, 0.40f, 0.65f, 0.52f});
+
   const float danger = DangerLevel();
   if (danger > 0.f) {
     const float pulse =
@@ -673,7 +766,6 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
             ? 0.85f
             : 0.55f + 0.45f * std::sin(static_cast<float>(m_elapsed) *
                                        (6.f + 6.f * danger));
-    const float boardWidth = Grid::WIDTH * cellSize;
     for (int row = 0; row < 4; ++row) {
       const float rowWeight = (4 - row) / 4.f;
       const float alpha = danger * pulse * rowWeight * 0.14f;
@@ -688,6 +780,59 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
                          {0.978f, 0.28f, 0.42f,
                           (0.35f + 0.45f * danger) * pulse});
     }
+  }
+
+  // Hard-drop gradient light beams rendered behind the locked stack.
+  if (!reducedMotion && !m_dropBeams.empty()) {
+    const float boardBottom = origin.y + Grid::VISIBLE_HEIGHT * cellSize;
+    renderer->BeginBatchQuads();
+    for (const auto &beam : m_dropBeams) {
+      const float life = std::clamp(beam.timer / beam.duration, 0.f, 1.f);
+      const float prog = 1.f - life;
+      const float tailSweep = prog * prog * 0.85f;
+      const glm::vec3 coreRgb =
+          glm::mix(glm::vec3(beam.color), glm::vec3(1.f), 0.58f);
+      constexpr int kSlices = 6;
+      for (int c = 0; c < beam.columnCount; ++c) {
+        const auto &col = beam.columns[c];
+        const float topY = std::max(
+            origin.y, origin.y + (col.topY - Grid::BUFFER_ZONE) * cellSize);
+        const float botY = std::min(
+            boardBottom,
+            origin.y + (col.bottomY + 1 - Grid::BUFFER_ZONE) * cellSize);
+        const float animTopY = topY + (botY - topY) * tailSweep;
+        const float spanH = botY - animTopY;
+        if (spanH <= 2.f) {
+          continue;
+        }
+        const float centerX = origin.x + (col.x + 0.5f) * cellSize;
+        const float sliceH = spanH / static_cast<float>(kSlices);
+        for (int s = 0; s < kSlices; ++s) {
+          const float tMid =
+              (static_cast<float>(s) + 0.5f) / static_cast<float>(kSlices);
+          const float grad = tMid * tMid;
+          const float sliceY =
+              animTopY + (static_cast<float>(s) + 0.5f) * sliceH;
+          glm::mat4 outerModel =
+              glm::translate(glm::mat4(1.f), {centerX, sliceY, 0.f});
+          outerModel =
+              glm::scale(outerModel, {cellSize * 0.90f, sliceH + 0.5f, 1.f});
+          renderer->AddQuadToBatch(
+              outerModel,
+              {beam.color.r, beam.color.g, beam.color.b, 0.28f * grad * life});
+          if (tMid > 0.30f) {
+            glm::mat4 coreModel =
+                glm::translate(glm::mat4(1.f), {centerX, sliceY, 0.f});
+            coreModel =
+                glm::scale(coreModel, {cellSize * 0.42f, sliceH + 0.5f, 1.f});
+            renderer->AddQuadToBatch(
+                coreModel,
+                {coreRgb.r, coreRgb.g, coreRgb.b, 0.32f * grad * life});
+          }
+        }
+      }
+    }
+    renderer->EndBatchQuads();
   }
 
   for (int y = Grid::BUFFER_ZONE - 1; y < Grid::ACTUAL_HEIGHT; ++y) {
@@ -706,23 +851,80 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
     }
   }
 
+  // Brief tactile white-sheen glint on the just-locked tetromino cells.
+  if (!reducedMotion && m_lockFlashTimer > 0.f) {
+    const float t = std::clamp(m_lockFlashTimer / LOCK_FLASH_DURATION, 0.f, 1.f);
+    const float flashAlpha = 0.62f * t * t;
+    for (const auto &pos : m_lastLockedCells) {
+      if (m_clearingLines &&
+          std::find(m_linesToClear.begin(), m_linesToClear.end(), pos.y) !=
+              m_linesToClear.end()) {
+        continue;
+      }
+      if (pos.y >= Grid::BUFFER_ZONE - 1 &&
+          Grid::isValidPosition(pos.x, pos.y) && !m_grid.isEmpty(pos.x, pos.y)) {
+        const float bufScale = pos.y < Grid::BUFFER_ZONE ? 0.6f : 1.f;
+        m_cell.DrawAt(renderer, pos.x, pos.y - Grid::BUFFER_ZONE,
+                      glm::vec4(1.f), {1.f, 1.f, 1.f, flashAlpha * bufScale});
+      }
+    }
+  }
+
   if (CanAct()) {
-    if (showGhost) {
+    if (showGhost || showDropTrail) {
       Tetromino ghostPiece = GetGhostPiece();
       if (ghostPiece.GetPosition().y != m_currentPiece.GetPosition().y) {
         auto color = TetrisCell::PieceColor(ghostPiece.GetColor());
-        glm::vec4 tint = glm::vec4(1.0f, 1.0f, 1.0f, 0.3f);
-        std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
-        ghostPiece.FillBlockPositions(positions);
-        for (const auto &pos : positions) {
-          if (pos.y >= Grid::BUFFER_ZONE - 1 &&
-              Grid::isValidPosition(pos.x, pos.y)) {
-            int screenY = pos.y - Grid::BUFFER_ZONE;
-            auto cellTint =
-                pos.y < Grid::BUFFER_ZONE
-                    ? glm::vec4(tint.r, tint.g, tint.b, tint.a * 0.6f)
-                    : tint;
-            m_cell.DrawAt(renderer, pos.x, screenY, color, cellTint);
+        std::array<Position, Tetromino::BLOCKS_PER_PIECE> ghostPos;
+        ghostPiece.FillBlockPositions(ghostPos);
+
+        if (showDropTrail) {
+          // Subtle column drop guide lanes from active piece to ghost landing silhouette.
+          std::array<Position, Tetromino::BLOCKS_PER_PIECE> activePos;
+          m_currentPiece.FillBlockPositions(activePos);
+          int minCol = Grid::WIDTH;
+          int maxCol = -1;
+          int minScreenY = Grid::VISIBLE_HEIGHT;
+          int maxScreenY = 0;
+          for (const auto &p : activePos) {
+            minCol = std::min(minCol, int(p.x));
+            maxCol = std::max(maxCol, int(p.x));
+            minScreenY = std::min(minScreenY, p.y - Grid::BUFFER_ZONE);
+          }
+          for (const auto &p : ghostPos) {
+            maxScreenY = std::max(maxScreenY, p.y - Grid::BUFFER_ZONE);
+          }
+          const int guideTop = std::max(0, minScreenY);
+          const int guideBot = std::min(Grid::VISIBLE_HEIGHT - 1, maxScreenY);
+          if (guideBot > guideTop && minCol <= maxCol) {
+            const float railX = origin.x + minCol * cellSize;
+            const float railY = origin.y + guideTop * cellSize;
+            const float railW = (maxCol - minCol + 1) * cellSize;
+            const float railH = (guideBot - guideTop + 1) * cellSize;
+            renderer->DrawQuad({railX, railY, 0.f}, {railW, railH},
+                               {color.r, color.g, color.b, 0.045f});
+            const float edgeW = std::max(1.f, cellSize * 0.03f);
+            renderer->DrawQuad({railX, railY, 0.f}, {edgeW, railH},
+                               {color.r, color.g, color.b, 0.14f});
+            renderer->DrawQuad({railX + railW - edgeW, railY, 0.f},
+                               {edgeW, railH},
+                               {color.r, color.g, color.b, 0.14f});
+          }
+        }
+
+        if (showGhost) {
+          const glm::vec4 ghostTint(1.0f, 1.0f, 1.0f, 0.3f);
+          for (const auto &pos : ghostPos) {
+            if (pos.y >= Grid::BUFFER_ZONE - 1 &&
+                Grid::isValidPosition(pos.x, pos.y)) {
+              int screenY = pos.y - Grid::BUFFER_ZONE;
+              auto cellTint =
+                  pos.y < Grid::BUFFER_ZONE
+                      ? glm::vec4(ghostTint.r, ghostTint.g, ghostTint.b,
+                                  ghostTint.a * 0.6f)
+                      : ghostTint;
+              m_cell.DrawAt(renderer, pos.x, screenY, color, cellTint);
+            }
           }
         }
       }
@@ -797,19 +999,87 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
       }
     }
   }
-  // Reuse one texture and fade its tint, keeping the cache independent of time.
-  if (m_clearingLines && !reducedMotion) {
-    float flashAlpha =
-      1.0f - (m_clearAnimationTimer / CLEAR_ANIMATION_DURATION);
-    glm::vec4 flashTint = {1.0f, 1.0f, 1.0f, flashAlpha * 0.8f};
+  // Crimson impact flash on newly risen garbage rows in Versus Battle.
+  if (!reducedMotion && m_garbageFlashTimer > 0.f && m_garbageFlashRows > 0) {
+    const float gt =
+        std::clamp(m_garbageFlashTimer / GARBAGE_FLASH_DURATION, 0.f, 1.f);
+    const int topScreenRow =
+        std::max(0, Grid::VISIBLE_HEIGHT - m_garbageFlashRows);
+    const float slamY = origin.y + topScreenRow * cellSize;
+    const float slamH = (Grid::VISIBLE_HEIGHT - topScreenRow) * cellSize;
+    renderer->DrawQuad({origin.x, slamY, 0.f}, {boardWidth, slamH},
+                       {0.96f, 0.16f, 0.36f, 0.24f * gt * gt});
+    renderer->DrawQuad({origin.x, slamY, 0.f},
+                       {boardWidth, std::max(2.f, cellSize * 0.12f)},
+                       {1.f, 0.45f, 0.58f, 0.72f * gt});
+  }
 
+  // Animated center-outward laser shockwave and tile vaporization across cleared rows.
+  if (m_clearingLines && !reducedMotion && !m_linesToClear.empty()) {
+    const float p =
+        std::clamp(m_clearAnimationTimer / CLEAR_ANIMATION_DURATION, 0.f, 1.f);
+    const bool isQuad = m_linesToClear.size() >= 4;
+    const float centerX = origin.x + boardWidth * 0.5f;
+    const float sw = std::min(1.f, p / 0.34f);
+    const float invSw = 1.f - sw;
+    const float easeOut = 1.f - invSw * invSw * invSw;
+    const float sweepW = boardWidth * easeOut;
+    const float dissolveT = std::clamp((p - 0.30f) / 0.70f, 0.f, 1.f);
+    const float maskAlpha = 0.90f * dissolveT * dissolveT;
+    const float rowFlashAlpha = (1.f - p) * (1.f - p) * (isQuad ? 0.58f : 0.46f);
+    const glm::vec4 accent = isQuad ? glm::vec4(0.68f, 0.94f, 1.f, 1.f)
+                                    : glm::vec4(0.96f, 0.85f, 1.f, 1.f);
+    const float haloH = cellSize * (0.94f * (1.f - 0.72f * p));
+    const float haloAlpha = (1.f - p) * (isQuad ? 0.78f : 0.62f);
+    const float coreH =
+        std::max(2.f, cellSize * (0.42f * (1.f - 0.78f * p)));
+    const float coreAlpha = (1.f - p * 0.65f) * 0.95f;
+
+    renderer->BeginBatchQuads();
     for (int row : m_linesToClear) {
-      if (row >= Grid::BUFFER_ZONE - 1) {
-        int screenY = row - Grid::BUFFER_ZONE;
-        for (int x = 0; x < Grid::WIDTH; ++x) {
-          m_cell.DrawAt(renderer, x, screenY, glm::vec4(1), flashTint);
+      if (row < Grid::BUFFER_ZONE - 1) {
+        continue;
+      }
+      const float rowMidY =
+          origin.y + (row - Grid::BUFFER_ZONE + 0.5f) * cellSize;
+      if (maskAlpha > 0.01f) {
+        glm::mat4 maskM =
+            glm::translate(glm::mat4(1.f), {centerX, rowMidY, 0.f});
+        maskM = glm::scale(maskM, {boardWidth, cellSize, 1.f});
+        renderer->AddQuadToBatch(maskM, {0.034f, 0.031f, 0.088f, maskAlpha});
+      }
+      if (rowFlashAlpha > 0.01f) {
+        glm::mat4 flashM =
+            glm::translate(glm::mat4(1.f), {centerX, rowMidY, 0.f});
+        flashM = glm::scale(flashM, {boardWidth, cellSize * 0.95f, 1.f});
+        renderer->AddQuadToBatch(
+            flashM, {accent.r, accent.g, accent.b, rowFlashAlpha});
+      }
+      if (sweepW > 2.f) {
+        glm::mat4 haloM =
+            glm::translate(glm::mat4(1.f), {centerX, rowMidY, 0.f});
+        haloM = glm::scale(haloM, {sweepW, haloH, 1.f});
+        renderer->AddQuadToBatch(
+            haloM, {accent.r, accent.g, accent.b, haloAlpha});
+
+        glm::mat4 coreM =
+            glm::translate(glm::mat4(1.f), {centerX, rowMidY, 0.f});
+        coreM = glm::scale(coreM, {sweepW, coreH, 1.f});
+        renderer->AddQuadToBatch(coreM, {1.f, 1.f, 1.f, coreAlpha});
+
+        if (p < 0.42f) {
+          const float halfSpan = sweepW * 0.5f;
+          const float tipAlpha = (1.f - p / 0.42f) * 0.90f;
+          const float tipW = std::max(2.f, cellSize * 0.34f);
+          for (float side : {-1.f, 1.f}) {
+            glm::mat4 tipM = glm::translate(
+                glm::mat4(1.f), {centerX + side * halfSpan, rowMidY, 0.f});
+            tipM = glm::scale(tipM, {tipW, cellSize * 1.12f, 1.f});
+            renderer->AddQuadToBatch(tipM, {1.f, 1.f, 1.f, tipAlpha});
+          }
         }
       }
     }
+    renderer->EndBatchQuads();
   }
 }

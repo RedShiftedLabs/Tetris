@@ -1,0 +1,47 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct CombineParams
+{
+    float4 params;
+};
+
+struct main0_out
+{
+    float4 FragColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 TexCoords [[user(locn0)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], constant CombineParams& u [[buffer(0)]], texture2d<float> sceneTexture [[texture(0)]], texture2d<float> bloomTexture [[texture(1)]], texture2d<float> wideBloomTexture [[texture(2)]], sampler sceneTextureSmplr [[sampler(0)]], sampler bloomTextureSmplr [[sampler(1)]], sampler wideBloomTextureSmplr [[sampler(2)]])
+{
+    main0_out out = {};
+    float bloomIntensity = u.params.x;
+    float impactPunch = u.params.y;
+    float2 centered = in.TexCoords - float2(0.5);
+    float3 scene = sceneTexture.sample(sceneTextureSmplr, in.TexCoords).xyz;
+    if (impactPunch > 0.001000000047497451305389404296875)
+    {
+        float2 split = centered * (impactPunch * 0.00650000013411045074462890625);
+        scene.x = mix(scene.x, sceneTexture.sample(sceneTextureSmplr, (in.TexCoords + split)).x, 0.7200000286102294921875);
+        scene.z = mix(scene.z, sceneTexture.sample(sceneTextureSmplr, (in.TexCoords - split)).z, 0.7200000286102294921875);
+        scene *= (1.0 + (impactPunch * 0.07999999821186065673828125));
+    }
+    float3 tightBloom = bloomTexture.sample(bloomTextureSmplr, in.TexCoords).xyz;
+    float3 wideBloom = wideBloomTexture.sample(wideBloomTextureSmplr, in.TexCoords).xyz;
+    float3 bloom = (tightBloom * 0.64999997615814208984375) + (wideBloom * 0.550000011920928955078125);
+    float3 color = scene + (bloom * bloomIntensity);
+    float3 over = fast::max(float3(0.0), color - float3(0.85000002384185791015625));
+    color = (color - over) + (over / (float3(1.0) + (over * 0.449999988079071044921875)));
+    float dist2 = dot(centered, centered);
+    float vignette = 1.0 - (smoothstep(0.180000007152557373046875, 0.7200000286102294921875, dist2) * 0.2199999988079071044921875);
+    color *= vignette;
+    out.FragColor = float4(color, 1.0);
+    return out;
+}
+

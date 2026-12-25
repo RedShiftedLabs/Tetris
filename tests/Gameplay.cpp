@@ -1,5 +1,6 @@
 #include "BotPlayer.h"
 #include "Controls.h"
+#include "Graphics/ParticleSystem.h"
 #include "HighScoreManager.h"
 #include "InputManager.h"
 #include "Race.h"
@@ -206,6 +207,8 @@ namespace {
     auto path = std::filesystem::current_path() / "profile-test";
     std::filesystem::create_directories(path);
     Profile p;
+    Check(!p.settings.showDropTrail && p.settings.bloom == 0,
+          "Drop trail should default off and bloom default full");
     p.Load(path);
     p.settings = {};
     p.stats = {};
@@ -215,7 +218,9 @@ namespace {
     p.settings.palette = 2;
     p.settings.rate = 0;
     p.settings.sdf = 0;
+    p.settings.bloom = 2;
     p.settings.showGhost = false;
+    p.settings.showDropTrail = true;
     p.settings.showGrid = false;
     p.settings.playerName = "ace 9";
     p.settings.reducedMotion = true;
@@ -231,12 +236,42 @@ namespace {
           s.players[0].keys[0] == SDL_SCANCODE_DOWN &&
           s.players[1].pad[3] == SDL_GAMEPAD_BUTTON_DPAD_RIGHT &&
           s.music == 3 && s.fullscreen && s.reducedMotion && s.palette == 2 &&
-          s.rate == 0 && s.sdf == 0 && !s.showGhost && !s.showGrid &&
-          s.playerName == "ACE9",
+          s.rate == 0 && s.sdf == 0 && s.bloom == 2 && !s.showGhost &&
+          s.showDropTrail && !s.showGrid && s.playerName == "ACE9",
           "Bindings or settings save");
     Check(reload.stats.wins == 1 && reload.stats.timeMs == 500 &&
           reload.stats.pieces == 1,
           "Profile statistics");
+    // Verify legacy v3 and v4 profiles load cleanly with defaults for newer fields.
+    {
+      std::ifstream in(path / "profile.txt");
+      std::string contents((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+      auto v5Pos = contents.find("v5\n");
+      Check(v5Pos == 0, "Expected v5 profile header");
+      auto lineEnd = contents.find('\n', 3);
+      std::string tail = contents.substr(lineEnd + 1);
+      std::ofstream outV3(path / "profile.txt");
+      outV3 << "v3\n"
+            << "3 3 10 1 1 1 2 150 0 0 0 0 ACE9\n"
+            << tail;
+      outV3.close();
+      reload.Load(path);
+      Check(!reload.settings.showDropTrail && reload.settings.bloom == 0 &&
+                reload.settings.playerName == "ACE9" &&
+                !reload.settings.showGhost && !reload.settings.showGrid,
+            "v3 profile backwards compatibility");
+
+      std::ofstream outV4(path / "profile.txt");
+      outV4 << "v4\n"
+            << "3 3 10 1 1 1 2 150 0 0 0 0 1 ACE9\n"
+            << tail;
+      outV4.close();
+    }
+    reload.Load(path);
+    Check(reload.settings.showDropTrail && reload.settings.bloom == 0 &&
+              reload.settings.playerName == "ACE9",
+          "v4 profile backwards compatibility");
     std::ofstream(path / "profile.txt") << "v1 100 0";
     reload.Load(path);
     Check(reload.settings.master == 10 && reload.settings.music == 10,
@@ -449,6 +484,25 @@ namespace {
     overflow.setCell(0, 0, 1);
     Check(!overflow.pushGarbage(1, 0),
           "Garbage push into occupied top buffer row should signal top-out");
+
+    // 40-Line Race must suppress attack outputs and queue zero garbage.
+    Race raceOnly(GameMode::Local, SeedFor(TetrominoType::I), nullptr, 0,
+                  VersusRules::Race);
+    for (int t = 0; t < 180; ++t)
+      raceOnly.Tick({}, {});
+    raceOnly.Board(0).GetGrid().setCell(0, Grid::ACTUAL_HEIGHT - 5, 2);
+    for (int row = Grid::ACTUAL_HEIGHT - 4; row < Grid::ACTUAL_HEIGHT; ++row)
+      for (int col = 0; col < 9; ++col)
+        raceOnly.Board(0).GetGrid().setCell(col, row, 1);
+    raceOnly.Tick(rot, {});
+    for (int i = 0; i < 6; ++i)
+      raceOnly.Tick(right, {});
+    raceOnly.Tick(drop, {});
+    Check(raceOnly.LastResult(0).linesCleared == 4 &&
+              raceOnly.LastResult(0).attackSent == 0 &&
+              raceOnly.LastResult(0).garbageCanceled == 0 &&
+              raceOnly.AttacksSent(0) == 0 && raceOnly.PendingGarbage(1) == 0,
+          "40-Line Race should emit zero attacks or garbage");
   }
 
   void BotVersusGameplay() {
@@ -754,6 +808,43 @@ namespace {
                 "Replay playback diverged in grid state");
     }
   }
+
+  void VisualJuiceState() {
+    TetrisGame g(GameMode::Marathon, nullptr, 1337u);
+    const auto spawned = g.Current();
+    const auto ghost = g.GetGhostPiece();
+    const int expectedDrop = ghost.GetY() - spawned.GetY();
+    Check(expectedDrop > 5, "Expected room to hard drop in fresh board");
+    const auto res = g.Drop();
+    Check(res.locked && g.LastLockedPiece().GetType() == spawned.GetType() &&
+              g.LastLockedPiece().GetY() == ghost.GetY(),
+          "LastLockedPiece should match landed drop pose");
+
+    Race race(GameMode::Local, 777u, nullptr, 0, VersusRules::Battle);
+    for (int t = 0; t < 185; ++t) {
+      race.Tick({}, {});
+    }
+    RaceFrame f{};
+    f.controls.pressed = Controls::Mask(Action::Drop);
+    race.Tick(f, {});
+    Check(race.LastHardDrop(0).has_value() && race.LastDropDistance(0) > 5,
+          "Race should track hard drop pose and distance");
+
+    ParticleSystem ps(64);
+    TetrisCell cell;
+    cell.SetSize(30.0f);
+    cell.SetGridOffset(100.f, 80.f);
+    ps.EmitHardDropBurst(cell, g.LastLockedPiece(), expectedDrop);
+    ps.EmitTSpinBurst(cell, g.LastLockedPiece(), false, 2);
+    ps.EmitGarbageSlamBurst(cell, 4);
+    Check(ps.ActiveCount() > 0 && ps.ActiveCount() <= 64,
+          "Particle bursts should allocate within pool");
+    for (int i = 0; i < 40; ++i) {
+      ps.Update(0.05f);
+    }
+    Check(ps.ActiveCount() == 0,
+          "Particles must decay cleanly to zero active");
+  }
 } // namespace
 int main() {
   try {
@@ -768,6 +859,7 @@ int main() {
     BotVersusGameplay();
     ModernMechanics();
     ModesStatsAndReplays();
+    VisualJuiceState();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

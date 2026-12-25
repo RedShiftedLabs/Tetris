@@ -7,7 +7,8 @@
 #include "Profile.h"
 #include "RunStore.h"
 #include <SDL3/SDL.h>
-#include <glad/glad.h>
+#include <SDL3/SDL_gpu.h>
+#include <array>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
@@ -33,6 +34,7 @@ public:
   bool Initialize();
   void Run();
   void RunFrame();
+  void RunBenchmark(double initMs);
   void Quit();
 
   [[nodiscard]] bool IsRunning() const {
@@ -41,8 +43,8 @@ public:
   [[nodiscard]] SDL_Window *GetWindow() const {
     return m_window;
   }
-  [[nodiscard]] SDL_GLContext GetGLContext() const {
-    return m_glContext;
+  [[nodiscard]] SDL_GPUDevice *GetGPUDevice() const {
+    return m_gpuDevice;
   }
   [[nodiscard]] glm::vec2 GetWindowDimensions() const;
   [[nodiscard]] glm::vec2 GetFramebufferDimensions() const {
@@ -88,7 +90,7 @@ public:
 
 private:
   SDL_Window *m_window = nullptr;
-  SDL_GLContext m_glContext = nullptr;
+  SDL_GPUDevice *m_gpuDevice = nullptr;
   std::unique_ptr<Renderer> m_renderer;
   std::unique_ptr<TextRenderer> m_textRenderer;
   std::unique_ptr<GameStateManager> m_gameStateManager;
@@ -120,7 +122,7 @@ private:
   int m_selectedExitButton = 0;
 
   void InitializeSDL();
-  void InitializeOpenGL();
+  void InitializeGPU();
   void SetupExitPrompt();
   void LoadFonts();
 

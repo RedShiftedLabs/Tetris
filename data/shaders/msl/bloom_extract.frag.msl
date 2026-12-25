@@ -1,0 +1,35 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct ExtractParams
+{
+    float4 params;
+};
+
+struct main0_out
+{
+    float4 FragColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 TexCoords [[user(locn0)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], constant ExtractParams& u [[buffer(0)]], texture2d<float> sceneTexture [[texture(0)]], sampler sceneTextureSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    float4 color = sceneTexture.sample(sceneTextureSmplr, in.TexCoords);
+    float threshold = u.params.x;
+    float lum = dot(color.xyz, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+    float peak = fast::max(color.x, fast::max(color.y, color.z));
+    float chroma = peak - fast::min(color.x, fast::min(color.y, color.z));
+    float energy = fast::max(lum * 0.7599999904632568359375, peak * (0.64999997615814208984375 + (0.300000011920928955078125 * chroma)));
+    float knee = 0.100000001490116119384765625;
+    float weight = smoothstep(threshold - knee, threshold + knee, energy);
+    out.FragColor = float4(color.xyz * weight, 1.0);
+    return out;
+}
+

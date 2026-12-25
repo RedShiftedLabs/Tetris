@@ -1,0 +1,6 @@
+{
+  "glsllint.glslangValidatorArgs": [
+    "-V"
+  ],
+  "webgl-glsl-editor.diagnostics": false
+}

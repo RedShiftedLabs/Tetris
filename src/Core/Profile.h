@@ -36,8 +36,8 @@ constexpr std::array<int, 7> SdfWireOrder{20, 5, 10, 15, 30, 40, 0};
 struct Settings {
   int master = 10, music = 10, effects = 10;
   bool vsync = true, fullscreen = false, reducedMotion = false;
-  int palette = 0, delay = 150, rate = 50, sdf = 20;
-  bool showGhost = true, showGrid = true;
+  int palette = 0, delay = 150, rate = 50, sdf = 20, bloom = 0;
+  bool showGhost = true, showDropTrail = false, showGrid = true;
   std::string playerName = "YOU";
   std::array<Bindings, 2> players{
     { { {

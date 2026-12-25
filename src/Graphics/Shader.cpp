@@ -1,179 +1,107 @@
 // Shader.cpp
 #include "Shader.h"
 #include "Paths.h"
+#include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_log.h>
-#include <fstream>
-#include <sstream>
+#include <filesystem>
+#include <string>
 
-Shader::Shader() : m_program(0) {}
-
-Shader::~Shader() {
-  if (m_program != 0u) {
-    glDeleteProgram(m_program);
-  }
-}
+Shader::~Shader() { Release(); }
 
 Shader::Shader(Shader &&other) noexcept
-    : m_program(other.m_program),
-      m_uniformCache(std::move(other.m_uniformCache)) {
-  other.m_program = 0;
+    : m_device(other.m_device), m_shader(other.m_shader) {
+  other.m_device = nullptr;
+  other.m_shader = nullptr;
 }
 
 Shader &Shader::operator=(Shader &&other) noexcept {
   if (this != &other) {
-    if (m_program != 0u) {
-      glDeleteProgram(m_program);
-    }
-    m_program = other.m_program;
-    m_uniformCache = std::move(other.m_uniformCache);
-    other.m_program = 0;
+    Release();
+    m_device = other.m_device;
+    m_shader = other.m_shader;
+    other.m_device = nullptr;
+    other.m_shader = nullptr;
   }
   return *this;
 }
 
-bool Shader::LoadFromFiles(const std::string &vertexPath,
-                           const std::string &fragmentPath) {
-  std::string vertexSource = ReadFile(vertexPath);
-  std::string fragmentSource = ReadFile(fragmentPath);
+void Shader::Release() {
+  if (m_device != nullptr && m_shader != nullptr) {
+    SDL_ReleaseGPUShader(m_device, m_shader);
+  }
+  m_shader = nullptr;
+  m_device = nullptr;
+}
 
-  if (vertexSource.empty() || fragmentSource.empty()) {
-    SDL_Log("Failed to read shader files");
+bool Shader::Load(SDL_GPUDevice *device, const char *name,
+                  SDL_GPUShaderStage stage, Uint32 numSamplers,
+                  Uint32 numUniformBuffers, Uint32 numStorageTextures,
+                  Uint32 numStorageBuffers) {
+  Release();
+  if (device == nullptr || name == nullptr) {
     return false;
   }
 
-  return LoadFromSource(vertexSource, fragmentSource);
-}
+  const SDL_GPUShaderFormat supported = SDL_GetGPUShaderFormats(device);
+  struct Candidate {
+    SDL_GPUShaderFormat format;
+    const char *dir;
+    const char *ext;
+    const char *entry;
+  };
+  static constexpr Candidate candidates[] = {
+      {SDL_GPU_SHADERFORMAT_MSL, "shaders/msl", ".msl", "main0"},
+      {SDL_GPU_SHADERFORMAT_DXIL, "shaders/dxil", ".dxil", "main"},
+      {SDL_GPU_SHADERFORMAT_DXBC, "shaders/dxbc", ".dxbc", "main"},
+      {SDL_GPU_SHADERFORMAT_SPIRV, "shaders/spirv", ".spv", "main"},
+  };
 
-bool Shader::LoadFromSource(const std::string &vertexSource,
-                            const std::string &fragmentSource) {
-  GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
-  GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
+  for (const auto &cand : candidates) {
+    if ((supported & cand.format) == 0) {
+      continue;
+    }
+    const std::filesystem::path assetPath =
+        Paths::Asset((std::string(cand.dir) + "/" + name + cand.ext).c_str());
+    const auto utf8Path = assetPath.u8string();
+    std::error_code ec;
+    if (!std::filesystem::exists(assetPath, ec)) {
+      continue;
+    }
+    size_t codeSize = 0;
+    void *code =
+        SDL_LoadFile(reinterpret_cast<const char *>(utf8Path.c_str()), &codeSize);
+    if (code == nullptr || codeSize == 0) {
+      SDL_Log("Failed to read shader file %s: %s",
+              reinterpret_cast<const char *>(utf8Path.c_str()), SDL_GetError());
+      if (code != nullptr) {
+        SDL_free(code);
+      }
+      return false;
+    }
 
-  if (!CompileShader(vertexShader, vertexSource, "VERTEX")) {
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-    return false;
+    SDL_GPUShaderCreateInfo info{};
+    info.code_size = codeSize;
+    info.code = static_cast<const Uint8 *>(code);
+    info.entrypoint = cand.entry;
+    info.format = cand.format;
+    info.stage = stage;
+    info.num_samplers = numSamplers;
+    info.num_storage_textures = numStorageTextures;
+    info.num_storage_buffers = numStorageBuffers;
+    info.num_uniform_buffers = numUniformBuffers;
+
+    m_shader = SDL_CreateGPUShader(device, &info);
+    SDL_free(code);
+
+    if (m_shader == nullptr) {
+      SDL_Log("SDL_CreateGPUShader failed for %s: %s", name, SDL_GetError());
+      return false;
+    }
+    m_device = device;
+    return true;
   }
 
-  if (!CompileShader(fragmentShader, fragmentSource, "FRAGMENT")) {
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-    return false;
-  }
-
-  if (!LinkProgram(vertexShader, fragmentShader)) {
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-    return false;
-  }
-
-  glDeleteShader(vertexShader);
-  glDeleteShader(fragmentShader);
-
-  return true;
-}
-
-void Shader::Use() const {
-  if (m_program != 0u) {
-    glUseProgram(m_program);
-  }
-}
-
-void Shader::Unuse() { glUseProgram(0); }
-
-bool Shader::CompileShader(GLuint shader, const std::string &source,
-                           const std::string &type) {
-  const char *sourceCStr = source.c_str();
-  glShaderSource(shader, 1, &sourceCStr, nullptr);
-  glCompileShader(shader);
-
-  GLint success;
-  glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-
-  if (success == 0) {
-    GLchar infoLog[1024];
-    glGetShaderInfoLog(shader, 1024, nullptr, infoLog);
-    SDL_Log("Shader compilation error (%s): %s", type.c_str(), infoLog);
-    return false;
-  }
-
-  return true;
-}
-
-bool Shader::LinkProgram(GLuint vertexShader, GLuint fragmentShader) {
-  m_program = glCreateProgram();
-  glAttachShader(m_program, vertexShader);
-  glAttachShader(m_program, fragmentShader);
-  glLinkProgram(m_program);
-
-  GLint success;
-  glGetProgramiv(m_program, GL_LINK_STATUS, &success);
-
-  if (success == 0) {
-    GLchar infoLog[1024];
-    glGetProgramInfoLog(m_program, 1024, nullptr, infoLog);
-    SDL_Log("Shader linking error: %s", infoLog);
-    glDeleteProgram(m_program);
-    m_program = 0;
-    return false;
-  }
-
-  return true;
-}
-
-std::string Shader::ReadFile(const std::string &filepath) {
-  std::ifstream file(Paths::Asset(filepath.c_str()));
-  if (!file.is_open()) {
-    SDL_Log("Failed to open file: %s", filepath.c_str());
-    return "";
-  }
-
-  std::stringstream buffer;
-  buffer << file.rdbuf();
-  return buffer.str();
-}
-
-GLint Shader::GetUniformLocation(const std::string &name) const {
-  auto it = m_uniformCache.find(name);
-  if (it != m_uniformCache.end()) {
-    return it->second;
-  }
-
-  GLint location = glGetUniformLocation(m_program, name.c_str());
-  m_uniformCache[name] = location;
-
-  if (location == -1) {
-    SDL_Log("Warning: Uniform '%s' not found in shader", name.c_str());
-  }
-
-  return location;
-}
-
-void Shader::SetBool(const std::string &name, bool value) {
-  glUniform1i(GetUniformLocation(name), static_cast<int>(value));
-}
-
-void Shader::SetInt(const std::string &name, int value) {
-  glUniform1i(GetUniformLocation(name), value);
-}
-
-void Shader::SetFloat(const std::string &name, float value) {
-  glUniform1f(GetUniformLocation(name), value);
-}
-
-void Shader::SetVec2(const std::string &name, const glm::vec2 &value) {
-  glUniform2fv(GetUniformLocation(name), 1, glm::value_ptr(value));
-}
-
-void Shader::SetVec3(const std::string &name, const glm::vec3 &value) {
-  glUniform3fv(GetUniformLocation(name), 1, glm::value_ptr(value));
-}
-
-void Shader::SetVec4(const std::string &name, const glm::vec4 &value) {
-  glUniform4fv(GetUniformLocation(name), 1, glm::value_ptr(value));
-}
-
-void Shader::SetMat4(const std::string &name, const glm::mat4 &value) {
-  glUniformMatrix4fv(GetUniformLocation(name), 1, GL_FALSE,
-                     glm::value_ptr(value));
+  SDL_Log("No compatible compiled shader found for %s (supported formats=0x%x)",
+          name, static_cast<unsigned>(supported));
+  return false;
 }

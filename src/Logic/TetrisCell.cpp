@@ -30,7 +30,7 @@ void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
   model = glm::translate(model, glm::vec3(pixelX, pixelY, 0.0f));
   model = glm::scale(model, glm::vec3(drawSize, drawSize, 1.0f));
 
-  GLuint textureID = renderer->GetOrCreateBlockTexture(color);
+  const auto textureID = renderer->GetOrCreateBlockTexture(color);
 
   if (textureID == 0) {
     renderer->DrawQuad(model, color * tint);

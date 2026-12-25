@@ -61,6 +61,7 @@ void GameplayState::OnEnter(Application *app) {
 }
 
 void GameplayState::OnExit() {
+  StopTagEdit();
   if (!m_isReplay && !m_saved && m_tetrisGame && !m_tetrisGame->IsGameOver())
     Checkpoint();
   m_app->GetAudioManager()->StopMusic();
@@ -78,7 +79,8 @@ HighScoreManager *GameplayState::Scores() const {
 
 bool GameplayState::Back() {
   if (m_editingTag) {
-    m_editingTag = false;
+    StopTagEdit();
+    SetupGameOverUI();
     return true;
   }
   if (m_currentPhase == GamePhase::Paused ||
@@ -104,37 +106,66 @@ void GameplayState::TextInput(const char *text) {
   }
 }
 
+void GameplayState::StopTagEdit() {
+  if (m_editingTag) {
+    m_editingTag = false;
+    if (m_app && m_app->GetWindow()) {
+      SDL_StopTextInput(m_app->GetWindow());
+    }
+  }
+}
+
+void GameplayState::CommitTagEdit() {
+  const std::string clean = HighScoreManager::SanitizeTag(m_tagDraft);
+  m_app->profile.settings.playerName = clean;
+  m_app->profile.Save();
+  if (m_isNewHighScore && m_highScorePosition > 0) {
+    Scores()->RenameEntry(m_highScorePosition, clean);
+    Scores()->Save();
+  }
+  if (!m_lastReplay.Empty()) {
+    m_lastReplay.playerName = clean;
+    const auto savesDir = Paths::HighScores().parent_path();
+    if (!savesDir.empty()) {
+      (void)m_lastReplay.Save(ReplayData::LastPath(savesDir));
+      if (m_personalBest) {
+        (void)m_lastReplay.Save(ReplayData::BestPath(
+            savesDir, m_mode, m_tetrisGame->GoalLines()));
+      }
+    }
+  }
+  StopTagEdit();
+  m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+  SetupGameOverUI();
+}
+
 void GameplayState::HandleInput(Application *app) {
   const auto *input = app->GetInputManager();
   if (m_editingTag && m_currentPhase == GamePhase::GameOver) {
     if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) && !m_tagDraft.empty()) {
       m_tagDraft.pop_back();
     }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_V) &&
+        (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (auto *clipboard = SDL_GetClipboardText()) {
+        TextInput(clipboard);
+        SDL_free(clipboard);
+      }
+    }
     if (input->IsKeyJustPressed(SDL_SCANCODE_RETURN) ||
         input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_SOUTH)) {
-      const std::string clean = HighScoreManager::SanitizeTag(m_tagDraft);
-      app->profile.settings.playerName = clean;
-      app->profile.Save();
-      if (m_isNewHighScore && m_highScorePosition > 0) {
-        Scores()->RenameEntry(m_highScorePosition, clean);
-        Scores()->Save();
-      }
-      if (!m_lastReplay.Empty()) {
-        m_lastReplay.playerName = clean;
-        const auto savesDir = Paths::HighScores().parent_path();
-        if (!savesDir.empty()) {
-          (void)m_lastReplay.Save(ReplayData::LastPath(savesDir));
-          if (m_personalBest) {
-            (void)m_lastReplay.Save(ReplayData::BestPath(
-                savesDir, m_mode, m_tetrisGame->GoalLines()));
-          }
-        }
-      }
-      m_editingTag = false;
-      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-      SetupGameOverUI();
+      CommitTagEdit();
+      return;
     }
-    return;
+    if (!input->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
+      return;
+    }
+    CommitTagEdit();
+    if (!m_gameOverButtons.empty() &&
+        m_gameOverButtons[0].IsHovered(input->GetMousePositionInFramebuffer(
+            app->GetWindowDimensions(), app->GetFramebufferDimensions()))) {
+      return;
+    }
   }
 
   auto controls =
@@ -206,10 +237,31 @@ void GameplayState::HandleHudInput(Application *app) {
 }
 
 void GameplayState::Update(Application *app, float deltaTime) {
-  m_particleSystem->Update(deltaTime);
-  m_ui->Update(deltaTime, *m_tetrisGame);
-
-  UpdateFloatingTexts(deltaTime);
+  if (m_currentPhase != GamePhase::Paused &&
+      m_currentPhase != GamePhase::ConfirmRestart) {
+    m_particleSystem->Update(deltaTime);
+    UpdateFloatingTexts(deltaTime);
+    if (m_tetrisGame) {
+      float targetInt =
+          std::clamp((m_tetrisGame->GetLevel() - 1) / 19.f, 0.f, 1.f);
+      if (m_tetrisGame->GetComboCount() >= 3) {
+        targetInt = std::max(targetInt, 0.45f);
+      }
+      if (m_mode == GameMode::Ultra && m_tetrisGame->ElapsedMs() >= 90000) {
+        targetInt = std::max(
+            targetInt,
+            std::clamp((m_tetrisGame->ElapsedMs() - 90000) / 30000.f, 0.35f,
+                       0.95f));
+      }
+      const float targetDanger =
+          m_isReplay ? 0.f : m_tetrisGame->DangerLevel();
+      m_arenaIntensity +=
+          (targetInt - m_arenaIntensity) * std::min(1.f, deltaTime * 3.5f);
+      m_arenaDanger +=
+          (targetDanger - m_arenaDanger) * std::min(1.f, deltaTime * 6.f);
+    }
+    m_ui->Update(deltaTime, *m_tetrisGame);
+  }
 
   switch (m_currentPhase) {
   case GamePhase::GetReady:
@@ -241,7 +293,8 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   glm::mat4 gameProjection =
       glm::ortho(0.0f, fbSize.x, fbSize.y, 0.0f, -1.0f, 1.0f);
 
-  if (!Theme::ReducedMotion && m_screenShakeTimer > 0.0f) {
+  if (m_currentPhase == GamePhase::Playing && !Theme::ReducedMotion &&
+      m_screenShakeTimer > 0.0f) {
     float xOffset =
         Random::Float(-m_screenShakeIntensity, m_screenShakeIntensity);
     float yOffset =
@@ -254,14 +307,15 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   const Canvas ui{*renderer, *app->GetTextRenderer(),
                   RenderUtils::CreateUIProjection(fbSize)};
   renderer->BeginFrame(gameProjection);
-  ui.Background(fbSize);
+  ui.Background(fbSize, false, m_arenaIntensity, m_arenaDanger);
   m_ui->RenderBoard({*renderer, ui.fonts, gameProjection},
                     m_isReplay ? 0.f : m_tetrisGame->DangerLevel());
   if (app->profile.settings.showGrid) {
     m_tetrisGame->GetGrid().RenderStaticGrid(Alpha(Edge, .65f));
   }
   m_tetrisGame->Render(renderer, ReducedMotion,
-                       app->profile.settings.showGhost);
+                       app->profile.settings.showGhost,
+                       app->profile.settings.showDropTrail);
   if (!ReducedMotion)
     m_particleSystem->Render(renderer);
   renderer->EndFrame();
@@ -280,7 +334,7 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
     auto multiplier = std::to_string(m_tetrisGame->ComboPercent());
     multiplier.insert(1, ".");
     ui.Label(std::to_string(combo) + " combo   " + multiplier + "x",
-             center + glm::vec2(0, 375 * s),
+             center + glm::vec2(0, 381 * s),
              13 * s * (ReducedMotion ? 1 : m_comboDisplayScale),
              combo >= 4 ? Pink : Lime, "Title", 324 * s);
   }
@@ -324,7 +378,8 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
 }
 
 void GameplayState::UpdateScreenShake(float deltaTime) {
-  if (!Theme::ReducedMotion && m_screenShakeTimer > 0.0f) {
+  if (m_currentPhase == GamePhase::Playing && !Theme::ReducedMotion &&
+      m_screenShakeTimer > 0.0f) {
     m_screenShakeTimer -= deltaTime;
     m_screenShakeIntensity =
         std::max(0.0f, 10.0f * (m_screenShakeTimer / 0.3f));
@@ -334,49 +389,39 @@ void GameplayState::UpdateScreenShake(float deltaTime) {
   }
 }
 
-void GameplayState::EmitHardDropParticles(const Tetromino &piece) {
-  if (!m_tetrisGame) {
+void GameplayState::HandleHardDropVisual(const Tetromino &preDrop,
+                                         const PlaceResult &res) {
+  if (!res.locked || Theme::ReducedMotion || !m_tetrisGame || !m_particleSystem) {
     return;
   }
-
-  const auto &cell = m_tetrisGame->GetCell();
-  const float cellSize = cell.GetSize();
-  const glm::vec2 gridOffset = cell.GetGridOffsets();
-
-  for (const auto &block : piece.GetBlocks()) {
-    int x = piece.GetX() + block.x;
-    int y = piece.GetY() + block.y - Grid::BUFFER_ZONE;
-
-    float posX = gridOffset.x + (x * cellSize) + (cellSize / 2.0f);
-    float posY = gridOffset.y + (y * cellSize) + (cellSize / 2.0f);
-
-    for (int i = 0; i < 5; ++i) {
-      Particle p;
-      p.position = {posX, posY};
-      float angle = Random::Float(0.0f, 6.28f);
-      float speed = Random::Float(50.0f, 150.0f);
-      p.velocity = {std::cos(angle) * speed,
-                    (std::sin(angle) * speed) - 100.0f};
-      p.color = TetrisCell::PieceColor(piece.GetColor());
-      p.life = Random::Float(0.15f, 0.32f);
-      p.size = Random::Float(3.0f, 6.0f);
-      m_particleSystem->Emit(p);
-    }
-  }
-
-  m_screenShakeTimer = 0.2f;
+  const Tetromino &landed = m_tetrisGame->LastLockedPiece();
+  const int dropDist = std::max(0, landed.GetY() - preDrop.GetY());
+  m_particleSystem->EmitHardDropBurst(m_tetrisGame->GetCell(), landed, dropDist);
+  m_screenShakeTimer = std::max(m_screenShakeTimer, 0.14f);
 }
 
 void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
   if (result.linesCleared == 0) {
     if (result.tSpin || result.tSpinMini) {
       m_app->TriggerBloom(0.16f);
-      if (!Theme::ReducedMotion) {
-        auto center = m_ui->BoardCenter();
-        center.y = m_app->GetFramebufferDimensions().y - center.y;
+      if (!Theme::ReducedMotion && m_tetrisGame) {
+        const auto &cell = m_tetrisGame->GetCell();
+        const Tetromino &locked = m_tetrisGame->LastLockedPiece();
+        if (m_particleSystem) {
+          m_particleSystem->EmitTSpinBurst(cell, locked, result.tSpinMini, 0);
+        }
+        const float cellSize = cell.GetSize();
+        const glm::vec2 offset = cell.GetGridOffsets();
+        const float boardW = Grid::WIDTH * cellSize;
+        const float clampedRow =
+            std::clamp(static_cast<float>(locked.GetY() - Grid::BUFFER_ZONE),
+                       2.0f, 17.5f);
         const std::string tag = result.tSpinMini ? "T-SPIN MINI +" : "T-SPIN +";
         m_floatingTexts.push_back(
-            {center, tag + std::to_string(result.points), 1.5f, 1.f});
+            {{offset.x + boardW * 0.5f, offset.y + clampedRow * cellSize},
+             tag + std::to_string(result.points),
+             1.5f,
+             1.f});
       }
     }
     return;
@@ -386,8 +431,15 @@ void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
               result.linesCleared >= 4
           ? 0.22f
           : 0.12f);
-  if (!Theme::ReducedMotion)
-    EmitLineClearParticles(result);
+  if (!Theme::ReducedMotion && m_tetrisGame && m_particleSystem) {
+    if (result.tSpin || result.tSpinMini) {
+      m_particleSystem->EmitTSpinBurst(m_tetrisGame->GetCell(),
+                                       m_tetrisGame->LastLockedPiece(),
+                                       result.tSpinMini, result.linesCleared);
+    }
+    m_particleSystem->EmitLineClearBurst(
+        m_tetrisGame->GetCell(), result, m_tetrisGame->GetComboCount());
+  }
 
   if (!Theme::ReducedMotion && result.linesCleared > 0) {
     const auto &cell = m_tetrisGame->GetCell();
@@ -421,45 +473,10 @@ void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
     m_floatingTexts.push_back(ft);
   }
 
-  if (result.linesCleared >= 4) {
+  if (result.perfect || result.linesCleared >= 4 ||
+      (result.tSpin && result.linesCleared >= 2)) {
     m_screenShakeTimer = 0.3f;
     m_screenShakeIntensity = 10.0f;
-  }
-}
-
-void GameplayState::EmitLineClearParticles(const PlaceResult &result) {
-  if (result.linesCleared == 0 || !m_tetrisGame || !m_particleSystem) {
-    return;
-  }
-
-  const auto &cell = m_tetrisGame->GetCell();
-  const float cellSize = cell.GetSize();
-  const glm::vec2 gridOffset = cell.GetGridOffsets();
-
-  int comboCount = m_tetrisGame->GetComboCount();
-  float comboMultiplier = 1.0f + (std::min(comboCount - 1, 5) * 0.2f);
-
-  for (int lineIndex : result.clearedLineIndices) {
-    float screenY = gridOffset.y +
-                    ((lineIndex - Grid::BUFFER_ZONE) * cellSize) +
-                    (cellSize / 2.0f);
-    int baseParticles = 40;
-    int numParticlesPerLine = static_cast<int>(baseParticles * comboMultiplier);
-
-    for (int i = 0; i < numParticlesPerLine; ++i) {
-      Particle props;
-      float screenX =
-          gridOffset.x + Random::Float(0.0f, Grid::WIDTH * cellSize);
-      props.position = {screenX, screenY};
-      props.velocity = {Random::Float(-40.0f, 40.0f),
-                        Random::Float(-80.0f, -20.0f)};
-      props.color = TetrisCell::PieceColor(static_cast<TetrisCell::Color>(
-          i % static_cast<int>(TetrisCell::Color::Count)));
-      props.size = Random::Float(2.0f, 5.0f);
-      props.life = Random::Float(0.5f, 1.2f);
-      props.angularVelocity = Random::Float(-270.0f, 270.0f);
-      m_particleSystem->Emit(props);
-    }
   }
 }
 
@@ -502,7 +519,7 @@ void GameplayState::PrepareRun() {
   m_saved = false;
   m_sinceSave = 0;
   m_personalBest = false;
-  m_editingTag = false;
+  StopTagEdit();
   m_tagDraft.clear();
   m_rewardDelay = 0;
   m_unlocks.clear();
@@ -515,6 +532,9 @@ void GameplayState::PrepareRun() {
   m_screenShakeTimer = m_screenShakeIntensity = 0;
   m_lastComboCount = 0;
   m_comboDisplayScale = 1;
+  m_arenaIntensity =
+      std::clamp((m_tetrisGame->GetLevel() - 1) / 19.f, 0.f, 1.f);
+  m_arenaDanger = 0.0f;
   m_selectedGameOverButton = 0;
   m_selectedHudButton = -1;
   m_isNewHighScore = false;
@@ -703,13 +723,28 @@ namespace {
 struct ResultsLayout {
   float scale;
   float height;
+  float tagY;
+  float boxTop;
+  float row2Y;
+  float unlockY;
+  float headerY;
+  float buttonY;
   glm::vec2 center;
   ResultsLayout(Application *app, size_t count, size_t unlocks, bool showTag) {
     const auto screen = app->GetFramebufferDimensions();
+    const size_t shown = std::min<size_t>(count, 10);
 
-    height = 468 + count * 27 + (showTag ? 38 : 0) +
-             (unlocks ? 32 + unlocks * 22 : 0);
-    scale = Theme::Fit(screen, 534, std::max(740.f, height + 54));
+    tagY = 148.f;
+    boxTop = showTag ? 204.f : 162.f;
+    row2Y = boxTop + 64.f;
+    unlockY = row2Y + 56.f;
+    headerY = unlockY + (unlocks ? (34.f + unlocks * 22.f) : 0.f);
+    const float listBottom =
+        shown > 0 ? (headerY + 32.f + (shown - 1) * 27.f + 14.f)
+                  : (headerY + 18.f);
+    buttonY = listBottom + 46.f;
+    height = buttonY + 52.f;
+    scale = Theme::Fit(screen, 534, std::max(740.f, height + 54.f));
     center = screen * .5f;
   }
   glm::vec2 At(float x, float fromTop) const {
@@ -724,7 +759,7 @@ void GameplayState::SetupGameOverUI() {
                              m_unlocks.size(), showTag);
   const float s = layout.scale;
   m_gameOverButtons.clear();
-  const float y = layout.height - 56;
+  const float y = layout.buttonY;
   const bool canWatchReplay = !m_isReplay && !m_lastReplay.Empty();
 
   if (showTag) {
@@ -734,12 +769,17 @@ void GameplayState::SetupGameOverUI() {
                "  [Enter]")
             : ("Initials: " + m_app->profile.settings.playerName + "  (Edit)");
     m_gameOverButtons.emplace_back(
-        tagBtn.c_str(), layout.At(0, 134), glm::vec2(300, 34) * s,
+        tagBtn.c_str(), layout.At(0, layout.tagY), glm::vec2(300, 34) * s,
         [this] {
-          m_editingTag = !m_editingTag;
-          m_tagDraft = m_app->profile.settings.playerName;
-          m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
-          SetupGameOverUI();
+          if (m_editingTag) {
+            CommitTagEdit();
+          } else {
+            m_editingTag = true;
+            m_tagDraft = m_app->profile.settings.playerName;
+            SDL_StartTextInput(m_app->GetWindow());
+            m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+            SetupGameOverUI();
+          }
         },
         m_editingTag ? Theme::Lime : Theme::Blue);
   }
@@ -784,20 +824,20 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
   const std::string heading =
       m_isReplay ? "Replay finished"
                  : (complete ? (sprint ? "Finished!" : "Time up") : "Game over");
-  ui.Label(heading, layout.At(0, 44), 34 * s,
+  ui.Label(heading, layout.At(0, 42), 34 * s,
            complete || m_isReplay ? Lime : Tint(Cherry, .32f));
   const std::string sub =
       m_isReplay ? ("Player: " + m_replay.playerName)
       : m_personalBest
           ? "New personal best"
           : (sprint ? (complete ? "Finish time" : "Incomplete") : "Final score");
-  ui.Label(sub, layout.At(0, 82), 13 * s, m_personalBest ? Lime : Muted,
+  ui.Label(sub, layout.At(0, 76), 13 * s, m_personalBest ? Lime : Muted,
            "Default");
   ui.Label(sprint ? FormatTime(m_tetrisGame->ElapsedMs())
                   : PaddedNumber(m_tetrisGame->GetScore(), 6),
-           layout.At(0, 108), 28 * s, Paper, "Title", 372 * s);
+           layout.At(0, 104), 28 * s, Paper, "Title", 372 * s);
 
-  const float boxTop = showTag ? 190.f : 156.f;
+  const float boxTop = layout.boxTop;
   const auto &game = *m_tetrisGame;
   constexpr std::array captions1{"Lines", "Pieces", "Best combo", "Time"};
   const std::array values1{
@@ -830,7 +870,7 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
                                    : "");
   const std::string finStr = std::to_string(game.FinesseFaults()) + " faults";
   const std::array values2{rateStr, paceStr, techStr, finStr};
-  const float row2Y = boxTop + 62.f;
+  const float row2Y = layout.row2Y;
   ui.Panel(layout.At(0, row2Y), glm::vec2(426, 56) * s, s, Raised, Edge);
   for (int i = 0; i < 4; i++) {
     float x = -159 + 106 * i;
@@ -843,17 +883,16 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
       ui.Rect(layout.At(x + 53, row2Y), glm::vec2(1, 28) * s, Edge);
   }
 
-  float header = row2Y + 58.f;
   if (!m_unlocks.empty()) {
-    ui.Icon(ICON_FA_STAR, layout.At(-186, header), 17 * s, Lime);
-    ui.Label("Unlocked", layout.At(-160, header), 14 * s, Lime, "Title", 0, 0);
+    float uy = layout.unlockY;
+    ui.Icon(ICON_FA_STAR, layout.At(-186, uy), 17 * s, Lime);
+    ui.Label("Unlocked", layout.At(-160, uy), 14 * s, Lime, "Title", 0, 0);
     for (auto goal : m_unlocks) {
-      header += 22;
-      ui.Label(goal, layout.At(-160, header), 12 * s, Paper, "Default", 340 * s,
-               0);
+      uy += 22;
+      ui.Label(goal, layout.At(-160, uy), 12 * s, Paper, "Default", 340 * s, 0);
     }
-    header += 30;
   }
+  const float header = layout.headerY;
   ui.Icon(ICON_FA_TROPHY, layout.At(-186, header), 19 * s, Pink);
   ui.Label(std::string(ModeName(m_mode)) +
                (sprint ? (" " + std::to_string(game.GoalLines()) + "L") : "") +
@@ -979,12 +1018,15 @@ void GameplayState::UpdatePlayingPhase(Application *app, float deltaTime) {
           }
           break;
         }
-        if (game.CanAct() && !Theme::ReducedMotion &&
-            frameCtrl.Pressed(Action::Drop) && !frameCtrl.Pressed(Action::Hold))
-          EmitHardDropParticles(game.GetGhostPiece());
-        TriggerTetrisEffect(m_player.Apply(game, frameCtrl, replayDt,
-                                           m_replay.delay, m_replay.rate,
-                                           m_replay.sdf));
+        const bool willDrop = game.CanAct() && frameCtrl.Pressed(Action::Drop) &&
+                              !frameCtrl.Pressed(Action::Hold);
+        const Tetromino preDrop = game.Current();
+        const PlaceResult applyRes = m_player.Apply(
+            game, frameCtrl, replayDt, m_replay.delay, m_replay.rate,
+            m_replay.sdf);
+        if (willDrop)
+          HandleHardDropVisual(preDrop, applyRes);
+        TriggerTetrisEffect(applyRes);
         TriggerTetrisEffect(game.Update(replayDt));
       }
       if (game.IsGameOver())
@@ -1000,14 +1042,17 @@ void GameplayState::UpdatePlayingPhase(Application *app, float deltaTime) {
     while (m_simTime >= FixedStep) {
       Controls frameCtrl = m_controls;
       m_controls.pressed = 0;
-      if (game.CanAct() && !Theme::ReducedMotion &&
-          frameCtrl.Pressed(Action::Drop) && !frameCtrl.Pressed(Action::Hold))
-        EmitHardDropParticles(game.GetGhostPiece());
+      const bool willDrop = game.CanAct() && frameCtrl.Pressed(Action::Drop) &&
+                            !frameCtrl.Pressed(Action::Hold);
+      const Tetromino preDrop = game.Current();
       if (m_recordReplay) {
         m_recorder.RecordTick(frameCtrl);
       }
-      TriggerTetrisEffect(m_player.Apply(game, frameCtrl, FixedStep, s.delay,
-                                         s.rate, s.sdf));
+      const PlaceResult applyRes =
+          m_player.Apply(game, frameCtrl, FixedStep, s.delay, s.rate, s.sdf);
+      if (willDrop)
+        HandleHardDropVisual(preDrop, applyRes);
+      TriggerTetrisEffect(applyRes);
       TriggerTetrisEffect(game.Update(FixedStep));
 
       if (m_pbGhostGame && !m_pbGhostGame->IsGameOver()) {

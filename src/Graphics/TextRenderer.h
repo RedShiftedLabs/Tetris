@@ -2,16 +2,14 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
-#include "glm/fwd.hpp"
-#include <glad/glad.h>
+#include "Renderer.h"
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-class Shader;
 
 struct Character {
   glm::ivec2 Size{0, 0};
@@ -23,35 +21,33 @@ struct Character {
 enum class FontType { REGULAR, ICON };
 enum class FontWeight { REGULAR, BOLD };
 
-// Holds data for a specific font style (e.g., a single .ttf file)
 struct FontStyleData {
   std::vector<FT_Byte> bytes;
-  GLuint defaultSize;
+  uint32_t defaultSize = 0;
   std::map<uint32_t, Character> characters;
 };
 
-// Represents a font family that can contain multiple weights/styles
 struct FontFamilyInfo {
   std::string name;
-  FontType type;
+  FontType type = FontType::REGULAR;
   std::map<FontWeight, FontStyleData> styles;
 };
 
 class TextRenderer {
 public:
-  TextRenderer();
+  TextRenderer() = default;
   ~TextRenderer();
   TextRenderer(const TextRenderer &) = delete;
   TextRenderer &operator=(const TextRenderer &) = delete;
 
-  void Initialize();
+  void Initialize(Renderer *renderer);
   bool LoadFont(const std::string &fontFamilyName, FontWeight weight,
-                const std::string &fontPath, FontType type, GLuint fontSize);
+                const std::string &fontPath, FontType type, uint32_t fontSize);
   void BuildAtlas();
 
   void RenderText(const std::string &fontFamilyName,
                   const glm::mat4 &projection, const std::string &text,
-                  GLfloat x, GLfloat y, GLfloat scale, const glm::vec4 &color,
+                  float x, float y, float scale, const glm::vec4 &color,
                   FontWeight weight = FontWeight::REGULAR);
 
   void RenderCenteredIcon(const glm::mat4 &projection, const std::string &icon,
@@ -64,12 +60,11 @@ public:
   bool HasFont(const std::string &fontFamilyName) const;
 
 private:
+  Renderer *m_renderer = nullptr;
   std::unordered_map<std::string, FontFamilyInfo> m_fontFamilies;
-  std::unique_ptr<Shader> m_shader;
-  GLuint m_VAO = 0;
-  GLuint m_VBO = 0;
-  GLuint m_atlasTextureID = 0;
+  std::vector<Renderer::SpriteQuad> m_scratchQuads;
   bool m_isInitialized = false;
+  bool m_atlasBuilt = false;
   bool m_atlasNeedsRebuild = false;
 
   void Shutdown();
@@ -78,5 +73,4 @@ private:
                          unsigned scale);
   static uint32_t DecodeUTF8(std::string::const_iterator &it,
                              const std::string::const_iterator &end);
-  static void CheckGLError(const std::string &operation);
 };

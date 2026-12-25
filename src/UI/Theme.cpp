@@ -31,6 +31,19 @@ void Canvas::Panel(glm::vec2 center, glm::vec2 size, float scale,
                             projection);
 }
 
+void Canvas::Pill(glm::vec2 center, glm::vec2 size, const std::string &text,
+                  float scale, glm::vec4 accent, glm::vec4 textColor) const {
+  const auto snappedSize = glm::round(size);
+  const auto pos = glm::round(center - snappedSize * .5f);
+  const float stroke = std::max(1.f, std::round(1.25f * scale));
+  const float radius = snappedSize.y * .45f;
+  const glm::vec4 fill = Alpha(glm::mix(accent, Ink, .70f), .92f);
+  renderer.DrawRoundedPanel(pos, snappedSize, fill, radius, stroke, accent,
+                            projection);
+  Label(text, center, std::max(8.5f, snappedSize.y * .56f), textColor,
+        "Title", snappedSize.x - 8.f * scale);
+}
+
 void Canvas::Label(const std::string &text, glm::vec2 center, float height,
                    glm::vec4 color, const char *font, float maxWidth,
                    float alignment) const {
@@ -166,12 +179,14 @@ void Canvas::Logo(glm::vec2 center, float width) const {
   renderer.EndBatchQuads();
 }
 
-void Canvas::Background(glm::vec2 screen, bool menu) const {
+void Canvas::Background(glm::vec2 screen, bool menu, float intensity,
+                        float danger, bool kingArena) const {
   float time = ReducedMotion
                    ? 0.f
                    : static_cast<float>(SDL_GetTicks() % 3600000) / 1000.f;
-  renderer.DrawBackdrop(screen, Blue, Violet, time, menu);
-  if (!menu || screen.x < screen.y * 1.04f)
+  renderer.DrawBackdrop(screen, Blue, Violet, time, menu, intensity, danger,
+                        kingArena);
+  if (!menu || screen.x < screen.y * 1.30f)
     return;
 
   // Keep the middle clear for the action list, including in portrait windows.

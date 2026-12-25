@@ -1,4 +1,6 @@
 #include "Button.h"
+#include <SDL3/SDL_timer.h>
+#include <cmath>
 
 void Button::Render(const Theme::Canvas &ui, bool selected) const {
   using namespace Theme;
@@ -21,13 +23,22 @@ void Button::Render(const Theme::Canvas &ui, bool selected) const {
   if (focus > .01f) {
     const auto extra = glm::vec2(6 * s);
     ui.renderer.DrawRoundedPanel(pos - extra, bounds + extra * 2.f,
-                                 Alpha(accent, .13f * focus), radius + extra.x,
+                                 Alpha(accent, .15f * focus), radius + extra.x,
                                  0, accent, ui.projection);
   }
   ui.renderer.DrawRoundedPanel(pos - depth, bounds, shadow, radius, 0, shadow,
                                ui.projection);
+  float sheen = 0.0f;
+  float sheenPhase = 0.0f;
+  if (!ReducedMotion && focus > 0.02f) {
+    const float cycle = static_cast<float>(SDL_GetTicks() % 2600) / 2600.f;
+    sheen = focus * 0.85f;
+    // Active sweep over first 42% of cycle, resting calmly otherwise.
+    sheenPhase = cycle < 0.42f ? (cycle / 0.42f) : -0.5f;
+  }
   ui.renderer.DrawRoundedPanel(pos, bounds, surface, radius,
-                               std::max(1.f, 2 * s), stroke, ui.projection);
+                               std::max(1.f, 2 * s), stroke, ui.projection,
+                               sheen, sheenPhase);
   if (!icon.empty()) {
     const auto iconCenter =
         text.empty() ? mid : glm::vec2(pos.x + 39 * s, mid.y);

@@ -19,7 +19,7 @@ public:
   void Reset(std::optional<uint32_t> seed = {});
   PlaceResult Update(float deltaTime);
   void Render(Renderer *renderer, bool reducedMotion = false,
-              bool showGhost = true);
+              bool showGhost = true, bool showDropTrail = false);
   void MoveLeft();
   void MoveRight();
   void MoveDown();
@@ -124,6 +124,9 @@ public:
   [[nodiscard]] const Tetromino &Current() const {
     return m_currentPiece;
   }
+  [[nodiscard]] const Tetromino &LastLockedPiece() const {
+    return m_lastLockedPiece;
+  }
   [[nodiscard]] const TetrisCell &GetCell() const {
     return m_cell;
   }
@@ -160,9 +163,32 @@ private:
   int m_queuedRot = 0;
   float m_clearAnimationTimer = 0;
   std::vector<int> m_linesToClear;
+  struct DropBeam {
+    struct Column {
+      int x = 0;
+      int topY = 0;
+      int bottomY = 0;
+    };
+    std::array<Column, 4> columns{};
+    int columnCount = 0;
+    glm::vec4 color{1.0f};
+    float timer = 0.0f;
+    float duration = 0.18f;
+  };
+  std::vector<DropBeam> m_dropBeams;
+  std::array<Position, Tetromino::BLOCKS_PER_PIECE> m_lastLockedCells{};
+  Tetromino m_lastLockedPiece{TetrominoType::I};
+  float m_lockFlashTimer = 0.0f;
+  float m_garbageFlashTimer = 0.0f;
+  int m_garbageFlashRows = 0;
   static constexpr float CLEAR_ANIMATION_DURATION = 0.3f;
   static constexpr float LOCK_DELAY = 0.5f;
   static constexpr int MAX_LOCK_RESETS = 15;
+  static constexpr float DROP_BEAM_DURATION = 0.18f;
+  static constexpr float LOCK_FLASH_DURATION = 0.13f;
+  static constexpr float GARBAGE_FLASH_DURATION = 0.24f;
+
+  void UpdateVisualEffects(float deltaTime);
 
   [[nodiscard]] bool Fits(const Tetromino &piece) const;
   [[nodiscard]] bool Grounded() const;

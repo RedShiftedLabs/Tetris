@@ -7,13 +7,14 @@
 #include <cmath>
 
 namespace {
-constexpr std::array labels{"Player tag", "Master",       "Music",
-                            "Sound FX",   "VSync",        "Fullscreen",
-                            "Reduce motion", "Ghost piece", "Grid lines",
-                            "Block colors",  "Move delay",  "Repeat interval",
-                            "Soft drop"};
+constexpr std::array labels{"Player tag",      "Master",       "Music",
+                            "Sound FX",        "VSync",        "Fullscreen",
+                            "Reduce motion",   "Bloom glow",   "Ghost piece",
+                            "Drop trail",      "Grid lines",   "Block colors",
+                            "Move delay",      "Repeat interval", "Soft drop"};
+constexpr std::array bloomModes{"Full", "Subtle", "Off"};
 constexpr std::array palettes{"Classic", "Ice", "Colorblind"};
-constexpr int kSettingRows = 13;
+constexpr int kSettingRows = 15;
 float Scale(glm::vec2 screen) { return Theme::Fit(screen, 564, 860); }
 } // namespace
 
@@ -25,6 +26,7 @@ void SettingsState::OnExit() {
   if (m_editingTag) {
     m_app->profile.settings.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
     m_editingTag = false;
+    SDL_StopTextInput(m_app->GetWindow());
   }
   m_app->profile.Save();
 }
@@ -33,6 +35,7 @@ bool SettingsState::Back() {
   m_app->GetAudioManager()->Play(SFX_ID::MenuBack);
   if (m_editingTag) {
     m_editingTag = false;
+    SDL_StopTextInput(m_app->GetWindow());
     return true;
   }
   if (m_capture) {
@@ -56,12 +59,12 @@ void SettingsState::Layout() {
   m_buttons.clear();
   if (m_player < 0) {
     for (int i = 0; i < kSettingRows; i++) {
-      m_buttons.emplace_back("", at(0, 260 - i * 39), glm::vec2(464, 36) * s,
+      m_buttons.emplace_back("", at(0, 276 - i * 35), glm::vec2(464, 32) * s,
                              [this, i] { Adjust(i, 1); });
     }
     for (int i = 0; i < 2; i++)
       m_buttons.emplace_back(
-          "P" + std::to_string(i + 1) + " controls", at(i ? 124 : -124, -278),
+          "P" + std::to_string(i + 1) + " controls", at(i ? 124 : -124, -284),
           glm::vec2(232, 48) * s,
           [this, i] {
             m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
@@ -79,14 +82,14 @@ void SettingsState::Layout() {
                              });
     }
     m_buttons.emplace_back(
-        "Reset both layouts", at(0, -278), glm::vec2(335, 48) * s,
+        "Reset both layouts", at(0, -284), glm::vec2(335, 48) * s,
         [this] {
           m_app->profile.settings.players = Settings{}.players;
           m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
         },
         Pink);
   }
-  m_buttons.emplace_back("Back", at(0, -346), glm::vec2(220, 48) * s, [this] {
+  m_buttons.emplace_back("Back", at(0, -352), glm::vec2(220, 48) * s, [this] {
     if (!Back())
       m_app->GetStateManager()->PopState();
   });
@@ -124,10 +127,13 @@ void SettingsState::Adjust(int row, int direction) {
     if (m_editingTag) {
       s.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
       m_editingTag = false;
+      SDL_StopTextInput(m_app->GetWindow());
+      m_app->profile.Save();
       m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
     } else {
       m_editingTag = true;
       m_tagDraft = s.playerName;
+      SDL_StartTextInput(m_app->GetWindow());
       m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
     }
     return;
@@ -151,16 +157,20 @@ void SettingsState::Adjust(int row, int direction) {
   if (row == 6)
     s.reducedMotion = !s.reducedMotion;
   if (row == 7)
-    s.showGhost = !s.showGhost;
+    s.bloom = (s.bloom + direction + 3) % 3;
   if (row == 8)
-    s.showGrid = !s.showGrid;
+    s.showGhost = !s.showGhost;
   if (row == 9)
-    s.palette = (s.palette + direction + 3) % 3;
+    s.showDropTrail = !s.showDropTrail;
   if (row == 10)
-    s.delay = next(s.delay, 0, 400, 10);
+    s.showGrid = !s.showGrid;
   if (row == 11)
+    s.palette = (s.palette + direction + 3) % 3;
+  if (row == 12)
+    s.delay = next(s.delay, 0, 400, 10);
+  if (row == 13)
     s.rate = next(s.rate, 0, 150, 5);
-  if (row == 12) {
+  if (row == 14) {
     auto it = std::find(SdfValues.begin(), SdfValues.end(), s.sdf);
     const int curIdx =
         it == SdfValues.end() ? 3 : static_cast<int>(it - SdfValues.begin());
@@ -188,13 +198,35 @@ void SettingsState::HandleInput(Application *app) {
     if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) && !m_tagDraft.empty()) {
       m_tagDraft.pop_back();
     }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_V) &&
+        (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (auto *clipboard = SDL_GetClipboardText()) {
+        TextInput(clipboard);
+        SDL_free(clipboard);
+      }
+    }
     if (input->IsKeyJustPressed(SDL_SCANCODE_RETURN) ||
         input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_SOUTH)) {
       app->profile.settings.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
       m_editingTag = false;
+      SDL_StopTextInput(m_app->GetWindow());
+      app->profile.Save();
       app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      return;
     }
-    return;
+    if (!input->IsMouseButtonJustPressed(SDL_BUTTON_LEFT)) {
+      return;
+    }
+    app->profile.settings.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
+    m_editingTag = false;
+    SDL_StopTextInput(m_app->GetWindow());
+    app->profile.Save();
+    const glm::vec2 mouse = input->GetMousePositionInFramebuffer(
+        app->GetWindowDimensions(), app->GetFramebufferDimensions());
+    if (!m_buttons.empty() && m_buttons[0].IsHovered(mouse)) {
+      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      return;
+    }
   }
   if (m_capture) {
     int key = input->LastKey(), pad = input->LastButton(m_player);
@@ -249,8 +281,8 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
            : m_capture    ? "Press a key or pad button   /   Esc cancels"
            : m_player < 0 ? "Left / right to adjust    F11 fullscreen"
                           : "Select an action to change its key or pad button",
-           at(0, 320), 12 * s, Muted, "Default", 470 * s);
-  ui.Panel(at(0, 22), glm::vec2(492, 534) * s, s);
+           at(0, 324), 12 * s, Muted, "Default", 470 * s);
+  ui.Panel(at(0, 29), glm::vec2(492, 552) * s, s);
   const auto &cfg = app->profile.settings;
   const int rowCount = m_player < 0 ? kSettingRows : int(ActionCount);
   for (int i = 0; i < rowCount; i++) {
@@ -261,14 +293,14 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
     if (selected)
       ui.Panel(b.center, b.size, s, Raised, accent);
     ui.Label(m_player < 0 ? labels[i] : ActionNames[i], pos(-213), 13.5f * s,
-             Paper, "Default", 164 * s, 0);
+             Paper, "Default", (m_player < 0 ? 164 : 150) * s, 0);
     if (m_player >= 0) {
       auto &p = cfg.players[m_player];
       if (selected && m_capture) {
         ui.Label("Listening...", pos(95), 13 * s, accent);
         continue;
       }
-      ui.Key(SDL_GetScancodeName(SDL_Scancode(p.keys[i])), pos(5), 112, s);
+      ui.Key(SDL_GetScancodeName(SDL_Scancode(p.keys[i])), pos(4), 104, s);
       const std::string button =
           app->GetInputManager()->GamepadButtonName(p.pad[i], m_player, false);
       ui.Label(button, pos(212), 13.5f * s, accent, "Default", 140 * s, 1);
@@ -285,25 +317,29 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
                "Default", 57 * s, 1);
     } else {
       std::string value;
-      if (i >= 4 && i <= 8)
+      if (i >= 4 && i <= 10 && i != 7)
         value = (i == 4   ? cfg.vsync
                  : i == 5 ? cfg.fullscreen
                  : i == 6 ? cfg.reducedMotion
-                 : i == 7 ? cfg.showGhost
+                 : i == 8 ? cfg.showGhost
+                 : i == 9 ? cfg.showDropTrail
                           : cfg.showGrid)
                     ? "On"
                     : "Off";
-      if (i == 9) {
+      if (i == 7) {
+        value = bloomModes[std::clamp(cfg.bloom, 0, 2)];
+      }
+      if (i == 11) {
         value = palettes[cfg.palette];
         for (int k = 0; k < 7; k++)
           ui.Rect(pos(-29 + k * 14), glm::vec2(11, 15) * s,
                   TetrisCell::PieceColor(Color(k)));
       }
-      if (i == 10 || i == 11) {
-        const int ms = (i == 10 ? cfg.delay : cfg.rate);
-        value = (ms == 0 && i == 11) ? "0 ms (Instant)" : (std::to_string(ms) + " ms");
+      if (i == 12 || i == 13) {
+        const int ms = (i == 12 ? cfg.delay : cfg.rate);
+        value = (ms == 0 && i == 13) ? "0 ms (Instant)" : (std::to_string(ms) + " ms");
       }
-      if (i == 12) {
+      if (i == 14) {
         value = cfg.sdf <= 0 ? "Instant (20G)" : (std::to_string(cfg.sdf) + "x");
       }
       ui.Label(value, pos(212), 13.5f * s, accent, "Default", 160 * s, 1);

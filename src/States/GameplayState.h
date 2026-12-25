@@ -81,6 +81,8 @@ private:
 
   float m_comboDisplayScale = 1.0f;
   int m_lastComboCount = 0;
+  float m_arenaIntensity = 0.0f;
+  float m_arenaDanger = 0.0f;
 
   // High Score State & Tag Editing
   bool m_isNewHighScore = false;
@@ -115,8 +117,7 @@ private:
   void RenderGameOver(const Theme::Canvas &ui);
 
   void TriggerTetrisEffect(const PlaceResult &result);
-  void EmitLineClearParticles(const PlaceResult &result);
-  void EmitHardDropParticles(const Tetromino &piece);
+  void HandleHardDropVisual(const Tetromino &preDrop, const PlaceResult &res);
 
   void UpdateScreenShake(float deltaTime);
 
@@ -125,4 +126,6 @@ private:
   void UpdateGetReadyPhase(Application *app, float deltaTime);
   void UpdateFloatingTexts(float deltaTime);
   void CheckAndHandleHighScore(int finalScore);
+  void CommitTagEdit();
+  void StopTagEdit();
 };

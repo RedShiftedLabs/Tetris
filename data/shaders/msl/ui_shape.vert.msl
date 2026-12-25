@@ -1,0 +1,55 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct UiShapeParams
+{
+    float4x4 uProjection;
+};
+
+struct main0_out
+{
+    float2 v_localPos [[user(locn0)]];
+    float2 v_uv [[user(locn1)]];
+    float v_topFrac [[user(locn2)]];
+    float4 v_color [[user(locn3)]];
+    float4 v_borderColor [[user(locn4)]];
+    float2 v_size [[user(locn5)]];
+    float4 v_params [[user(locn6)]];
+    float4 gl_Position [[position]];
+};
+
+struct main0_in
+{
+    float2 aPos [[attribute(0)]];
+    float4 aRect [[attribute(1)]];
+    float4 aColor [[attribute(2)]];
+    float4 aBorderColor [[attribute(3)]];
+    float4 aParams [[attribute(4)]];
+};
+
+vertex main0_out main0(main0_in in [[stage_in]], constant UiShapeParams& u [[buffer(0)]])
+{
+    main0_out out = {};
+    float2 worldPos = in.aRect.xy + (in.aPos * in.aRect.zw);
+    out.gl_Position = u.uProjection * float4(worldPos, 0.0, 1.0);
+    out.v_localPos = in.aPos;
+    out.v_uv = in.aPos + float2(0.5);
+    float _63;
+    if (u.uProjection[1].y < 0.0)
+    {
+        _63 = 0.5 - in.aPos.y;
+    }
+    else
+    {
+        _63 = in.aPos.y + 0.5;
+    }
+    out.v_topFrac = _63;
+    out.v_color = in.aColor;
+    out.v_borderColor = in.aBorderColor;
+    out.v_size = in.aRect.zw;
+    out.v_params = in.aParams;
+    return out;
+}
+

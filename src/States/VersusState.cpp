@@ -13,6 +13,8 @@
 
 namespace {
 constexpr glm::vec4 BossGold{1.0f, 0.78f, 0.18f, 1.f};
+constexpr float kBoardOffsetX = 186.f;
+constexpr float kGaugeOffsetX = 13.f;
 
 float Scale(glm::vec2 screen) { return Theme::Fit(screen, 600, 740); }
 float RaceScale(glm::vec2 screen) { return Theme::Fit(screen, 780, 880); }
@@ -169,6 +171,12 @@ void VersusState::Start(uint32_t seed) {
   m_floatingTexts = {};
   m_comboScale = {1.f, 1.f};
   m_lastCombo = {};
+  m_projectiles.clear();
+  m_gaugeArrivalPulse = {};
+  m_rimPulse = {};
+  m_rimColor = {Theme::Lime, Theme::Pink};
+  m_arenaIntensity = 0.15f;
+  m_arenaDanger = 0.0f;
   m_matchTimeSec = 0.0;
   Show(Page::Playing);
   auto screen = m_app->GetFramebufferDimensions();
@@ -295,8 +303,9 @@ void VersusState::Layout() {
                                  m_rematchReady[1 - m_local])
                                   ? "Accept rematch"
                                   : "Rematch";
+    const float rematchY = m_mode == GameMode::Online ? -70.f : -62.f;
     button(
-        rematchText, -96,
+        rematchText, rematchY,
         [this] {
           if (m_mode == GameMode::Online) {
             if (!m_rematchReady[m_local]) {
@@ -312,10 +321,10 @@ void VersusState::Layout() {
         },
         waitingRematch ? Theme::Blue : Theme::Lime, ICON_FA_REDO);
     if (m_mode != GameMode::Online) {
-      button("Match setup", -156, [this] { Show(Page::Setup); }, Theme::Blue,
+      button("Match setup", -126, [this] { Show(Page::Setup); }, Theme::Blue,
              ICON_FA_COG, 330.f, 46.f);
     }
-    button("Main menu", m_mode == GameMode::Online ? -158.f : -214.f,
+    button("Main menu", m_mode == GameMode::Online ? -138.f : -190.f,
            [this] { Menu(); }, Theme::Cherry, ICON_FA_HOME, 330.f, 46.f);
     break;
   }
@@ -331,9 +340,11 @@ void VersusState::OnResize(int width, int height) {
   glm::vec2 screen{static_cast<float>(width), static_cast<float>(height)};
   float s = RaceScale(screen);
   for (int i = 0; i < 2; i++)
-    m_race->Board(i).SetBoardLayout(screen * .5f +
-                                        glm::vec2(i ? 26 : -326, -300) * s,
-                                    30 * s, m_app->GetRenderer());
+    m_race->Board(i).SetBoardLayout(
+        screen * .5f +
+            glm::vec2((i ? kBoardOffsetX : -kBoardOffsetX) - 150.f, -300.f) *
+                s,
+        30 * s, m_app->GetRenderer());
 }
 
 void VersusState::TextInput(const char *text) {
@@ -462,79 +473,6 @@ void VersusState::SpawnCallout(int player, float yDown, const std::string &text,
       {{offset.x + boardW * 0.5f, yDown}, text, color, 1.35f, 1.0f});
 }
 
-void VersusState::EmitHardDropParticles(int player, const Tetromino &piece) {
-  if (Theme::ReducedMotion || !m_race)
-    return;
-  const auto &cell = m_race->Board(player).GetCell();
-  const float cellSize = cell.GetSize();
-  const glm::vec2 offset = cell.GetGridOffsets();
-  for (const auto &block : piece.GetBlocks()) {
-    const float px = offset.x + (piece.GetX() + block.x + 0.5f) * cellSize;
-    const float py =
-        offset.y + (piece.GetY() + block.y - Grid::BUFFER_ZONE + 0.5f) * cellSize;
-    for (int i = 0; i < 4; ++i) {
-      Particle p;
-      p.position = {px, py};
-      const float angle = Random::Float(0.f, 6.283f);
-      const float speed = Random::Float(45.f, 140.f);
-      p.velocity = {std::cos(angle) * speed, std::sin(angle) * speed - 90.f};
-      p.color = TetrisCell::PieceColor(piece.GetColor());
-      p.life = Random::Float(0.14f, 0.28f);
-      p.size = Random::Float(2.5f, 5.5f);
-      m_particles[player].Emit(p);
-    }
-  }
-  m_shakeTimer[player] = std::max(m_shakeTimer[player], 0.14f);
-  m_shakeIntensity[player] = std::max(m_shakeIntensity[player], 4.5f);
-}
-
-void VersusState::EmitLineClearParticles(int player,
-                                         const PlaceResult &result) {
-  if (Theme::ReducedMotion || !m_race || result.linesCleared <= 0)
-    return;
-  const auto &cell = m_race->Board(player).GetCell();
-  const float cellSize = cell.GetSize();
-  const glm::vec2 offset = cell.GetGridOffsets();
-  const int combo = m_race->Board(player).GetComboCount();
-  const int count =
-      static_cast<int>(28 * (1.f + std::min(combo - 1, 5) * 0.18f));
-  for (int row : result.clearedLineIndices) {
-    const float y =
-        offset.y + (row - Grid::BUFFER_ZONE + 0.5f) * cellSize;
-    for (int i = 0; i < count; ++i) {
-      Particle p;
-      p.position = {offset.x + Random::Float(0.f, Grid::WIDTH * cellSize), y};
-      p.velocity = {Random::Float(-45.f, 45.f), Random::Float(-85.f, -15.f)};
-      p.color = TetrisCell::PieceColor(static_cast<TetrisCell::Color>(
-          i % static_cast<int>(TetrisCell::Color::Count)));
-      p.size = Random::Float(2.f, 4.8f);
-      p.life = Random::Float(0.45f, 1.05f);
-      p.angularVelocity = Random::Float(-260.f, 260.f);
-      m_particles[player].Emit(p);
-    }
-  }
-}
-
-void VersusState::EmitGarbageParticles(int player, int lines) {
-  if (Theme::ReducedMotion || !m_race || lines <= 0)
-    return;
-  const auto &cell = m_race->Board(player).GetCell();
-  const float cellSize = cell.GetSize();
-  const glm::vec2 offset = cell.GetGridOffsets();
-  const float bottomY = offset.y + (Grid::VISIBLE_HEIGHT - 0.3f) * cellSize;
-  const int count = std::min(50, 12 + lines * 6);
-  for (int i = 0; i < count; ++i) {
-    Particle p;
-    p.position = {offset.x + Random::Float(0.f, Grid::WIDTH * cellSize),
-                  bottomY};
-    p.velocity = {Random::Float(-60.f, 60.f), Random::Float(-150.f, -45.f)};
-    p.color = (i % 3 == 0) ? Theme::Cherry : TetrisCell::GarbageColor();
-    p.size = Random::Float(2.5f, 5.2f);
-    p.life = Random::Float(0.28f, 0.58f);
-    m_particles[player].Emit(p);
-  }
-}
-
 void VersusState::ProcessBoardEvents(int player) {
   const auto &board = m_race->Board(player);
   const auto &cell = board.GetCell();
@@ -542,7 +480,12 @@ void VersusState::ProcessBoardEvents(int player) {
   const glm::vec2 offset = cell.GetGridOffsets();
 
   if (const auto &drop = m_race->LastHardDrop(player)) {
-    EmitHardDropParticles(player, *drop);
+    if (!Theme::ReducedMotion) {
+      m_particles[player].EmitHardDropBurst(cell, *drop,
+                                            m_race->LastDropDistance(player));
+      m_shakeTimer[player] = std::max(m_shakeTimer[player], 0.14f);
+      m_shakeIntensity[player] = std::max(m_shakeIntensity[player], 4.5f);
+    }
   }
 
   const int combo = board.GetComboCount();
@@ -552,14 +495,29 @@ void VersusState::ProcessBoardEvents(int player) {
   m_lastCombo[player] = combo;
 
   const PlaceResult &res = m_race->LastResult(player);
-  if (res.locked && (res.linesCleared > 0 || res.tSpin)) {
-    EmitLineClearParticles(player, res);
-    float calloutY = offset.y + cellSize * 8.f;
+  if (res.locked && (res.linesCleared > 0 || res.tSpin || res.tSpinMini)) {
+    if (!Theme::ReducedMotion) {
+      if (res.tSpin || res.tSpinMini) {
+        m_particles[player].EmitTSpinBurst(
+            cell, board.LastLockedPiece(), res.tSpinMini, res.linesCleared);
+      }
+      if (res.linesCleared > 0) {
+        m_particles[player].EmitLineClearBurst(cell, res, combo);
+      }
+    }
+    float calloutRow = std::clamp(
+        static_cast<float>(board.LastLockedPiece().GetY() - Grid::BUFFER_ZONE),
+        2.f, 17.5f);
+    float calloutY = offset.y + cellSize * calloutRow;
     if (!res.clearedLineIndices.empty()) {
+      calloutRow = 0.f;
       calloutY = 0.f;
-      for (int idx : res.clearedLineIndices)
+      for (int idx : res.clearedLineIndices) {
+        calloutRow += static_cast<float>(idx - Grid::BUFFER_ZONE);
         calloutY += offset.y + (idx - Grid::BUFFER_ZONE) * cellSize;
-      calloutY /= float(res.clearedLineIndices.size());
+      }
+      calloutRow /= static_cast<float>(res.clearedLineIndices.size());
+      calloutY /= static_cast<float>(res.clearedLineIndices.size());
     }
     std::string label;
     glm::vec4 color = Theme::Lime;
@@ -586,17 +544,30 @@ void VersusState::ProcessBoardEvents(int player) {
     if (!label.empty()) {
       SpawnCallout(player, calloutY, label, color);
     }
-    if (res.garbageCanceled > 0) {
-      SpawnCallout(player, calloutY + cellSize * 1.15f,
-                   "BLOCKED " + std::to_string(res.garbageCanceled),
-                   Theme::Tint(Theme::Blue, 0.45f));
-    }
-    if (res.attackSent > 0) {
-      SpawnCallout(player, calloutY - cellSize * 1.15f,
-                   "SENT +" + std::to_string(res.attackSent), Theme::Cherry);
+    if (m_rules == VersusRules::Battle) {
+      if (res.garbageCanceled > 0) {
+        SpawnCallout(player, calloutY + cellSize * 1.15f,
+                     "BLOCKED " + std::to_string(res.garbageCanceled),
+                     Theme::Tint(Theme::Blue, 0.45f));
+      }
+      if (res.attackSent > 0) {
+        SpawnCallout(player, calloutY - cellSize * 1.15f,
+                     "SENT +" + std::to_string(res.attackSent), Theme::Cherry);
+        if (!Theme::ReducedMotion) {
+          m_projectiles.push_back(
+              {player, std::clamp(calloutRow, 0.5f, 19.5f), res.attackSent, 0.f,
+               0.75f});
+        }
+      }
     }
     if (res.linesCleared >= 4 || res.tSpin || res.perfect ||
-        res.attackSent >= 4) {
+        (m_rules == VersusRules::Battle && res.attackSent >= 4)) {
+      if (!Theme::ReducedMotion) {
+        m_rimPulse[player] = 1.f;
+        m_rimColor[player] =
+            res.backToBack ? BossGold
+                           : (res.perfect ? Theme::Lime : Theme::Pink);
+      }
       m_app->TriggerBloom(res.perfect || res.linesCleared >= 4 ? 0.22f : 0.14f);
       m_shakeTimer[player] = std::max(m_shakeTimer[player], 0.25f);
       m_shakeIntensity[player] = std::max(m_shakeIntensity[player], 8.5f);
@@ -607,9 +578,12 @@ void VersusState::ProcessBoardEvents(int player) {
 
   const int garApplied = m_race->LastGarbageApplied(player);
   if (garApplied > 0) {
-    EmitGarbageParticles(player, garApplied);
+    if (!Theme::ReducedMotion) {
+      m_particles[player].EmitGarbageSlamBurst(cell, garApplied);
+    }
     SpawnCallout(player, offset.y + cellSize * 17.5f,
                  "GARBAGE +" + std::to_string(garApplied), Theme::Cherry);
+    m_app->TriggerBloom(garApplied >= 4 ? 0.14f : 0.08f);
     m_shakeTimer[player] = std::max(m_shakeTimer[player], 0.26f);
     m_shakeIntensity[player] =
         std::max(m_shakeIntensity[player], std::min(11.f, 3.5f + garApplied * 1.2f));
@@ -685,10 +659,46 @@ void VersusState::Tick(RaceFrame a, RaceFrame b) {
 }
 
 void VersusState::UpdateVisuals(float dt) {
+  const bool paused = (m_page == Page::Paused);
+  if (m_race && !paused) {
+    const int maxLines = std::max(m_race->Board(0).GetLinesCleared(),
+                                  m_race->Board(1).GetLinesCleared());
+    const int maxPending =
+        std::max(m_race->PendingGarbage(0), m_race->PendingGarbage(1));
+    const float maxDanger =
+        std::max(m_race->Board(0).DangerLevel(), m_race->Board(1).DangerLevel());
+    const float targetInt =
+        std::clamp(0.15f + (maxLines / 40.f) * 0.55f +
+                       (std::min(maxPending, 10) / 10.f) * 0.45f,
+                   0.15f, 1.f);
+    m_arenaIntensity += (targetInt - m_arenaIntensity) * std::min(1.f, dt * 3.f);
+    m_arenaDanger += (maxDanger - m_arenaDanger) * std::min(1.f, dt * 6.f);
+  }
+  if (!paused) {
+    for (auto &proj : m_projectiles) {
+      proj.elapsed += dt;
+      if (proj.elapsed >= proj.duration) {
+        m_gaugeArrivalPulse[1 - proj.sender] = 0.22f;
+      }
+    }
+    m_projectiles.erase(
+        std::remove_if(m_projectiles.begin(), m_projectiles.end(),
+                       [](const GarbageProjectile &p) {
+                         return p.elapsed >= p.duration;
+                       }),
+        m_projectiles.end());
+  }
+
   for (int i = 0; i < 2; ++i) {
-    m_particles[i].Update(dt);
+    if (!paused) {
+      m_particles[i].Update(dt);
+      m_gaugeArrivalPulse[i] = std::max(0.f, m_gaugeArrivalPulse[i] - dt);
+      m_rimPulse[i] = std::max(0.f, m_rimPulse[i] - dt * 1.85f);
+    }
     if (!Theme::ReducedMotion && m_shakeTimer[i] > 0.f) {
-      m_shakeTimer[i] = std::max(0.f, m_shakeTimer[i] - dt);
+      if (!paused) {
+        m_shakeTimer[i] = std::max(0.f, m_shakeTimer[i] - dt);
+      }
       if (m_shakeTimer[i] <= 0.f) {
         m_shakeIntensity[i] = 0.f;
       }
@@ -699,15 +709,18 @@ void VersusState::UpdateVisuals(float dt) {
     m_comboScale[i] +=
         (1.f - m_comboScale[i]) * std::min(1.f, 8.f * dt);
     const float s = RaceScale(m_app->GetFramebufferDimensions());
-    for (auto &ft : m_floatingTexts[i]) {
-      ft.position.y -= 48.f * s * dt;
-      ft.lifeTime -= dt;
-      ft.alpha = std::clamp(ft.lifeTime, 0.f, 1.f);
+    if (!paused) {
+      for (auto &ft : m_floatingTexts[i]) {
+        ft.position.y -= 48.f * s * dt;
+        ft.lifeTime -= dt;
+        ft.alpha = std::clamp(ft.lifeTime, 0.f, 1.f);
+      }
+      m_floatingTexts[i].erase(
+          std::remove_if(
+              m_floatingTexts[i].begin(), m_floatingTexts[i].end(),
+              [](const FloatingText &ft) { return ft.lifeTime <= 0.f; }),
+          m_floatingTexts[i].end());
     }
-    m_floatingTexts[i].erase(
-        std::remove_if(m_floatingTexts[i].begin(), m_floatingTexts[i].end(),
-                       [](const FloatingText &ft) { return ft.lifeTime <= 0.f; }),
-        m_floatingTexts[i].end());
   }
 }
 
@@ -824,13 +837,15 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
   auto &r = ui.renderer;
   const glm::mat4 down = glm::ortho(0.f, screen.x, screen.y, 0.f, -1.f, 1.f);
   r.BeginFrame(down);
-  ui.Background(screen);
+  const bool isKingArena =
+      (m_mode == GameMode::Bot && m_botDiff == BotDifficulty::King);
+  ui.Background(screen, false, m_arenaIntensity, m_arenaDanger, isKingArena);
   r.EndFrame();
 
   const float time = static_cast<float>(SDL_GetTicks() % 3600000) / 1000.f;
   for (int i = 0; i < 2; i++) {
     glm::mat4 boardProj = down;
-    if (!ReducedMotion && m_shakeTimer[i] > 0.f) {
+    if (m_page != Page::Paused && !ReducedMotion && m_shakeTimer[i] > 0.f) {
       const float sx = Random::Float(-m_shakeIntensity[i], m_shakeIntensity[i]);
       const float sy = Random::Float(-m_shakeIntensity[i], m_shakeIntensity[i]);
       boardProj = glm::translate(boardProj, {sx, sy, 0.f});
@@ -838,7 +853,7 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
     r.BeginFrame(boardProj);
     Canvas board{r, ui.fonts, boardProj};
     auto &game = m_race->Board(i);
-    auto center = at(i ? 176 : -176, 0);
+    auto center = at(i ? kBoardOffsetX : -kBoardOffsetX, 0);
     const float danger = game.DangerLevel();
     const float pulse =
         ReducedMotion ? 0.85f
@@ -846,16 +861,21 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
     const bool isKingBoard =
         (i == 1 && m_mode == GameMode::Bot && m_botDiff == BotDifficulty::King);
     const glm::vec4 baseColor = isKingBoard ? BossGold : (i ? Pink : Lime);
-    const auto border = danger > 0.f
-                            ? glm::mix(baseColor, Cherry, danger * pulse)
-                            : (isKingBoard ? glm::mix(BossGold, Cherry, 0.18f * pulse)
-                                           : baseColor);
-    board.Panel(center, glm::vec2(316, 616) * s, s, Surface, border);
+    glm::vec4 border = danger > 0.f
+                           ? glm::mix(baseColor, Cherry, danger * pulse)
+                           : (isKingBoard ? glm::mix(BossGold, Cherry, 0.18f * pulse)
+                                          : baseColor);
+    if (!ReducedMotion && m_rimPulse[i] > 0.01f) {
+      border = glm::mix(border, m_rimColor[i], m_rimPulse[i] * 0.85f);
+    }
+    board.Panel(center, glm::vec2(316, 616) * s, s, Alpha(Surface, 0.90f),
+                border);
     board.Rect(center, glm::vec2(300, 600) * s, Ink);
     if (m_app->profile.settings.showGrid) {
       game.GetGrid().RenderStaticGrid(Alpha(Edge, .65f));
     }
-    game.Render(&r, ReducedMotion, m_app->profile.settings.showGhost);
+    game.Render(&r, ReducedMotion, m_app->profile.settings.showGhost,
+                m_app->profile.settings.showDropTrail);
     if (!ReducedMotion) {
       m_particles[i].Render(&r);
     }
@@ -864,20 +884,19 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
 
   r.BeginFrame(ui.projection);
 
-  // Top-center match header: Rules + Clock + Series score
-  const std::string header =
+  // Top-center match header: Rules + Clock + Series score (single row to clear board headers)
+  std::string header =
       std::string(m_rules == VersusRules::Battle ? "BATTLE" : "40L RACE") +
       "   " + FormatTime(static_cast<int>(m_matchTimeSec * 1000));
-  ui.Label(header, at(0, 418), 14 * s, Paper, "Title");
   if (m_seriesWins[0] + m_seriesWins[1] + m_seriesDraws > 0) {
-    ui.Label(std::to_string(m_seriesWins[0]) + " - " +
-                 std::to_string(m_seriesWins[1]),
-             at(0, 395), 13 * s, Muted, "Default");
+    header += "   /   " + std::to_string(m_seriesWins[0]) + " - " +
+              std::to_string(m_seriesWins[1]);
   }
+  ui.Label(header, at(0, 418), 14 * s, Paper, "Title", 660 * s);
 
   for (int i = 0; i < 2; i++) {
     const auto &game = m_race->Board(i);
-    const int x = i ? 176 : -176;
+    const int x = static_cast<int>(i ? kBoardOffsetX : -kBoardOffsetX);
     const bool isKingBoard =
         (i == 1 && m_mode == GameMode::Bot && m_botDiff == BotDifficulty::King);
     const auto color = isKingBoard ? BossGold : (i ? Pink : Lime);
@@ -905,7 +924,13 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
                 std::to_string(game.GetLinesCleared()) + "L   ")
              : (PaddedNumber(game.GetScore(), 5) + "   ")) +
         FormatPps(game.Pieces(), m_matchTimeSec);
-    ui.Label(subStat, at(x, 357), 11 * s, Muted, "Default", 300 * s);
+    if (game.B2BActive()) {
+      ui.Label(subStat, at(x - 148, 357), 11 * s, Muted, "Default", 240 * s, 0);
+      ui.Pill(at(x + 128, 357), glm::vec2(44, 17) * s, "B2B", s,
+              isKingBoard ? BossGold : Pink, Paper);
+    } else {
+      ui.Label(subStat, at(x, 357), 11 * s, Muted, "Default", 300 * s);
+    }
 
     if (m_rules == VersusRules::Race) {
       ui.Meter(at(x, 336), glm::vec2(300, 10) * s, game.GetLinesCleared() / 4,
@@ -913,37 +938,81 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
     } else {
       const int pending = m_race->PendingGarbage(i);
       const int ready = m_race->ReadyGarbage(i);
-      const float gaugeX = i ? 10.f : -10.f;
-      ui.Rect(at(gaugeX, 0), glm::vec2(7, 600) * s, Alpha(Edge, 0.35f));
+      const float gaugeX = i ? kGaugeOffsetX : -kGaugeOffsetX;
+      const glm::vec2 tubeCenter = at(gaugeX, 0);
+      const glm::vec2 tubeSize = glm::vec2(15, 608) * s;
+      const float arrivalBoost =
+          ReducedMotion ? 0.f : (m_gaugeArrivalPulse[i] / 0.22f);
+      const float gaugePulse =
+          ReducedMotion ? 0.85f : 0.55f + 0.45f * std::sin(time * 9.f);
+      const glm::vec4 gaugeColor =
+          ready > 0 ? Tint(Cherry, 0.25f * gaugePulse) : Pink;
+      const glm::vec4 tubeBorder =
+          pending > 0 ? Tint(gaugeColor, 0.40f * arrivalBoost) : Edge;
+      r.DrawRoundedPanel(glm::round(tubeCenter - tubeSize * 0.5f),
+                         glm::round(tubeSize), Alpha(Surface, 0.92f), 5 * s,
+                         std::max(1.f, 1.5f * s), tubeBorder, ui.projection);
+      r.BeginBatchQuads();
+      for (int row = 1; row < Grid::VISIBLE_HEIGHT; ++row) {
+        const float ty = at(gaugeX, -300.f + row * 30.f).y;
+        glm::mat4 m = glm::translate(glm::mat4(1.f), {tubeCenter.x, ty, 0.f});
+        m = glm::scale(m, {11.f * s, std::max(1.f, 1.f * s), 1.f});
+        r.AddQuadToBatch(m, Alpha(Edge, 0.50f));
+      }
+      r.EndBatchQuads();
       if (pending > 0) {
         const int clamped = std::min(pending, Grid::VISIBLE_HEIGHT);
         const float cellH = 30.f * s;
         const float totalH = clamped * cellH;
         const float bottomY = at(gaugeX, -300).y;
-        const float gaugePulse =
-            ReducedMotion ? 0.85f : 0.55f + 0.45f * std::sin(time * 9.f);
-        const glm::vec4 gaugeColor =
-            ready > 0 ? Tint(Cherry, 0.25f * gaugePulse) : Pink;
-        ui.Rect({at(gaugeX, 0).x, bottomY + totalH * 0.5f},
-                glm::vec2(7 * s, totalH - 2 * s), gaugeColor);
+        const glm::vec4 barColor = Tint(gaugeColor, 0.55f * arrivalBoost);
+        ui.Rect({tubeCenter.x, bottomY + totalH * 0.5f},
+                glm::vec2(11 * s, totalH - 2 * s), barColor);
+        ui.Rect({tubeCenter.x, bottomY + totalH - 1.5f * s},
+                glm::vec2(11 * s, 2.5f * s), Tint(barColor, 0.55f));
+        if (arrivalBoost > 0.01f) {
+          ui.Rect({tubeCenter.x, bottomY + totalH},
+                  glm::vec2(20 * s, 10 * s) *
+                      (1.f + 0.4f * (1.f - arrivalBoost)),
+                  Alpha(Tint(BossGold, 0.45f), 0.85f * arrivalBoost));
+        }
+        ui.Label(std::to_string(pending), at(gaugeX, 316), 11 * s,
+                 ready > 0 ? Cherry : Pink, "Title", 22 * s);
       }
       ui.Rect(at(x, 336), glm::vec2(300, 2) * s, Alpha(color, 0.45f));
     }
 
     ui.Panel(at(x, -355), glm::vec2(316, 60) * s, s);
-    ui.Label("Hold", at(x - 118, -336), 10 * s, game.CanHold() ? color : Muted);
+    const bool holdReady = game.CanHold();
+    const glm::vec2 holdCenter = at(x - 118, -355);
+    const glm::vec2 holdPedSize = glm::vec2(70, 48) * s;
+    r.DrawRoundedPanel(glm::round(holdCenter - holdPedSize * .5f),
+                       glm::round(holdPedSize),
+                       holdReady ? Alpha(Raised, 0.50f) : Alpha(Ink, 0.72f),
+                       7 * s, std::max(1.f, s),
+                       holdReady ? Alpha(color, 0.30f) : Alpha(Edge, 0.32f),
+                       ui.projection);
+    ui.Label("Hold", at(x - 118, -337), 9.5f * s, holdReady ? color : Muted);
     if (auto held = game.GetHeldPiece())
-      RenderUtils::RenderPiecePreview(&r, *held, at(x - 118, -363), 14 * s);
+      RenderUtils::RenderPiecePreview(&r, *held, at(x - 118, -363), 13.5f * s);
     ui.Rect(at(x - 77, -355), glm::vec2(2, 44) * s, Edge);
-    for (int k = 0; k < 5; k++)
+
+    const glm::vec2 next1Center = at(x - 51, -355);
+    const glm::vec2 next1Size = glm::vec2(42, 48) * s;
+    r.DrawRoundedPanel(glm::round(next1Center - next1Size * .5f),
+                       glm::round(next1Size), Alpha(Raised, 0.75f), 7 * s,
+                       std::max(1.f, s), Alpha(color, 0.45f), ui.projection);
+    RenderUtils::RenderPiecePreview(&r, game.GetNextPiece(0), next1Center,
+                                    13 * s);
+    for (int k = 1; k < 5; k++)
       RenderUtils::RenderPiecePreview(&r, game.GetNextPiece(k),
-                                      at(x - 51 + 45 * k, -355), 11 * s);
+                                      at(x - 6 + 41 * (k - 1), -355), 10.5f * s);
 
     const int combo = game.GetComboCount();
     if (combo > 1) {
       auto mult = std::to_string(game.ComboPercent());
       mult.insert(1, ".");
-      ui.Label(std::to_string(combo) + " COMBO  " + mult + "x", at(x, -398),
+      ui.Label(std::to_string(combo) + " COMBO  " + mult + "x", at(x, -400),
                11 * s * (ReducedMotion ? 1.f : m_comboScale[i]),
                combo >= 4 ? Pink : Lime, "Title", 290 * s);
     }
@@ -959,6 +1028,72 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
     }
   }
 
+  if (!ReducedMotion && !m_projectiles.empty()) {
+    r.BeginBatchQuads();
+    for (const auto &proj : m_projectiles) {
+      const float rawT = std::clamp(proj.elapsed / proj.duration, 0.f, 1.f);
+      const float u = rawT < 0.5f
+                          ? 2.f * rawT * rawT
+                          : 1.f - std::pow(-2.f * rawT + 2.f, 2.f) * 0.5f;
+      const int defender = 1 - proj.sender;
+      const float startX = proj.sender ? kBoardOffsetX : -kBoardOffsetX;
+      const float startY = 300.f - (proj.startRow + 0.5f) * 30.f;
+      const float endX = defender ? kGaugeOffsetX : -kGaugeOffsetX;
+      const int filled =
+          std::clamp(m_race->PendingGarbage(defender), 1, Grid::VISIBLE_HEIGHT);
+      const float endY = -300.f + (filled - 0.5f) * 30.f;
+      const glm::vec2 p0 = at(startX, startY);
+      const glm::vec2 p2 = at(endX, endY);
+      const glm::vec2 p1 = at((startX + endX) * 0.25f,
+                              std::max(startY, endY) + 135.f);
+      auto eval = [&](float t) {
+        const float omt = 1.f - t;
+        return omt * omt * p0 + 2.f * omt * t * p1 + t * t * p2;
+      };
+      constexpr int kSegments = 10;
+      const float tailStart = std::max(0.f, u - 0.26f);
+      const float sizeScale = 1.f + std::min(proj.amount, 8) * 0.06f;
+      for (int seg = 0; seg < kSegments; ++seg) {
+        const float t0 =
+            tailStart + (u - tailStart) * (seg / static_cast<float>(kSegments));
+        const float t1 = tailStart +
+                         (u - tailStart) *
+                             ((seg + 1) / static_cast<float>(kSegments));
+        const glm::vec2 aPt = eval(t0);
+        const glm::vec2 bPt = eval(t1);
+        const glm::vec2 diff = bPt - aPt;
+        const float segLen = std::hypot(diff.x, diff.y);
+        if (segLen < 0.5f) {
+          continue;
+        }
+        const float frac = (seg + 1) / static_cast<float>(kSegments);
+        const float angle = std::atan2(diff.y, diff.x);
+        const float thickness = (2.5f + 7.5f * frac * frac) * s * sizeScale;
+        const glm::vec4 col =
+            glm::mix(Alpha(Cherry, 0.25f + 0.55f * frac),
+                     Alpha(BossGold, 0.95f), frac * frac);
+        glm::mat4 m =
+            glm::translate(glm::mat4(1.f), {(aPt + bPt) * 0.5f, 0.f});
+        m = glm::rotate(m, angle, {0.f, 0.f, 1.f});
+        m = glm::scale(m, {segLen + 2.f * s, thickness, 1.f});
+        r.AddQuadToBatch(m, col);
+      }
+      const glm::vec2 head = eval(u);
+      const float haloSize = 20.f * s * sizeScale;
+      glm::mat4 haloM = glm::translate(glm::mat4(1.f), {head, 0.f});
+      haloM = glm::rotate(haloM, 0.785398f, {0.f, 0.f, 1.f});
+      haloM = glm::scale(haloM, {haloSize, haloSize, 1.f});
+      r.AddQuadToBatch(haloM, Alpha(BossGold, 0.36f));
+
+      const float coreSize = 11.f * s * sizeScale;
+      glm::mat4 coreM = glm::translate(glm::mat4(1.f), {head, 0.f});
+      coreM = glm::rotate(coreM, 0.785398f, {0.f, 0.f, 1.f});
+      coreM = glm::scale(coreM, {coreSize, coreSize, 1.f});
+      r.AddQuadToBatch(coreM, Tint(BossGold, 0.65f));
+    }
+    r.EndBatchQuads();
+  }
+
   const bool usePad = m_app->GetInputManager()->UsingGamepad();
   const std::string pausePrompt =
       usePad ? m_app->GetInputManager()->GamepadButtonName(
@@ -967,12 +1102,12 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
                    " / Esc to pause"
              : "Esc to pause";
   ui.Label(std::string(RulesName(m_rules)) + "   /   " + pausePrompt,
-           at(0, -422), 12 * s, Muted, "Default");
+           at(0, -424), 12 * s, Muted, "Default");
 
   if (m_page == Page::Playing && m_race->Countdown()) {
     for (int sign : {-1, 1})
-      ui.Label(std::to_string(m_race->Countdown()), at(176 * sign, 0), 78 * s,
-               sign > 0 ? Pink : Lime);
+      ui.Label(std::to_string(m_race->Countdown()),
+               at(kBoardOffsetX * sign, 0), 78 * s, sign > 0 ? Pink : Lime);
   }
 }
 
@@ -992,6 +1127,7 @@ void VersusState::Render(Application *app, Renderer *renderer) {
   if (m_page != Page::Playing) {
     const float dialogH = (m_page == Page::Lobby)      ? 540.f
                           : (m_page == Page::Finished) ? 524.f
+                          : (m_page == Page::Setup)    ? 456.f
                                                        : 430.f;
     ui.Dialog(screen, glm::vec2(520, dialogH) * s, s);
     std::string title = ModeName(m_mode), hint;
@@ -1062,7 +1198,7 @@ void VersusState::Render(Application *app, Renderer *renderer) {
       }
 
       // Summary stat box for both boards
-      ui.Panel(at(12), glm::vec2(452, 118) * s, s, Raised, Edge);
+      ui.Panel(at(58), glm::vec2(452, 118) * s, s, Raised, Edge);
       const char *p0Name = m_mode == GameMode::Local
                                ? "P1"
                                : (m_local == 0 ? "You" : "Opponent");
@@ -1073,31 +1209,37 @@ void VersusState::Render(Application *app, Renderer *renderer) {
                                       : (m_local == 1 ? "You" : "Opponent"));
       const auto &b0 = m_race->Board(0);
       const auto &b1 = m_race->Board(1);
-      ui.Label(p0Name, screen * .5f + glm::vec2(-115, 48) * s, 14 * s,
+      ui.Label(p0Name, screen * .5f + glm::vec2(-115, 94) * s, 14 * s,
                Theme::Lime, "Title");
-      ui.Label(p1Name, screen * .5f + glm::vec2(115, 48) * s, 14 * s,
+      ui.Label(p1Name, screen * .5f + glm::vec2(115, 94) * s, 14 * s,
                Theme::Pink, "Title");
-      ui.Rect(at(12), glm::vec2(1.5f, 88) * s, Edge);
+      ui.Rect(at(58), glm::vec2(1.5f, 88) * s, Edge);
       auto rowStat = [&](int side, const std::string &txt, float y) {
         ui.Label(txt, screen * .5f + glm::vec2(side ? 115 : -115, y) * s,
                  12 * s, Paper, "Default", 195 * s);
       };
       rowStat(0,
-              std::to_string(b0.GetLinesCleared()) + " lines   " +
-                  std::to_string(m_race->AttacksSent(0)) + " atk",
-              18);
+              m_rules == VersusRules::Battle
+                  ? (std::to_string(b0.GetLinesCleared()) + " lines   " +
+                     std::to_string(m_race->AttacksSent(0)) + " atk")
+                  : (std::to_string(b0.GetLinesCleared()) + " / 40 lines   " +
+                     std::to_string(b0.Quads()) + " quads"),
+              64);
       rowStat(1,
-              std::to_string(b1.GetLinesCleared()) + " lines   " +
-                  std::to_string(m_race->AttacksSent(1)) + " atk",
-              18);
+              m_rules == VersusRules::Battle
+                  ? (std::to_string(b1.GetLinesCleared()) + " lines   " +
+                     std::to_string(m_race->AttacksSent(1)) + " atk")
+                  : (std::to_string(b1.GetLinesCleared()) + " / 40 lines   " +
+                     std::to_string(b1.Quads()) + " quads"),
+              64);
       rowStat(0,
               PaddedNumber(b0.GetScore(), 6) + "   " +
                   FormatPps(b0.Pieces(), m_matchTimeSec),
-              -12);
+              34);
       rowStat(1,
               PaddedNumber(b1.GetScore(), 6) + "   " +
                   FormatPps(b1.Pieces(), m_matchTimeSec),
-              -12);
+              34);
       break;
     }
     case Page::Playing:

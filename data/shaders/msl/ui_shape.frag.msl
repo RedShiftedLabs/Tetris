@@ -1,0 +1,97 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct main0_out
+{
+    float4 FragColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 v_localPos [[user(locn0)]];
+    float2 v_uv [[user(locn1)]];
+    float v_topFrac [[user(locn2)]];
+    float4 v_color [[user(locn3)]];
+    float4 v_borderColor [[user(locn4)]];
+    float2 v_size [[user(locn5)]];
+    float4 v_params [[user(locn6)]];
+};
+
+static inline __attribute__((always_inline))
+float sdRoundedBox(thread const float2& p, thread const float2& b, thread const float& r)
+{
+    float2 q = (abs(p) - b) + float2(r);
+    return (fast::min(fast::max(q.x, q.y), 0.0) + length(fast::max(q, float2(0.0)))) - r;
+}
+
+fragment main0_out main0(main0_in in [[stage_in]])
+{
+    main0_out out = {};
+    float cornerRadius = in.v_params.x;
+    float borderWidth = in.v_params.y;
+    float sheen = in.v_params.z;
+    float sheenPhase = in.v_params.w;
+    float2 p = in.v_localPos * in.v_size;
+    float2 halfSize = in.v_size * 0.5;
+    float2 param = p;
+    float2 param_1 = halfSize;
+    float param_2 = cornerRadius;
+    float _distance = sdRoundedBox(param, param_1, param_2);
+    float smoothness = 0.699999988079071044921875;
+    float alpha = 1.0 - smoothstep(-smoothness, smoothness, _distance);
+    float borderDistance = _distance + borderWidth;
+    float borderAlpha = 1.0 - smoothstep(-smoothness, smoothness, borderDistance);
+    float4 baseFill = in.v_color;
+    float4 baseBorder = in.v_borderColor;
+    if (borderWidth > 0.0)
+    {
+        float gradT = smoothstep(0.0, 1.0, in.v_topFrac);
+        float4 _118 = baseFill;
+        float4 _122 = baseFill;
+        float3 _132 = mix(_118.xyz * 0.87999999523162841796875, mix(_122.xyz, float3(0.980000019073486328125, 0.9700000286102294921875, 1.0), float3(0.0599999986588954925537109375)), float3(gradT));
+        baseFill.x = _132.x;
+        baseFill.y = _132.y;
+        baseFill.z = _132.z;
+        float4 _139 = baseBorder;
+        float3 _148 = mix(_139.xyz, float3(1.0), float3((0.1599999964237213134765625 * gradT) * gradT));
+        baseBorder.x = _148.x;
+        baseBorder.y = _148.y;
+        baseBorder.z = _148.z;
+    }
+    float4 finalColor = mix(baseBorder, baseFill, float4(borderAlpha));
+    if (borderWidth > 0.0)
+    {
+        float innerMask = borderAlpha * smoothstep((-borderWidth) - 2.400000095367431640625, (-borderWidth) - 0.3499999940395355224609375, _distance);
+        float topMask = smoothstep(0.579999983310699462890625, 0.980000019073486328125, in.v_topFrac);
+        float4 _182 = finalColor;
+        float3 _190 = mix(_182.xyz, float3(1.0), float3((0.180000007152557373046875 * innerMask) * topMask));
+        finalColor.x = _190.x;
+        finalColor.y = _190.y;
+        finalColor.z = _190.z;
+        if (sheen > 0.001000000047497451305389404296875)
+        {
+            float2 d = in.v_uv - float2(0.5);
+            float radialGlow = exp((-dot(d, d)) * 4.5);
+            float4 _215 = finalColor;
+            float3 _225 = mix(_215.xyz, float3(1.0), float3(((0.07999999821186065673828125 * sheen) * radialGlow) * borderAlpha));
+            finalColor.x = _225.x;
+            finalColor.y = _225.y;
+            finalColor.z = _225.z;
+            float sweepPos = mix(-0.3499999940395355224609375, 1.35000002384185791015625, fast::clamp(sheenPhase, 0.0, 1.0));
+            float diag = (in.v_uv.x * 0.800000011920928955078125) + ((1.0 - in.v_topFrac) * 0.20000000298023223876953125);
+            float band = exp(-powr((diag - sweepPos) * 7.5, 2.0));
+            float4 _266 = finalColor;
+            float3 _268 = _266.xyz + (float3(1.0) * (((0.14000000059604644775390625 * sheen) * band) * borderAlpha));
+            finalColor.x = _268.x;
+            finalColor.y = _268.y;
+            finalColor.z = _268.z;
+        }
+    }
+    out.FragColor = float4(finalColor.xyz, finalColor.w * alpha);
+    return out;
+}
+

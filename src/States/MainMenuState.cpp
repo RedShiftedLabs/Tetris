@@ -34,6 +34,15 @@ void MainMenuState::OnEnter(Application *app) {
   Layout();
 }
 
+void MainMenuState::OnExit() {
+  if (m_editingSeed) {
+    m_editingSeed = false;
+    if (m_app && m_app->GetWindow()) {
+      SDL_StopTextInput(m_app->GetWindow());
+    }
+  }
+}
+
 void MainMenuState::RefreshSetupReplays() {
   const auto dir = Paths::HighScores().parent_path();
   m_bestReplay = ReplayData::Load(
@@ -48,7 +57,10 @@ void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
   m_app->GetAudioManager()->Play(cue);
   m_page = page;
   m_selected = selected;
-  m_editingSeed = false;
+  if (m_editingSeed) {
+    m_editingSeed = false;
+    SDL_StopTextInput(m_app->GetWindow());
+  }
   if (page == Page::SoloSetup) {
     RefreshSetupReplays();
   } else if (page == Page::Records) {
@@ -63,6 +75,8 @@ void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
 bool MainMenuState::Back() {
   if (m_editingSeed) {
     m_editingSeed = false;
+    SDL_StopTextInput(m_app->GetWindow());
+    Layout();
     return true;
   }
   if (m_page == Page::Home)
@@ -134,14 +148,17 @@ void MainMenuState::AdjustSoloSetup(int row, int dir) {
     // Toggle Random vs custom entered seed
     if (m_editingSeed) {
       m_editingSeed = false;
-      m_soloConfig.seed = m_seedInput.empty()
-                              ? std::nullopt
-                              : std::optional<uint32_t>{static_cast<uint32_t>(
-                                    std::stoul(m_seedInput))};
+      SDL_StopTextInput(m_app->GetWindow());
+      m_soloConfig.seed =
+          m_seedInput.empty()
+              ? std::nullopt
+              : std::optional<uint32_t>{static_cast<uint32_t>(std::min<unsigned long long>(
+                    std::stoull(m_seedInput), UINT32_MAX))};
     } else {
       m_editingSeed = true;
       m_seedInput =
           m_soloConfig.seed ? std::to_string(*m_soloConfig.seed) : "";
+      SDL_StartTextInput(m_app->GetWindow());
     }
     m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
   }
@@ -169,13 +186,21 @@ void MainMenuState::HandleInput(Application *app) {
       Layout();
       return;
     }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_V) &&
+        (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (auto *clipboard = SDL_GetClipboardText()) {
+        TextInput(clipboard);
+        SDL_free(clipboard);
+      }
+    }
     if (input->IsKeyJustPressed(SDL_SCANCODE_RETURN)) {
       m_soloConfig.seed =
           m_seedInput.empty()
               ? std::nullopt
-              : std::optional<uint32_t>{
-                    static_cast<uint32_t>(std::stoul(m_seedInput))};
+              : std::optional<uint32_t>{static_cast<uint32_t>(std::min<unsigned long long>(
+                    std::stoull(m_seedInput), UINT32_MAX))};
       m_editingSeed = false;
+      SDL_StopTextInput(m_app->GetWindow());
       app->GetAudioManager()->Play(SFX_ID::MenuSelect);
       Layout();
       return;
@@ -513,9 +538,9 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
       ui.Label(mode == GameMode::Sprint ? FormatTime(scores[i].score)
                                         : PaddedNumber(scores[i].score, 6),
                at(-158, y), 15 * s, i ? Paper : Lime, "Default", 132 * s, 0);
-      ui.Label(scores[i].name, at(28, y), 14 * s, i ? Pink : Lime, "Title",
-               100 * s);
-      ui.Label(scores[i].date, at(224, y), 13 * s, Muted, "Default", 136 * s,
+      ui.Label(scores[i].name, at(40, y), 14 * s, i ? Pink : Lime, "Title",
+               96 * s);
+      ui.Label(scores[i].date, at(224, y), 13 * s, Muted, "Default", 120 * s,
                1);
     }
     return;

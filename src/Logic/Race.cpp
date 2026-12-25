@@ -38,6 +38,7 @@ void Race::Tick(const RaceFrame &first, const RaceFrame &second) {
   m_lastResults = {};
   m_lastGarbageApplied = {};
   m_lastHardDrops = {};
+  m_lastDropDistances = {};
 
   if (Finished())
     return;
@@ -68,9 +69,11 @@ void Race::Tick(const RaceFrame &first, const RaceFrame &second) {
     auto &game = m_boards[i];
     const auto &frame = frames[i];
     std::optional<Tetromino> pendingGhost;
+    int pendingDistance = 0;
     if (game.CanAct() && frame.controls.Pressed(Action::Drop) &&
         !frame.controls.Pressed(Action::Hold)) {
       pendingGhost = game.GetGhostPiece();
+      pendingDistance = pendingGhost->GetY() - game.Current().GetY();
     }
     const PlaceResult applyRes = m_input[i].Apply(
         game, frame.controls, Step, frame.delay, frame.rate, frame.sdf);
@@ -78,10 +81,16 @@ void Race::Tick(const RaceFrame &first, const RaceFrame &second) {
     m_lastResults[i] = applyRes.locked ? applyRes : updateRes;
     if (applyRes.locked && pendingGhost) {
       m_lastHardDrops[i] = pendingGhost;
+      m_lastDropDistances[i] = pendingDistance;
     }
   }
 
-  if (m_rules == VersusRules::Battle) {
+  if (m_rules != VersusRules::Battle) {
+    for (int i = 0; i < 2; ++i) {
+      m_lastResults[i].attackSent = 0;
+      m_lastResults[i].garbageCanceled = 0;
+    }
+  } else {
     constexpr int kGarbageTravelTicks = 45;
     constexpr int kMaxRisePerLock = 8;
 

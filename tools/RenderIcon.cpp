@@ -1,9 +1,11 @@
-// Offline artwork export. This uses the same GL renderer, shapes, highlights
+// Offline artwork export. Uses the same SDL_GPU renderer, shapes, highlights
 // and palette as the main menu. It never loads a saved game or user settings.
+#include "Paths.h"
 #include "Renderer.h"
 #include "Tetromino.h"
 #include "Theme.h"
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <array>
@@ -44,15 +46,10 @@ void DrawIcon(Renderer &r, bool small) {
     star(302, 391, 8, Tint(Blue, .61f));
   }
 
-  // Keep the original pixel glints sharp even when a block fills 200+ pixels.
   auto texture = [&](glm::vec4 color) {
-    auto id = r.GetOrCreateBlockTexture(color);
-    glBindTexture(GL_TEXTURE_2D, id);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    return id;
+    return r.GetOrCreateBlockTexture(color);
   };
 
-  // Shaded rows follow the stepped bottom of the menu backdrop.
   constexpr std::array colors{Blue,   Blue, Blue, Cherry,
                               Cherry, Lime, Lime, Lime};
   constexpr int heights[]{3, 2, 1, 1, 1, 1, 2, 3};
@@ -64,7 +61,7 @@ void DrawIcon(Renderer &r, bool small) {
       auto face = glm::translate(glm::mat4(1), {x, y, 0});
       face = glm::scale(face, {122, -118, 1});
       if (row == heights[col] - 1 && !small)
-        r.DrawTexturedQuad(face, glm::vec4(1), texture(color));
+        r.DrawTexturedQuad(face, glm::vec4(1), texture(color), true);
       else
         r.DrawQuad(face,
                    glm::mix(color, Ink, row == heights[col] - 1 ? 0.f : .14f));
@@ -94,7 +91,7 @@ void DrawIcon(Renderer &r, bool small) {
         strip(-36, width, glm::mix(Violet, Ink, .26f));
       else {
         r.DrawTexturedQuad(glm::scale(tile, {width, -width, 1}), glm::vec4(1),
-                           face);
+                           face, true);
         strip(width * .5f - 7, 14, Alpha(Paper, .47f));
         strip(-width * .5f + 9, 18, Alpha(Violet, .44f));
       }
@@ -104,31 +101,15 @@ void DrawIcon(Renderer &r, bool small) {
 }
 
 Surface Render(Renderer &r, int pixels, bool mac) {
-  // Supersample the edges, with extra breathing room for a macOS Dock tile.
   int scale = std::max(2, 1024 / pixels);
   int size = pixels * scale;
   int pad = mac ? int(size * .098f) : 0;
-  GLuint fbo, buffer;
-  glGenFramebuffers(1, &fbo);
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-  glGenRenderbuffers(1, &buffer);
-  glBindRenderbuffer(GL_RENDERBUFFER, buffer);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, size, size);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                            GL_RENDERBUFFER, buffer);
-  Require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
-          "Icon framebuffer incomplete");
-  glViewport(pad, pad, size - 2 * pad, size - 2 * pad);
-  glClearColor(0, 0, 0, 0);
-  glClear(GL_COLOR_BUFFER_BIT);
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  Require(r.BeginSceneCapture(size, size, {0, 0, 0, 0}, pad),
+          "Could not start icon capture");
   DrawIcon(r, pixels <= 48);
-  std::vector<Uint8> rgba(size * size * 4);
-  glReadPixels(0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-  glDeleteRenderbuffers(1, &buffer);
-  glDeleteFramebuffers(1, &fbo);
-  Require(glGetError() == GL_NO_ERROR, "Could not render icon");
+  std::vector<Uint8> rgba;
+  Require(r.EndSceneAndReadbackRGBA(rgba), "Could not render icon");
+
   Surface output(SDL_CreateSurface(pixels, pixels, SDL_PIXELFORMAT_RGBA32),
                  SDL_DestroySurface);
   Require(bool(output), "Could not allocate icon surface");
@@ -136,8 +117,7 @@ Surface Render(Renderer &r, int pixels, bool mac) {
 
   const float half = size * .5f - pad, radius = half * .54f;
   for (int y = 0; y < pixels; y++) {
-    auto dest =
-        static_cast<Uint8 *>(output->pixels) + (pixels - 1 - y) * output->pitch;
+    auto dest = static_cast<Uint8 *>(output->pixels) + y * output->pitch;
     for (int x = 0; x < pixels; x++, dest += 4) {
       int red = 0, green = 0, blue = 0, count = 0;
       for (int i = y * scale; i < (y + 1) * scale; i++)
@@ -167,7 +147,6 @@ Surface Render(Renderer &r, int pixels, bool mac) {
   return output;
 }
 
-// ICO has a six-byte header and one 16-byte directory entry per PNG.
 void WriteWindowsIcon(Renderer &r) {
   constexpr std::array sizes{16, 24, 32, 48, 64, 128, 256};
   std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> stream(
@@ -183,7 +162,7 @@ void WriteWindowsIcon(Renderer &r) {
                 SDL_SavePNG_IO(icon.get(), out, false),
             "Cannot write ICO image");
     const Sint64 end = SDL_TellIO(out);
-    const auto side = static_cast<Uint8>(sizes[i]); // 0 encodes 256 pixels
+    const auto side = static_cast<Uint8>(sizes[i]);
     Require(end > offset && SDL_SeekIO(out, 6 + 16 * i, SDL_IO_SEEK_SET) >= 0 &&
                 SDL_WriteU8(out, side) && SDL_WriteU8(out, side) &&
                 SDL_WriteU16LE(out, 0) && SDL_WriteU16LE(out, 1) &&
@@ -200,7 +179,6 @@ void Export(Renderer &r) {
   WriteWindowsIcon(r);
   Require(SDL_SavePNG(Render(r, 512, false).get(), "Tetris.png"),
           "Cannot write Linux icon");
-  // BMP keeps the game compatible with SDL 3.2, before native PNG loading.
   Require(SDL_SaveBMP(Render(r, 128, false).get(), "icon.bmp"),
           "Cannot write window icon");
   fs::create_directories("Tetris.iconset");
@@ -219,35 +197,29 @@ void Export(Renderer &r) {
 int main(int, char **) {
   if (!SDL_Init(SDL_INIT_VIDEO))
     return 1;
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#ifdef __APPLE__
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS,
-                      SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-#else
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-#endif
-  auto *window = SDL_CreateWindow("Icon export", 32, 32,
-                                  SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-  auto context = window ? SDL_GL_CreateContext(window) : nullptr;
+  SDL_GPUShaderFormat formats =
+      SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_SPIRV;
+  std::error_code ec;
+  if (fs::exists(Paths::Asset("shaders/dxil/sprite.vert.dxil"), ec)) {
+    formats |= SDL_GPU_SHADERFORMAT_DXIL;
+  }
+  if (fs::exists(Paths::Asset("shaders/dxbc/sprite.vert.dxbc"), ec)) {
+    formats |= SDL_GPU_SHADERFORMAT_DXBC;
+  }
+  SDL_GPUDevice *device = SDL_CreateGPUDevice(formats, false, nullptr);
   int result = 0;
   try {
-    Require(context && gladLoadGLLoader([](const char *symbol) {
-              return reinterpret_cast<void *>(SDL_GL_GetProcAddress(symbol));
-            }),
-            "Could not create an OpenGL context");
+    Require(device != nullptr, "Could not create an SDL_GPU device");
     Renderer renderer;
-    Require(renderer.Initialize(), "Renderer failed to initialize");
+    Require(renderer.Initialize(device, nullptr),
+            "Renderer failed to initialize");
     Export(renderer);
   } catch (const std::exception &e) {
     SDL_Log("%s. %s", e.what(), SDL_GetError());
     result = 1;
   }
-  if (context)
-    SDL_GL_DestroyContext(context);
-  SDL_DestroyWindow(window);
+  if (device)
+    SDL_DestroyGPUDevice(device);
   SDL_Quit();
   return result;
 }

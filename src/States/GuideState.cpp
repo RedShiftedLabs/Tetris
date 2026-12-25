@@ -142,7 +142,7 @@ void GuideState::Render(Application *app, Renderer *renderer) {
          Tint(Blue, .45f)},
         {"Safe Restart", "Mid-run Restart asks confirmation (tap R twice)",
          Paper},
-        {"Visual Toggles", "Settings -> Ghost piece / Grid lines / Player tag",
+        {"Visual Toggles", "Settings -> Bloom / Ghost / Trail / Grid / Tag",
          Paper},
         {"Unbeatable King CPU", "Versus CPU -> cycle past Ace for Boss + theme",
          Cherry},
@@ -154,8 +154,8 @@ void GuideState::Render(Application *app, Renderer *renderer) {
   for (size_t i = 0; i < rows.size(); ++i) {
     const float y = 178.f - 54.f * static_cast<float>(i);
     ui.Label(rows[i].left, at(-252, y), 14 * s, rows[i].accent, "Default",
-             220 * s, 0);
-    ui.Label(rows[i].right, at(252, y), 12.5f * s, Paper, "Default", 286 * s,
+             210 * s, 0);
+    ui.Label(rows[i].right, at(252, y), 12.5f * s, Paper, "Default", 274 * s,
              1);
     if (i + 1 < rows.size()) {
       ui.Rect(at(0, y - 27.f), glm::vec2(504, 1) * s, Alpha(Edge, 0.55f));

@@ -48,7 +48,10 @@ struct Canvas {
 
   void Rect(glm::vec2 center, glm::vec2 size, glm::vec4 color) const;
   void Panel(glm::vec2 center, glm::vec2 size, float scale,
-             glm::vec4 fill = Surface, glm::vec4 border = Edge) const;
+             glm::vec4 fill = Alpha(Surface, 0.90f),
+             glm::vec4 border = Edge) const;
+  void Pill(glm::vec2 center, glm::vec2 size, const std::string &text,
+            float scale, glm::vec4 accent, glm::vec4 textColor = Paper) const;
   void Label(const std::string &text, glm::vec2 center, float height,
              glm::vec4 color = Paper, const char *font = "Title",
              float maxWidth = 0, float alignment = 0.5f) const;
@@ -61,6 +64,7 @@ struct Canvas {
   void Logo(glm::vec2 center, float width) const;
   void Dialog(glm::vec2 screen, glm::vec2 size, float scale,
               float opacity = 1) const;
-  void Background(glm::vec2 screen, bool menu = false) const;
+  void Background(glm::vec2 screen, bool menu = false, float intensity = 0.0f,
+                  float danger = 0.0f, bool kingArena = false) const;
 };
 } // namespace Theme

@@ -45,11 +45,14 @@ void Profile::Load(const std::filesystem::path &directory) {
   Statistics t;
   std::string version;
   if (!(file >> version) ||
-      (version != "v1" && version != "v2" && version != "v3")) {
+      (version != "v1" && version != "v2" && version != "v3" &&
+       version != "v4" && version != "v5")) {
     return;
   }
-  const bool isV2Plus = (version == "v2" || version == "v3");
-  const bool isV3 = (version == "v3");
+  const bool isV2Plus = (version != "v1");
+  const bool isV3Plus = (version == "v3" || version == "v4" || version == "v5");
+  const bool isV4Plus = (version == "v4" || version == "v5");
+  const bool isV5 = (version == "v5");
   if (!(file >> s.master >> s.music >> s.effects >> s.vsync >> s.fullscreen >>
         s.reducedMotion >> s.palette >> s.delay >> s.rate)) {
     return;
@@ -57,7 +60,16 @@ void Profile::Load(const std::filesystem::path &directory) {
   if (isV2Plus && !(file >> s.sdf)) {
     return;
   }
-  if (isV3 && !(file >> s.showGhost >> s.showGrid >> s.playerName)) {
+  if (isV3Plus && !(file >> s.showGhost >> s.showGrid)) {
+    return;
+  }
+  if (isV4Plus && !(file >> s.showDropTrail)) {
+    return;
+  }
+  if (isV5 && !(file >> s.bloom)) {
+    return;
+  }
+  if (isV3Plus && !(file >> s.playerName)) {
     return;
   }
   s.playerName = HighScoreManager::SanitizeTag(s.playerName);
@@ -67,7 +79,7 @@ void Profile::Load(const std::filesystem::path &directory) {
   if (!inRange(s.master, 0, 10) || !inRange(s.music, 0, 10) ||
       !inRange(s.effects, 0, 10) || !inRange(s.palette, 0, 2) ||
       !inRange(s.delay, 0, 400) || !inRange(s.rate, 0, 150) ||
-      !inRange(s.sdf, 0, 40)) {
+      !inRange(s.sdf, 0, 40) || !inRange(s.bloom, 0, 2)) {
     return;
   }
   const size_t savedActions = isV2Plus ? ActionCount : size_t(9);
@@ -116,12 +128,13 @@ void Profile::Save() const {
   std::ofstream file(m_file);
   const auto &s = settings;
   const auto &t = stats;
-  file << "v3\n"
+  file << "v5\n"
        << s.master << ' ' << s.music << ' ' << s.effects << ' ' << s.vsync
        << ' ' << s.fullscreen << ' ' << s.reducedMotion << ' ' << s.palette
        << ' ' << s.delay << ' ' << s.rate << ' ' << s.sdf << ' '
-       << s.showGhost << ' ' << s.showGrid << ' '
-       << HighScoreManager::SanitizeTag(s.playerName) << '\n';
+       << s.showGhost << ' ' << s.showGrid << ' ' << s.showDropTrail << ' '
+       << s.bloom << ' ' << HighScoreManager::SanitizeTag(s.playerName)
+       << '\n';
   for (const auto &p : s.players) {
     for (int n : p.keys) {
       file << n << ' ';

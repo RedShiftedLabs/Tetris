@@ -38,6 +38,9 @@ public:
   const std::optional<Tetromino> &LastHardDrop(int player) const {
     return m_lastHardDrops.at(player);
   }
+  int LastDropDistance(int player) const {
+    return m_lastDropDistances.at(player);
+  }
 
 private:
   struct GarbageBatch {
@@ -59,6 +62,7 @@ private:
   std::array<PlaceResult, 2> m_lastResults{};
   std::array<int, 2> m_lastGarbageApplied{};
   std::array<std::optional<Tetromino>, 2> m_lastHardDrops{};
+  std::array<int, 2> m_lastDropDistances{};
   bool m_paused = false;
   int m_countdown = 180, m_winner = -1;
 };

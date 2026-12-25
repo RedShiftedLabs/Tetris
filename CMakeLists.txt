@@ -38,7 +38,6 @@ add_library(tetris_core STATIC
     src/UI/Button.cpp
     src/UI/Theme.cpp
     src/UI/UI.cpp
-    deps/glad/src/glad.c
 )
 target_compile_features(tetris_core PUBLIC cxx_std_20)
 set_target_properties(tetris_core PROPERTIES CXX_EXTENSIONS OFF)
@@ -51,9 +50,26 @@ set_target_properties(Tetris PROPERTIES
 target_include_directories(tetris_core PUBLIC
     src src/Core src/Audio src/Graphics src/Logic src/States src/UI
 )
-target_include_directories(tetris_core SYSTEM PUBLIC deps deps/glad/include)
+target_include_directories(tetris_core SYSTEM PUBLIC deps)
 
-# OpenGL entry points are loaded at runtime by GLAD through SDL.
+# Recompile GPU shaders automatically when shader sources change and tools exist.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+file(GLOB gpu_shader_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert"
+    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag"
+)
+if(Python3_FOUND AND gpu_shader_sources)
+    add_custom_target(tetris_shaders
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/CompileShaders.py"
+                --src "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                --out "${CMAKE_CURRENT_SOURCE_DIR}/data/shaders"
+        DEPENDS ${gpu_shader_sources} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/CompileShaders.py"
+        COMMENT "Updating compiled SDL_GPU shaders"
+        VERBATIM
+    )
+endif()
+
+# Native GPU rendering (Metal / Vulkan / D3D12) through SDL3's SDL_GPU API.
 target_link_libraries(tetris_core PUBLIC
     SDL3::SDL3 Freetype::Freetype Threads::Threads ${CMAKE_DL_LIBS}
 )
@@ -138,6 +154,12 @@ add_custom_target(tetris_data
     VERBATIM
 )
 add_dependencies(Tetris tetris_data)
+if(TARGET tetris_shaders)
+    add_dependencies(tetris_data tetris_shaders)
+    if(TARGET TetrisApp)
+        add_dependencies(TetrisApp tetris_shaders)
+    endif()
+endif()
 
 install(TARGETS Tetris RUNTIME DESTINATION bin)
 install(DIRECTORY data DESTINATION bin FILES_MATCHING REGEX "${game_asset_pattern}")
@@ -177,7 +199,7 @@ if(BUILD_TESTING)
         list(APPEND startup_tests bundle_startup)
     endif()
     set_tests_properties(${startup_tests} PROPERTIES LABELS display TIMEOUT 30
-        FAIL_REGULAR_EXPRESSION "Failed to load Audios/;Failed to load window icon")
+        FAIL_REGULAR_EXPRESSION "Failed to load Audios/;Failed to load window icon;SDL_CreateGPUShader failed;SDL_CreateGPUDevice failed")
 endif()
 
 # Optional art tooling. The normal game build uses checked-in icon files.
