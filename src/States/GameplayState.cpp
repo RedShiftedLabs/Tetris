@@ -10,6 +10,7 @@
 #include "Random.h"
 #include "RenderUtils.h"
 #include "Renderer.h"
+#include "Seasonal/WinterWorld.h"
 #include "SettingsState.h"
 #include "TetrisGame.h"
 #include <algorithm>
@@ -34,7 +35,7 @@ GameplayState::GameplayState(GameMode mode)
     : m_config{mode, 1, 40, std::nullopt, true}, m_mode(mode) {}
 
 GameplayState::GameplayState(RunConfig config)
-    : m_config(std::move(config)), m_mode(config.mode) {}
+    : m_config(config), m_mode(m_config.mode) {}
 
 GameplayState::GameplayState(ReplayData replay)
     : m_config{replay.mode, replay.startLevel, replay.targetLines, replay.seed,
@@ -98,12 +99,7 @@ void GameplayState::TextInput(const char *text) {
   if (!m_editingTag || m_currentPhase != GamePhase::GameOver) {
     return;
   }
-  for (; *text && m_tagDraft.size() < 8; ++text) {
-    const unsigned char ch = static_cast<unsigned char>(*text);
-    if (std::isalnum(ch) || ch == '_' || ch == '-') {
-      m_tagDraft.push_back(static_cast<char>(std::toupper(ch)));
-    }
-  }
+  HighScoreManager::AppendTagInput(m_tagDraft, text);
 }
 
 void GameplayState::StopTagEdit() {
@@ -227,7 +223,8 @@ void GameplayState::HandleHudInput(Application *app) {
     auto &button = m_hudButtons[i];
     if (button.IsHovered(convertedMousePos)) {
       m_selectedHudButton = static_cast<int>(i);
-      if (app->GetInputManager()->IsMouseButtonJustPressed(
+      if (!app->WinterConsumedMouse() &&
+          app->GetInputManager()->IsMouseButtonJustPressed(
               MouseButtons::LEFT)) {
         button.onClick();
         break;
@@ -242,16 +239,18 @@ void GameplayState::Update(Application *app, float deltaTime) {
     m_particleSystem->Update(deltaTime);
     UpdateFloatingTexts(deltaTime);
     if (m_tetrisGame) {
-      float targetInt =
-          std::clamp((m_tetrisGame->GetLevel() - 1) / 19.f, 0.f, 1.f);
+      float targetInt = std::clamp(
+          static_cast<float>(m_tetrisGame->GetLevel() - 1) / 19.f, 0.f, 1.f);
       if (m_tetrisGame->GetComboCount() >= 3) {
         targetInt = std::max(targetInt, 0.45f);
       }
       if (m_mode == GameMode::Ultra && m_tetrisGame->ElapsedMs() >= 90000) {
         targetInt = std::max(
             targetInt,
-            std::clamp((m_tetrisGame->ElapsedMs() - 90000) / 30000.f, 0.35f,
-                       0.95f));
+            std::clamp(
+                static_cast<float>(m_tetrisGame->ElapsedMs() - 90000) /
+                    30000.f,
+                0.35f, 0.95f));
       }
       const float targetDanger =
           m_isReplay ? 0.f : m_tetrisGame->DangerLevel();
@@ -271,18 +270,23 @@ void GameplayState::Update(Application *app, float deltaTime) {
     UpdatePlayingPhase(app, deltaTime);
     break;
   case GamePhase::Paused:
+    m_overlayAnim =
+        Theme::ReducedMotion ? 1.f : std::min(1.f, m_overlayAnim + deltaTime / 0.18f);
     UpdateButtons(m_pauseButtons, m_selectedPauseButton, deltaTime);
     break;
   case GamePhase::ConfirmRestart:
+    m_overlayAnim =
+        Theme::ReducedMotion ? 1.f : std::min(1.f, m_overlayAnim + deltaTime / 0.18f);
     UpdateButtons(m_confirmButtons, m_selectedConfirmButton, deltaTime);
     break;
   case GamePhase::GameOver:
+    m_overlayAnim =
+        Theme::ReducedMotion ? 1.f : std::min(1.f, m_overlayAnim + deltaTime / 0.18f);
     UpdateButtons(m_gameOverButtons, m_selectedGameOverButton, deltaTime);
     if (m_rewardDelay > 0) {
       m_rewardDelay -= deltaTime;
       if (m_rewardDelay <= 0)
-        app->GetAudioManager()->Play(m_unlocks.empty() ? SFX_ID::PersonalBest
-                                                       : SFX_ID::Unlock);
+        app->GetAudioManager()->Play(SFX_ID::PersonalBest);
     }
     break;
   }
@@ -308,10 +312,11 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
                   RenderUtils::CreateUIProjection(fbSize)};
   renderer->BeginFrame(gameProjection);
   ui.Background(fbSize, false, m_arenaIntensity, m_arenaDanger);
+  app->RenderWinterBackdrop(fbSize);
   m_ui->RenderBoard({*renderer, ui.fonts, gameProjection},
                     m_isReplay ? 0.f : m_tetrisGame->DangerLevel());
   if (app->profile.settings.showGrid) {
-    m_tetrisGame->GetGrid().RenderStaticGrid(Alpha(Edge, .65f));
+    m_tetrisGame->GetGrid().RenderStaticGrid(Alpha(BoardRim, .45f));
   }
   m_tetrisGame->Render(renderer, ReducedMotion,
                        app->profile.settings.showGhost,
@@ -340,21 +345,39 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   }
   if (!ReducedMotion)
     for (const auto &floating : m_floatingTexts) {
+      const float age = std::clamp(1.5f - floating.lifeTime, 0.f, 1.5f);
+      const float popT = std::min(1.f, age / 0.14f);
+      const float u = popT - 1.f;
+      const float popScale =
+          0.55f + 0.45f * (1.f + 2.6f * u * u * u + 1.6f * u * u);
+      const float fade = floating.alpha * std::min(1.f, age / 0.06f);
       const auto point =
           glm::vec2(floating.position.x, fbSize.y - floating.position.y);
-      ui.Label(floating.text, point - glm::vec2(0, 3 * s), 24 * s,
-               Alpha(Ink, floating.alpha), "Title", 330 * s);
-      ui.Label(floating.text, point, 24 * s,
-               Alpha(combo > 1 ? Pink : Lime, floating.alpha), "Title",
-               330 * s);
+      ui.Label(floating.text, point - glm::vec2(0, 3 * s),
+               24 * s * popScale, Alpha(BoardWell, fade), "Title", 336 * s);
+      ui.Label(floating.text, point, 24 * s * popScale,
+               Alpha(combo > 1 ? Pink : Lime, fade), "Title", 336 * s);
     }
+
+  app->RenderWinterForeground(ui);
 
   switch (m_currentPhase) {
   case GamePhase::GetReady: {
     int count = ReadyCount(m_getReadyTimer);
     const glm::vec4 colors[]{Lime, Pink, Tint(Blue, .42f), Tint(Cherry, .24f)};
     const float beat =
-        count ? m_getReadyTimer - .5f - (count - 1) : 2 * m_getReadyTimer;
+        count ? m_getReadyTimer - .5f - static_cast<float>(count - 1)
+              : 2 * m_getReadyTimer;
+    if (!ReducedMotion && beat > 0.02f) {
+      const float expand = 1.f - beat;
+      const float ringDim = (58.f + 86.f * expand) * s;
+      renderer->DrawRoundedPanel(glm::round(center - glm::vec2(ringDim * 0.5f)),
+                                 glm::round(glm::vec2(ringDim)), glm::vec4(0.f),
+                                 ringDim * 0.5f,
+                                 std::max(1.5f, 3.5f * beat * s),
+                                 Alpha(colors[count], 0.72f * beat),
+                                 ui.projection);
+    }
     const float height =
         (78 + (ReducedMotion ? 0 : 26 * std::pow(beat, 5.f))) * s;
     const auto text = count > 0 ? std::to_string(count) : "GO!";
@@ -397,6 +420,9 @@ void GameplayState::HandleHardDropVisual(const Tetromino &preDrop,
   const Tetromino &landed = m_tetrisGame->LastLockedPiece();
   const int dropDist = std::max(0, landed.GetY() - preDrop.GetY());
   m_particleSystem->EmitHardDropBurst(m_tetrisGame->GetCell(), landed, dropDist);
+  if (m_app->IsWinterActive()) {
+    m_particleSystem->EmitWinterLockBurst(m_tetrisGame->GetCell(), landed);
+  }
   m_screenShakeTimer = std::max(m_screenShakeTimer, 0.14f);
 }
 
@@ -439,6 +465,25 @@ void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
     }
     m_particleSystem->EmitLineClearBurst(
         m_tetrisGame->GetCell(), result, m_tetrisGame->GetComboCount());
+    if (m_app->IsWinterActive()) {
+      m_particleSystem->EmitIceLineShatter(
+          m_tetrisGame->GetCell(), result, m_tetrisGame->GetComboCount());
+      if (result.linesCleared >= 4 || result.perfect) {
+        const auto &c = m_tetrisGame->GetCell();
+        const float cs = c.GetSize();
+        const glm::vec2 off = c.GetGridOffsets();
+        m_particleSystem->EmitWinterFirework(
+            {off.x + Grid::WIDTH * cs * 0.5f,
+             off.y + Grid::VISIBLE_HEIGHT * cs * 0.42f},
+            cs / 30.0f);
+        m_app->GetAudioManager()->TriggerDuck(0.38f, 0.35f);
+      }
+      m_app->GetAudioManager()->Play(SFX_ID::IceCrack);
+      m_crystalClearedThisRun = true;
+    }
+  } else if (result.linesCleared > 0 && m_app->IsWinterActive()) {
+    m_crystalClearedThisRun = true;
+    m_app->GetAudioManager()->Play(SFX_ID::IceCrack);
   }
 
   if (!Theme::ReducedMotion && result.linesCleared > 0) {
@@ -448,9 +493,11 @@ void GameplayState::TriggerTetrisEffect(const PlaceResult &result) {
 
     float avgLineY = 0.0f;
     for (int lineIndex : result.clearedLineIndices) {
-      avgLineY += gridOffset.y + ((lineIndex - Grid::BUFFER_ZONE) * cellSize);
+      avgLineY +=
+          gridOffset.y +
+          (static_cast<float>(lineIndex - Grid::BUFFER_ZONE) * cellSize);
     }
-    avgLineY /= result.clearedLineIndices.size();
+    avgLineY /= static_cast<float>(result.clearedLineIndices.size());
 
     FloatingText ft;
     ft.position = {gridOffset.x + ((Grid::WIDTH * cellSize) / 2.0f), avgLineY};
@@ -519,6 +566,7 @@ void GameplayState::PrepareRun() {
   m_saved = false;
   m_sinceSave = 0;
   m_personalBest = false;
+  m_crystalClearedThisRun = false;
   StopTagEdit();
   m_tagDraft.clear();
   m_rewardDelay = 0;
@@ -532,8 +580,8 @@ void GameplayState::PrepareRun() {
   m_screenShakeTimer = m_screenShakeIntensity = 0;
   m_lastComboCount = 0;
   m_comboDisplayScale = 1;
-  m_arenaIntensity =
-      std::clamp((m_tetrisGame->GetLevel() - 1) / 19.f, 0.f, 1.f);
+  m_arenaIntensity = std::clamp(
+      static_cast<float>(m_tetrisGame->GetLevel() - 1) / 19.f, 0.f, 1.f);
   m_arenaDanger = 0.0f;
   m_selectedGameOverButton = 0;
   m_selectedHudButton = -1;
@@ -550,8 +598,15 @@ void GameplayState::PrepareRun() {
     m_replayReader.Reset(m_replay);
     m_currentPhase = GamePhase::Playing;
     m_getReadyTimer = 0.0f;
-    m_app->GetAudioManager()->StartRun(0, AudioManager::TrackForMode(m_mode));
+    m_app->GetAudioManager()->StartRun(
+        0, AudioManager::TrackForMode(m_mode, m_app->IsWinterActive(),
+                                      m_app->profile.settings.musicMode));
   } else {
+    m_app->ResetLiveAchievements();
+    if (m_resumed && m_tetrisGame) {
+      m_app->CheckLiveAchievements(*m_tetrisGame, {}, true);
+    }
+    m_startAchievements = m_app->profile.stats.Unlocked();
     if (m_recordReplay) {
       const auto &cfg = m_app->profile.settings;
       m_recorder.Begin(*m_tetrisGame, cfg.delay, cfg.rate, cfg.sdf,
@@ -572,12 +627,14 @@ void GameplayState::PrepareRun() {
     }
     m_currentPhase = GamePhase::GetReady;
     m_getReadyTimer = 3.5f;
-    m_app->GetAudioManager()->StartRun(ReadyCount(m_getReadyTimer),
-                                       AudioManager::TrackForMode(m_mode));
+    m_app->GetAudioManager()->StartRun(
+        ReadyCount(m_getReadyTimer),
+        AudioManager::TrackForMode(m_mode, m_app->IsWinterActive(),
+                                   m_app->profile.settings.musicMode));
   }
 
   auto dims = m_app->GetFramebufferDimensions();
-  OnResize(dims.x, dims.y);
+  OnResize(static_cast<int>(dims.x), static_cast<int>(dims.y));
 }
 
 void GameplayState::PauseGame() {
@@ -587,6 +644,7 @@ void GameplayState::PauseGame() {
     Checkpoint();
     m_beforePause = m_currentPhase;
     m_currentPhase = GamePhase::Paused;
+    m_overlayAnim = Theme::ReducedMotion ? 1.f : 0.f;
     m_selectedHudButton = -1;
     m_selectedPauseButton = 0;
     SetupPauseUI();
@@ -599,6 +657,7 @@ void GameplayState::OpenRestartPrompt() {
   Checkpoint();
   m_beforePause = m_currentPhase;
   m_currentPhase = GamePhase::ConfirmRestart;
+  m_overlayAnim = Theme::ReducedMotion ? 1.f : 0.f;
   m_selectedHudButton = -1;
   m_selectedConfirmButton = 0;
   SetupConfirmUI();
@@ -654,10 +713,16 @@ void GameplayState::SetupPauseUI() {
       ICON_FA_HOME);
 }
 
-void GameplayState::RenderPauseOverlay(const Theme::Canvas &ui) {
+void GameplayState::RenderPauseOverlay(const Theme::Canvas &baseUi) {
   const auto screen = m_app->GetFramebufferDimensions();
+  const float inv = 1.f - m_overlayAnim;
+  const float ease = Theme::ReducedMotion ? 1.f : (1.f - inv * inv * inv);
+  baseUi.Rect(screen * .5f, screen, Theme::Alpha(Theme::Ink, .84f * ease));
+  const Theme::Canvas ui{
+      baseUi.renderer, baseUi.fonts,
+      Theme::ModalPopProjection(baseUi.projection, screen * .5f, m_overlayAnim)};
   float s = Theme::Fit(screen, 464, 620);
-  ui.Dialog(screen, glm::vec2(396, 512) * s, s);
+  ui.Dialog(screen, glm::vec2(396, 512) * s, s, 1.f, false);
   ui.Icon(ICON_FA_PAUSE, screen * .5f + glm::vec2(-104, 192) * s, 32 * s,
           Theme::Pink);
   ui.Label(m_isReplay ? "Replay paused" : "Paused",
@@ -686,10 +751,16 @@ void GameplayState::SetupConfirmUI() {
       [this] { ResetGame(); }, Theme::Cherry, ICON_FA_REDO);
 }
 
-void GameplayState::RenderConfirmOverlay(const Theme::Canvas &ui) {
+void GameplayState::RenderConfirmOverlay(const Theme::Canvas &baseUi) {
   const auto screen = m_app->GetFramebufferDimensions();
+  const float inv = 1.f - m_overlayAnim;
+  const float ease = Theme::ReducedMotion ? 1.f : (1.f - inv * inv * inv);
+  baseUi.Rect(screen * .5f, screen, Theme::Alpha(Theme::Ink, .84f * ease));
+  const Theme::Canvas ui{
+      baseUi.renderer, baseUi.fonts,
+      Theme::ModalPopProjection(baseUi.projection, screen * .5f, m_overlayAnim)};
   float s = Theme::Fit(screen, 480, 560);
-  ui.Dialog(screen, glm::vec2(420, 240) * s, s);
+  ui.Dialog(screen, glm::vec2(420, 240) * s, s, 1.f, false);
   ui.Label("Restart run?", screen * .5f + glm::vec2(0, 62 * s), 28 * s,
            Theme::Paper);
   ui.Label("Progress in this run will be replaced (tap R twice)",
@@ -721,15 +792,15 @@ void GameplayState::SetupHudUI() {
 
 namespace {
 struct ResultsLayout {
-  float scale;
-  float height;
-  float tagY;
-  float boxTop;
-  float row2Y;
-  float unlockY;
-  float headerY;
-  float buttonY;
-  glm::vec2 center;
+  float scale = 1.f;
+  float height = 0.f;
+  float tagY = 0.f;
+  float boxTop = 0.f;
+  float row2Y = 0.f;
+  float unlockY = 0.f;
+  float headerY = 0.f;
+  float buttonY = 0.f;
+  glm::vec2 center{};
   ResultsLayout(Application *app, size_t count, size_t unlocks, bool showTag) {
     const auto screen = app->GetFramebufferDimensions();
     const size_t shown = std::min<size_t>(count, 10);
@@ -738,16 +809,18 @@ struct ResultsLayout {
     boxTop = showTag ? 204.f : 162.f;
     row2Y = boxTop + 64.f;
     unlockY = row2Y + 56.f;
-    headerY = unlockY + (unlocks ? (34.f + unlocks * 22.f) : 0.f);
+    headerY =
+        unlockY + (unlocks ? (34.f + static_cast<float>(unlocks) * 22.f) : 0.f);
     const float listBottom =
-        shown > 0 ? (headerY + 32.f + (shown - 1) * 27.f + 14.f)
+        shown > 0 ? (headerY + 32.f + static_cast<float>(shown - 1) * 27.f +
+                     14.f)
                   : (headerY + 18.f);
     buttonY = listBottom + 46.f;
     height = buttonY + 52.f;
     scale = Theme::Fit(screen, 534, std::max(740.f, height + 54.f));
     center = screen * .5f;
   }
-  glm::vec2 At(float x, float fromTop) const {
+  [[nodiscard]] glm::vec2 At(float x, float fromTop) const {
     return center + glm::vec2(x, height * .5f - fromTop) * scale;
   }
 };
@@ -755,8 +828,9 @@ struct ResultsLayout {
 
 void GameplayState::SetupGameOverUI() {
   const bool showTag = m_isNewHighScore && !m_isReplay;
-  const ResultsLayout layout(m_app, Scores()->GetScores().size(),
-                             m_unlocks.size(), showTag);
+  const ResultsLayout layout(
+      m_app, Scores()->GetScores().size(),
+      m_unlocks.size() > 4 ? 5 : m_unlocks.size(), showTag);
   const float s = layout.scale;
   m_gameOverButtons.clear();
   const float y = layout.buttonY;
@@ -765,11 +839,11 @@ void GameplayState::SetupGameOverUI() {
   if (showTag) {
     const std::string tagBtn =
         m_editingTag
-            ? ("Tag: " + (m_tagDraft.empty() ? "_" : m_tagDraft + "_") +
+            ? ("Name: " + (m_tagDraft.empty() ? "_" : m_tagDraft + "_") +
                "  [Enter]")
-            : ("Initials: " + m_app->profile.settings.playerName + "  (Edit)");
+            : ("Name: " + m_app->profile.settings.playerName + "  (Edit)");
     m_gameOverButtons.emplace_back(
-        tagBtn.c_str(), layout.At(0, layout.tagY), glm::vec2(300, 34) * s,
+        tagBtn.c_str(), layout.At(0, layout.tagY), glm::vec2(360, 34) * s,
         [this] {
           if (m_editingTag) {
             CommitTagEdit();
@@ -811,14 +885,21 @@ void GameplayState::SetupGameOverUI() {
   }
 }
 
-void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
+void GameplayState::RenderGameOver(const Theme::Canvas &baseUi) {
   using namespace Theme;
+  const auto screen = m_app->GetFramebufferDimensions();
+  const float inv = 1.f - m_overlayAnim;
+  const float ease = ReducedMotion ? 1.f : (1.f - inv * inv * inv);
+  baseUi.Rect(screen * .5f, screen, Alpha(Ink, .84f * ease));
+  const Canvas ui{
+      baseUi.renderer, baseUi.fonts,
+      ModalPopProjection(baseUi.projection, screen * .5f, m_overlayAnim)};
   const bool showTag = m_isNewHighScore && !m_isReplay;
-  const ResultsLayout layout(m_app, Scores()->GetScores().size(),
-                             m_unlocks.size(), showTag);
+  const ResultsLayout layout(
+      m_app, Scores()->GetScores().size(),
+      m_unlocks.size() > 4 ? 5 : m_unlocks.size(), showTag);
   const float s = layout.scale;
-  ui.Dialog(m_app->GetFramebufferDimensions(),
-            glm::vec2(480, layout.height) * s, s);
+  ui.Dialog(screen, glm::vec2(480, layout.height) * s, s, 1.f, false);
   bool sprint = m_mode == GameMode::Sprint;
   bool complete = m_tetrisGame->Completed();
   const std::string heading =
@@ -848,7 +929,7 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
       FormatTime(game.ElapsedMs())};
   ui.Panel(layout.At(0, boxTop), glm::vec2(426, 56) * s, s, Raised, Edge);
   for (int i = 0; i < 4; i++) {
-    float x = -159 + 106 * i;
+    auto x = static_cast<float>(-159 + 106 * i);
     ui.Label(captions1[i], layout.At(x, boxTop - 13), 10.5f * s, Muted,
              "Default", 92 * s);
     ui.Label(values1[i], layout.At(x, boxTop + 12), 13.5f * s, Paper, "Default",
@@ -873,7 +954,7 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
   const float row2Y = layout.row2Y;
   ui.Panel(layout.At(0, row2Y), glm::vec2(426, 56) * s, s, Raised, Edge);
   for (int i = 0; i < 4; i++) {
-    float x = -159 + 106 * i;
+    auto x = static_cast<float>(-159 + 106 * i);
     ui.Label(captions2[i], layout.At(x, row2Y - 13), 10.5f * s, Muted,
              "Default", 92 * s);
     ui.Label(values2[i], layout.At(x, row2Y + 12), 12.5f * s,
@@ -887,9 +968,17 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
     float uy = layout.unlockY;
     ui.Icon(ICON_FA_STAR, layout.At(-186, uy), 17 * s, Lime);
     ui.Label("Unlocked", layout.At(-160, uy), 14 * s, Lime, "Title", 0, 0);
-    for (auto goal : m_unlocks) {
+    const size_t inlineLimit = m_unlocks.size() > 4 ? 4 : m_unlocks.size();
+    for (size_t i = 0; i < inlineLimit; ++i) {
       uy += 22;
-      ui.Label(goal, layout.At(-160, uy), 12 * s, Paper, "Default", 340 * s, 0);
+      ui.Label(m_unlocks[i], layout.At(-160, uy), 12 * s, Paper, "Default",
+               340 * s, 0);
+    }
+    if (m_unlocks.size() > 4) {
+      uy += 22;
+      ui.Label("+ " + std::to_string(m_unlocks.size() - 4) +
+                   " more in Achievements",
+               layout.At(-160, uy), 11.5f * s, Muted, "Default", 340 * s, 0);
     }
   }
   const float header = layout.headerY;
@@ -903,18 +992,18 @@ void GameplayState::RenderGameOver(const Theme::Canvas &ui) {
     bool current = !m_isReplay && m_isNewHighScore &&
                    int(i + 1) == m_highScorePosition;
     glm::vec4 color = current ? Lime : Paper;
-    float y = header + 32 + i * 27;
+    float y = header + 32 + static_cast<float>(i) * 27;
     if (current)
       ui.Rect(layout.At(0, y), glm::vec2(414, 25) * s, Alpha(Lime, .09f));
     ui.Label(PaddedNumber(int(i + 1), 2), layout.At(-192, y), 12.5f * s,
              current ? Lime : Muted, "Default", 0, 0);
     ui.Label(sprint ? FormatTime(scores[i].score)
                     : PaddedNumber(scores[i].score, 6),
-             layout.At(-130, y), 12.5f * s, color, "Default", 125 * s, 0);
+             layout.At(-130, y), 12.5f * s, color, "Default", 115 * s, 0);
     ui.Label(scores[i].name, layout.At(38, y), 12.5f * s,
-             current ? Lime : Pink, "Title", 94 * s);
+             current ? Lime : Pink, "Title", 108 * s);
     ui.Label(scores[i].date, layout.At(192, y), 11.5f * s,
-             current ? Lime : Muted, "Default", 120 * s, 1);
+             current ? Lime : Muted, "Default", 110 * s, 1);
   }
   DrawButtons(ui, m_gameOverButtons, m_selectedGameOverButton);
 }
@@ -946,6 +1035,7 @@ void GameplayState::UpdateGetReadyPhase(Application *app, float deltaTime) {
 
 void GameplayState::FinishRun(Application *app) {
   m_currentPhase = GamePhase::GameOver;
+  m_overlayAnim = Theme::ReducedMotion ? 1.f : 0.f;
   app->GetAudioManager()->StopMusic();
   app->GetAudioManager()->Play(m_tetrisGame->Completed() ? SFX_ID::Victory
                                                          : SFX_ID::GameOver);
@@ -958,12 +1048,16 @@ void GameplayState::FinishRun(Application *app) {
   if (!m_app->runs.Remove(m_mode))
     SDL_Log("Could not remove completed %s save", ModeName(m_mode));
 
-  const auto before = app->profile.stats.Unlocked();
-  app->profile.Finish(game);
+  AchievementContext finCtx{};
+  finCtx.finished = true;
+  finCtx.crystalLineCleared = m_crystalClearedThisRun;
+  app->CheckLiveAchievements(game, finCtx);
+  app->PopulateSeasonalAchievementCtx(finCtx);
+  app->profile.Finish(game, false, &finCtx);
   const auto after = app->profile.stats.Unlocked();
   for (size_t i = 0; i < after.size(); i++)
-    if (after[i] && !before[i])
-      m_unlocks.push_back(AchievementGoals[i]);
+    if (after[i] && !m_startAchievements[i])
+      m_unlocks.push_back(kAchievementDefs[i].title);
 
   const auto savesDir = Paths::HighScores().parent_path();
   if (m_recordReplay) {
@@ -982,8 +1076,22 @@ void GameplayState::FinishRun(Application *app) {
         ReplayData::BestPath(savesDir, m_mode, game.GoalLines()));
   }
 
-  if (m_personalBest || !m_unlocks.empty())
+  if (m_personalBest) {
     m_rewardDelay = 1.05f;
+    if (app->IsWinterActive()) {
+      app->GetAudioManager()->Play(SFX_ID::WinterFanfare);
+      app->GetAudioManager()->TriggerDuck(0.45f, 0.50f);
+      if (!Theme::ReducedMotion && m_particleSystem && m_tetrisGame) {
+        const auto &c = m_tetrisGame->GetCell();
+        const float cs = c.GetSize();
+        const glm::vec2 off = c.GetGridOffsets();
+        m_particleSystem->EmitWinterFirework(
+            {off.x + Grid::WIDTH * cs * 0.5f,
+             off.y + Grid::VISIBLE_HEIGHT * cs * 0.38f},
+            cs / 26.0f);
+      }
+    }
+  }
   SetupGameOverUI();
 }
 
@@ -1054,6 +1162,9 @@ void GameplayState::UpdatePlayingPhase(Application *app, float deltaTime) {
         HandleHardDropVisual(preDrop, applyRes);
       TriggerTetrisEffect(applyRes);
       TriggerTetrisEffect(game.Update(FixedStep));
+      AchievementContext liveCtx{};
+      liveCtx.crystalLineCleared = m_crystalClearedThisRun;
+      app->CheckLiveAchievements(game, liveCtx);
 
       if (m_pbGhostGame && !m_pbGhostGame->IsGameOver()) {
         Controls gc;
@@ -1082,10 +1193,13 @@ void GameplayState::UpdatePlayingPhase(Application *app, float deltaTime) {
   }
   float musicPitch = 1.f;
   if (m_mode == GameMode::Marathon || m_mode == GameMode::Daily) {
-    musicPitch += std::clamp((game.GetLevel() - 4) * 0.01f, 0.f, 0.06f);
-  } else if (m_mode == GameMode::Ultra && game.ElapsedMs() >= 100000) {
     musicPitch +=
-        0.05f * std::clamp((game.ElapsedMs() - 100000) / 20000.f, 0.f, 1.f);
+        std::clamp(static_cast<float>(game.GetLevel() - 4) * 0.01f, 0.f, 0.06f);
+  } else if (m_mode == GameMode::Ultra && game.ElapsedMs() >= 100000) {
+    musicPitch += 0.05f * std::clamp(
+                              static_cast<float>(game.ElapsedMs() - 100000) /
+                                  20000.f,
+                              0.f, 1.f);
   }
   if (danger >= 0.5f) {
     musicPitch += 0.06f * danger;
@@ -1104,8 +1218,28 @@ void GameplayState::CheckAndHandleHighScore(int finalScore) {
                    : m_mode == GameMode::Sprint
                        ? finalScore < entries.front().score
                        : finalScore > entries.front().score;
-  scores->AddScore(finalScore, m_app->profile.settings.playerName);
+  scores->AddScore(finalScore, m_app->profile.settings.playerName,
+                   m_tetrisGame->GetLinesCleared(), m_tetrisGame->GetLevel(),
+                   m_tetrisGame->ElapsedMs());
   m_isNewHighScore = true;
   m_highScorePosition = scores->GetScorePosition(finalScore);
   scores->Save();
+}
+
+void GameplayState::GatherWinterObstacles(Seasonal::WinterWorld &world) const {
+  if (!m_app) {
+    return;
+  }
+  if (m_ui) {
+    m_ui->GatherWinterObstacles(world, m_pbGhostGame != nullptr);
+  }
+  uint32_t id = 20;
+  for (const auto &b : m_hudButtons) {
+    world.RegisterObstacle({b.center, b.size, true, true, false, id++});
+  }
+  if (m_ui) {
+    const float halfW = 415.0f * m_ui->Scale();
+    world.ConfigureSceneDecor(Seasonal::DecorSceneKind::Gameplay,
+                              m_app->GetFramebufferDimensions(), halfW);
+  }
 }

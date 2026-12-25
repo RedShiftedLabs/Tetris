@@ -13,7 +13,7 @@ Grid::~Grid() {
 }
 
 Grid::Grid(Grid &&other) noexcept
-    : m_grid(std::move(other.m_grid)), m_renderer(other.m_renderer),
+    : m_grid(other.m_grid), m_renderer(other.m_renderer),
       m_staticGridId(other.m_staticGridId),
       m_hasStaticGrid(other.m_hasStaticGrid) {
   other.m_hasStaticGrid = false;
@@ -26,7 +26,7 @@ Grid &Grid::operator=(Grid &&other) noexcept {
       m_renderer->DestroyStaticGrid(m_staticGridId);
     }
 
-    m_grid = std::move(other.m_grid);
+    m_grid = other.m_grid;
     m_renderer = other.m_renderer;
     m_staticGridId = other.m_staticGridId;
     m_hasStaticGrid = other.m_hasStaticGrid;
@@ -48,7 +48,7 @@ bool Grid::isEmpty(int x, int y) const {
 
 PlaceResult Grid::clearCompleteLines() {
   PlaceResult result;
-  std::array<std::array<int, WIDTH>, ACTUAL_HEIGHT> newGrid;
+  std::array<std::array<int, WIDTH>, ACTUAL_HEIGHT> newGrid{};
   for (auto &row : newGrid) {
     row.fill(CELL_EMPTY);
   }

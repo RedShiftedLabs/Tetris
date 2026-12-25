@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Achievements.h"
 #include "Controls.h"
 #include "GamePhase.h"
 #include "GameState.h"
@@ -27,6 +28,15 @@ public:
   void Update(Application *app, float deltaTime) override;
   void Render(Application *app, Renderer *renderer) override;
   void OnResize(int newWidth, int newHeight) override;
+  [[nodiscard]] WinterScreenPolicy WinterPolicy() const override {
+    const bool modal = (m_currentPhase == GamePhase::Paused ||
+                        m_currentPhase == GamePhase::ConfirmRestart ||
+                        m_currentPhase == GamePhase::GameOver);
+    const bool play = (m_currentPhase == GamePhase::Playing ||
+                       m_currentPhase == GamePhase::GetReady);
+    return {!modal, false, play};
+  }
+  void GatherWinterObstacles(Seasonal::WinterWorld &) const override;
 
 private:
   std::shared_ptr<TetrisGame> m_tetrisGame;
@@ -67,29 +77,32 @@ private:
   PlayerInput m_player;
   Controls m_controls;
   float m_simTime = 0.0f;
-  HighScoreManager *Scores() const;
+  [[nodiscard]] HighScoreManager *Scores() const;
   float m_screenShakeTimer = 0.0f;
   float m_screenShakeIntensity = 0.0f;
 
   struct FloatingText {
-    glm::vec2 position;
+    glm::vec2 position{};
     std::string text;
-    float lifeTime;
-    float alpha;
+    float lifeTime = 0.0f;
+    float alpha = 1.0f;
   };
   std::vector<FloatingText> m_floatingTexts;
 
   float m_comboDisplayScale = 1.0f;
   int m_lastComboCount = 0;
+  float m_overlayAnim = 1.0f;
   float m_arenaIntensity = 0.0f;
   float m_arenaDanger = 0.0f;
 
   // High Score State & Tag Editing
   bool m_isNewHighScore = false;
   bool m_personalBest = false;
+  bool m_crystalClearedThisRun = false;
   bool m_editingTag = false;
   std::string m_tagDraft;
   float m_rewardDelay = 0;
+  std::array<bool, kAchievementCount> m_startAchievements{};
   std::vector<const char *> m_unlocks;
   bool m_saved = false;
   float m_sinceSave = 0;

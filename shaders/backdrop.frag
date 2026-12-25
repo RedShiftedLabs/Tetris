@@ -9,7 +9,7 @@ layout(set = 2, binding = 0) uniform sampler2D starTable;
 layout(std140, set = 3, binding = 0) uniform BackdropParams {
     vec4 blue;
     vec4 violet;
-    vec4 viewTime;   // x = width, y = height, z = time
+    vec4 viewTime;   // x = width, y = height, z = time, w = lightBlend (0=dark..1=frostLight)
     vec4 modeParams; // x = menu (0/1), y = intensity, z = danger, w = kingArena (0/1)
 } u;
 
@@ -34,6 +34,7 @@ float lightFalloff(vec2 d) {
 void main() {
     vec2 size = u.viewTime.xy;
     float time = u.viewTime.z;
+    float lightBlend = clamp(u.viewTime.w, 0.0, 1.0);
     bool menu = u.modeParams.x > 0.5;
     float intensity = u.modeParams.y;
     float danger = u.modeParams.z;
@@ -44,7 +45,11 @@ void main() {
     float unit = max(0.7, min(size.x, size.y) / 800.0);
     float wing = smoothstep(0.08, 0.48, abs(uv.x - 0.5));
 
-    vec3 sky = kingArena ? vec3(0.042, 0.018, 0.052) : vec3(0.028, 0.024, 0.074);
+    vec3 darkSky = kingArena ? vec3(0.042, 0.018, 0.052) : vec3(0.028, 0.024, 0.074);
+    vec3 lightSky = kingArena
+                  ? mix(vec3(0.84, 0.87, 0.96), vec3(0.96, 0.88, 0.82), 0.35)
+                  : mix(vec3(0.80, 0.88, 0.98), vec3(0.93, 0.96, 1.00), clamp(uv.y, 0.0, 1.0));
+    vec3 sky = mix(darkSky, lightSky, lightBlend);
     vec3 accentA = u.blue.rgb;
     vec3 accentB = u.violet.rgb;
     if (!menu) {
@@ -60,15 +65,17 @@ void main() {
 
     vec3 aura = accentA * lightFalloff((uv - vec2(0.35, 0.65)) * vec2(2.8, 2.5))
               + accentB * lightFalloff((uv - vec2(0.75, 0.56)) * vec2(3.0, 2.7));
-    sky += aura * (menu ? 0.16 : (0.075 + 0.045 * intensity));
+    float auraSign = mix(1.0, -0.35, lightBlend);
+    sky += aura * (menu ? 0.16 : (0.075 + 0.045 * intensity)) * auraSign;
 
     if (!menu) {
         float waveA = sin(uv.x * 5.2 + time * 0.32 + cos(uv.y * 3.1 - time * 0.18));
         float waveB = cos(uv.x * 7.8 - time * 0.24 + sin(uv.y * 4.4 + time * 0.14));
         float aurora = smoothstep(0.0, 1.0, 0.5 + 0.3 * waveA + 0.2 * waveB)
                      * smoothstep(0.24, 0.92, uv.y) * wing;
-        sky += mix(accentA, accentB, 0.5 + 0.5 * waveA)
-             * aurora * (kingArena ? 0.095 : 0.065);
+        vec3 auroraTint = mix(mix(accentA, accentB, 0.5 + 0.5 * waveA),
+                              vec3(0.45, 0.72, 0.98), lightBlend * 0.5);
+        sky += auroraTint * aurora * (kingArena ? 0.095 : 0.065) * mix(1.0, 0.55, lightBlend);
 
         const float horizonY = 0.36;
         if (uv.y < horizonY) {
@@ -86,12 +93,15 @@ void main() {
             float distFade = smoothstep(0.0, 0.16, dy) * smoothstep(22.0, 1.4, z);
             vec3 floorHue = mix(accentA, accentB,
                                 clamp(z * 0.08 + danger * 0.5, 0.0, 1.0));
-            sky += floorHue * gridMask * distFade * (kingArena ? 0.16 : 0.11);
+            sky = mix(sky + floorHue * gridMask * distFade * (kingArena ? 0.16 : 0.11),
+                      mix(sky, vec3(0.54, 0.68, 0.88), gridMask * distFade * 0.22),
+                      lightBlend);
             sky += mix(accentA, accentB, 0.35) * exp(-dy * 15.0)
-                 * (kingArena ? 0.12 : 0.075);
+                 * (kingArena ? 0.12 : 0.075) * mix(1.0, 0.45, lightBlend);
         } else {
             sky += mix(accentA, accentB, 0.5)
-                 * exp(-(uv.y - horizonY) * 14.0) * (kingArena ? 0.10 : 0.055);
+                 * exp(-(uv.y - horizonY) * 14.0) * (kingArena ? 0.10 : 0.055)
+                 * mix(1.0, 0.45, lightBlend);
         }
 
         if (danger > 0.05) {
@@ -122,9 +132,11 @@ void main() {
         vec3 tint = kingArena
                   ? mix(vec3(1.0, 0.80, 0.28), vec3(1.0, 0.32, 0.45), star.w)
                   : mix(vec3(0.51, 0.59, 1.0), vec3(1.0, 0.63, 0.97), star.w);
+        tint = mix(tint, vec3(0.92, 0.97, 1.0), lightBlend * 0.75);
         float pulse = 0.3 + 0.25 * sin(star.x * 100.0 + time * 1.5);
         sky += tint * min(1.0, shine) * (pulse + (sparkle ? 0.5 : 0.0))
-                    * (menu ? 1.0 : (kingArena ? 0.58 : 0.42));
+                    * (menu ? 1.0 : (kingArena ? 0.58 : 0.42))
+                    * mix(1.0, 0.35, lightBlend);
     }
 
     if (!menu && kingArena && time > 0.0) {
@@ -147,7 +159,10 @@ void main() {
                           min(block - mod(pixel.x, block), block - mod(pixel.y, block)));
         if (cell.y < skyline && inset > 1.0) {
             vec3 hue = mix(u.blue.rgb, u.violet.rgb, hash(cell + 13.0));
-            sky += hue * (0.10 + 0.16 * hash(cell)) * (1.0 - smoothstep(0.0, 8.0, cell.y));
+            vec3 blockAdd = hue * (0.10 + 0.16 * hash(cell)) * (1.0 - smoothstep(0.0, 8.0, cell.y));
+            sky = mix(sky + blockAdd,
+                      mix(sky, hue * 0.72 + vec3(0.45), 0.16 * (1.0 - smoothstep(0.0, 8.0, cell.y))),
+                      lightBlend);
         }
     }
     color = vec4(sky, 1.0);

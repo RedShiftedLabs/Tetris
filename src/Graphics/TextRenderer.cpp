@@ -117,7 +117,7 @@ bool TextRenderer::BuildAtlasAtScale(FT_Library ft, int width, int maxHeight,
         auto &ch = style.characters[c];
         ch.Size = {w, h};
         ch.Bearing = {glyph->bitmap_left, glyph->bitmap_top};
-        ch.Advance = glyph->advance.x / 64.f;
+        ch.Advance = static_cast<float>(glyph->advance.x) / 64.f;
         ch.AtlasCoords = glm::vec4(x, y, w, h);
         x += w + 2 * padding;
       }
@@ -214,10 +214,11 @@ void TextRenderer::RenderText(const std::string &fontFamilyName,
     }
 
     const Character &ch = charIt->second;
-    const float xpos = currentX + (ch.Bearing.x * scale);
-    const float ypos = y - ((ch.Size.y - ch.Bearing.y) * scale);
-    const float w = ch.Size.x * scale;
-    const float h = ch.Size.y * scale;
+    const float xpos = currentX + (static_cast<float>(ch.Bearing.x) * scale);
+    const float ypos =
+        y - (static_cast<float>(ch.Size.y - ch.Bearing.y) * scale);
+    const float w = static_cast<float>(ch.Size.x) * scale;
+    const float h = static_cast<float>(ch.Size.y) * scale;
 
     const float u0 = ch.AtlasCoords.x;
     const float v0 = ch.AtlasCoords.y;
@@ -257,7 +258,8 @@ void TextRenderer::RenderCenteredIcon(const glm::mat4 &projection,
   }
 
   const auto &ch = glyph->second;
-  float scale = size / std::max({1, ch.Size.x, ch.Size.y});
+  float scale =
+      size / static_cast<float>(std::max({1, ch.Size.x, ch.Size.y}));
   const auto offset =
       glm::vec2(ch.Bearing) + glm::vec2(.5f, -.5f) * glm::vec2(ch.Size);
   const auto origin = glm::round(center - scale * offset);

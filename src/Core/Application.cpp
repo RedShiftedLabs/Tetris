@@ -1,19 +1,26 @@
 // Application.cpp
 #include "Application.h"
+#include "BinarySave.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
 #include "HighScoreManager.h"
 #include "Icons.h"
 #include "MainMenuState.h"
 #include "Paths.h"
+#include "Random.h"
 #include "RenderUtils.h"
 #include "Renderer.h"
+#include "Replay.h"
+#include "Seasonal/SeasonalAudio.h"
+#include "Seasonal/WinterPixelArt.h"
+#include "Seasonal/WinterWorld.h"
 #include "TetrisCell.h"
 #include "TetrisGame.h"
 #include "TextRenderer.h"
 #include "UI/Button.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <numeric>
 #include <stdexcept>
@@ -95,8 +102,15 @@ bool Application::Initialize() {
 
     const auto saves = Paths::HighScores().parent_path();
     profile.Load(saves);
+    ResetLiveAchievements();
     runs = RunStore(saves);
+    m_seasonalDate = Seasonal::SeasonalClock::ResolveLocalDate();
+    m_targetDisplayHz = m_renderer ? m_renderer->DetectedDisplayHz() : 60.0f;
+    m_perfGovernor.Reset(TargetFrameHz());
+    m_winterWorld = std::make_unique<Seasonal::WinterWorld>();
+    m_seasonalAudio = std::make_unique<Seasonal::SeasonalAudio>();
     ApplySettings();
+    m_themeInitialized = true;
 
     m_inputManager = std::make_unique<InputManager>();
 
@@ -199,8 +213,18 @@ void Application::Run() {
 }
 
 void Application::RunFrame() {
+  const Uint64 frameStartNs = SDL_GetTicksNS();
   PumpEventsAndUpdate();
   Render();
+  const float capHz = TargetFrameHz();
+  if (!m_vsyncEnabled && capHz > 0.0f) {
+    const auto targetNs =
+        static_cast<uint64_t>(1'000'000'000.0 / static_cast<double>(capHz));
+    const uint64_t elapsedNs = SDL_GetTicksNS() - frameStartNs;
+    if (elapsedNs < targetNs) {
+      SDL_DelayNS(targetNs - elapsedNs);
+    }
+  }
 }
 
 void Application::RunBenchmark(double initMs) {
@@ -219,7 +243,8 @@ void Application::RunBenchmark(double initMs) {
     const double sum = std::accumulate(samples.begin(), samples.end(), 0.0);
     const double avg = sum / static_cast<double>(samples.size());
     const double p50 = sorted[sorted.size() / 2];
-    const double p95 = sorted[static_cast<size_t>(sorted.size() * 0.95)];
+    const double p95 =
+        sorted[static_cast<size_t>(static_cast<double>(sorted.size()) * 0.95)];
     const double fps = avg > 0.0 ? 1000.0 / avg : 0.0;
     std::printf("BENCH %-26s frames=%zu avg=%.3fms p50=%.3fms p95=%.3fms fps=%.1f\n",
                 label, samples.size(), avg, p50, p95, fps);
@@ -291,7 +316,8 @@ void Application::RunBenchmark(double initMs) {
     }
     m_renderer->BeginFrame(down);
     m_renderer->DrawBackdrop(fb, Theme::Blue, Theme::Violet,
-                             frameIdx * 0.016f, false, 0.6f, 0.2f, false);
+                             static_cast<float>(frameIdx) * 0.016f, false, 0.6f,
+                             0.2f, false);
     m_renderer->BeginBatchQuads();
     for (int q = 0; q < 1000; ++q) {
       const float x = static_cast<float>((q * 37) % std::max(1, int(fb.x)));
@@ -303,8 +329,10 @@ void Application::RunBenchmark(double initMs) {
     }
     m_renderer->EndBatchQuads();
     for (int b = 0; b < 100; ++b) {
-      const float x = 40.f + (b % 10) * 32.f;
-      const float y = 40.f + (b / 10) * 32.f;
+      const int col = b % 10;
+      const int row = b / 10;
+      const float x = 40.f + static_cast<float>(col) * 32.f;
+      const float y = 40.f + static_cast<float>(row) * 32.f;
       glm::mat4 m = glm::translate(glm::mat4(1.f), {x, y, 0.f});
       m = glm::scale(m, {28.f, 28.f, 1.f});
       m_renderer->DrawTexturedQuad(m, glm::vec4(1.f), blockTex[b % 7]);
@@ -313,8 +341,10 @@ void Application::RunBenchmark(double initMs) {
 
     m_renderer->BeginFrame(up);
     for (int p = 0; p < 24; ++p) {
-      const float px = 40.f + (p % 4) * 200.f;
-      const float py = 40.f + (p / 4) * 90.f;
+      const int col = p % 4;
+      const int row = p / 4;
+      const float px = 40.f + static_cast<float>(col) * 200.f;
+      const float py = 40.f + static_cast<float>(row) * 90.f;
       m_renderer->DrawRoundedPanel({px, py}, {180.f, 70.f}, Theme::Surface,
                                    10.f, 2.f, Theme::Lime, up, 0.5f, 0.4f);
       m_textRenderer->RenderText("Default", up, "SCORE 012345 B2B", px + 14.f,
@@ -333,6 +363,62 @@ void Application::RunBenchmark(double initMs) {
     stressSamples[i] = elapsedMs(t0, SDL_GetPerformanceCounter());
   }
   summarize("Stress_1kQuad_100Blk_24Txt", stressSamples);
+
+  // 4) Full Winter Blizzard Stress: Blizzard particles + Active Snowplow + 5 Snowmen + Bloom
+  profile.settings.seasonalMode = SeasonalMode::AlwaysOn;
+  profile.settings.snowIntensity = SnowIntensity::Blizzard;
+  profile.settings.snowAccumulation = true;
+  profile.settings.snowplowEnabled = true;
+  profile.settings.decorationsEnabled = true;
+  profile.settings.crystalPieces = true;
+  profile.settings.adaptiveQuality = false;
+  ApplySettings();
+  SetVSync(false);
+
+  if (m_winterWorld) {
+    m_winterWorld->ClearAll();
+    m_winterWorld->Snow().ApplyOfflineAccumulation(36000.0,
+                                                   SnowIntensity::Blizzard);
+    for (int k = 0; k < 5; ++k) {
+      const float x = fb.x * (0.14f + 0.18f * static_cast<float>(k));
+      m_winterWorld->Snowmen().PlaceSnowball({x, 22.0f}, 26.0f, fb,
+                                             m_winterWorld->Snow(), true);
+      m_winterWorld->Snowmen().PlaceSnowball({x, 62.0f}, 19.0f, fb,
+                                             m_winterWorld->Snow(), true);
+    }
+    m_winterWorld->Plow().Summon(fb, 1);
+  }
+  for (int i = 0; i < 20; ++i) {
+    if (m_winterWorld) {
+      m_winterWorld->BeginFrameLayout();
+      if (auto *cur = m_gameStateManager->GetCurrentState()) {
+        cur->GatherWinterObstacles(*m_winterWorld);
+      }
+      m_winterWorld->Update(1.0f / 60.0f, profile.settings,
+                            m_perfGovernor.Current(), fb * 0.5f, true);
+    }
+    m_gameStateManager->Update(1.0f / 60.0f);
+    Render();
+  }
+  std::vector<double> winterSamples(180);
+  for (double &sample : winterSamples) {
+    const Uint64 t0 = SDL_GetPerformanceCounter();
+    if (m_winterWorld) {
+      m_winterWorld->BeginFrameLayout();
+      if (auto *cur = m_gameStateManager->GetCurrentState()) {
+        cur->GatherWinterObstacles(*m_winterWorld);
+      }
+      m_winterWorld->Update(1.0f / 60.0f, profile.settings,
+                            m_perfGovernor.Current(), fb * 0.5f, true);
+    }
+    m_gameStateManager->Update(1.0f / 60.0f);
+    Render();
+    sample = elapsedMs(t0, SDL_GetPerformanceCounter());
+  }
+  summarize("WinterBlizzard_5Snowmen_Plow", winterSamples);
+  if (m_winterWorld) {
+    m_winterWorld->ClearAll();
+  }
 
 #ifndef _WIN32
   rusage usage{};
@@ -362,6 +448,19 @@ void Application::UpdateTiming() {
 
 void Application::Update() {
   UpdateWindowSize();
+  m_winterConsumedMouse = false;
+
+  const auto winFlags = SDL_GetWindowFlags(m_window);
+  const bool windowVisible =
+      (winFlags &
+       (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) == 0;
+  const glm::vec2 fbSize = GetFramebufferDimensions();
+  const glm::vec2 mouseFb = m_inputManager->GetMousePositionInFramebuffer(
+      GetWindowDimensions(), fbSize);
+  const bool mouseInside =
+      m_focused && (winFlags & SDL_WINDOW_MOUSE_FOCUS) != 0 &&
+      mouseFb.x >= 0.0f && mouseFb.y >= 0.0f && mouseFb.x <= fbSize.x &&
+      mouseFb.y <= fbSize.y;
 
   if (m_isExitPromptActive) {
     HandleExitPromptInput();
@@ -370,7 +469,24 @@ void Application::Update() {
       m_exitPromptAnimTimer = std::max(0.0f, m_exitPromptAnimTimer);
     }
   } else if (m_focused) {
-    m_gameStateManager->HandleInput();
+    if (m_winterWorld && m_winterActive) {
+      auto *curState = m_gameStateManager->GetCurrentState();
+      const auto policy =
+          curState ? curState->WinterPolicy() : WinterScreenPolicy{};
+      m_winterWorld->BeginFrameLayout();
+      if (curState) {
+        curState->GatherWinterObstacles(*m_winterWorld);
+      }
+      m_winterConsumedMouse = m_winterWorld->HandleInput(
+          *m_inputManager, mouseFb, profile.settings,
+          policy.allowSnowInteraction, policy.allowSnowmanBuilder,
+          policy.isGameplayActive);
+      if (policy.isGameplayActive || !m_winterConsumedMouse) {
+        m_gameStateManager->HandleInput();
+      }
+    } else {
+      m_gameStateManager->HandleInput();
+    }
   }
 
   // Suppress play while inactive, but keep exchanging paused match frames.
@@ -386,7 +502,56 @@ void Application::Update() {
         std::max(0.0f, m_bloomBoost - static_cast<float>(m_deltaTime) * 0.65f);
   }
 
+  m_seasonalClockCheckAccum += static_cast<float>(m_deltaTime);
+  if (m_seasonalClockCheckAccum >= 1.0f) {
+    m_seasonalClockCheckAccum = 0.0f;
+    const auto today = Seasonal::SeasonalClock::ResolveLocalDate();
+    if (today != m_seasonalDate) {
+      m_seasonalDate = today;
+      ApplySettings();
+    }
+  }
+  Theme::UpdateTransition(static_cast<float>(m_deltaTime));
+  m_backgroundColor = Theme::Ink;
+  const float capHz = TargetFrameHz();
+  m_perfGovernor.Update(static_cast<float>(m_deltaTime),
+                        capHz > 0.0f ? capHz : m_targetDisplayHz,
+                        profile.settings.adaptiveQuality);
+
+  if (m_winterWorld && m_winterActive && windowVisible) {
+    m_winterWorld->Update(static_cast<float>(m_deltaTime), profile.settings,
+                          m_perfGovernor.Current(), mouseFb, mouseInside);
+    AchievementContext seaCtx{};
+    PopulateSeasonalAchievementCtx(seaCtx);
+    const bool changed =
+        seaCtx.easterEggMask != m_cachedAchEggMask ||
+        seaCtx.snowmenCount != m_cachedAchSnowmen ||
+        seaCtx.maxSnowmanParts != m_cachedAchMaxParts ||
+        seaCtx.honkedPlow != m_cachedAchHonked;
+    if (changed) {
+      m_cachedAchEggMask = seaCtx.easterEggMask;
+      m_cachedAchSnowmen = seaCtx.snowmenCount;
+      m_cachedAchMaxParts = seaCtx.maxSnowmanParts;
+      m_cachedAchHonked = seaCtx.honkedPlow;
+      TetrisGame idleStub(GameMode::Marathon, nullptr, 1);
+      CheckLiveAchievements(idleStub, seaCtx, false);
+    }
+  }
+  if (m_seasonalAudio && m_winterWorld && m_audioManager) {
+    m_seasonalAudio->Update(static_cast<float>(m_deltaTime), m_winterActive,
+                            windowVisible, profile.settings, *m_winterWorld,
+                            *m_audioManager);
+  }
+
   m_gameStateManager->Update(static_cast<float>(m_deltaTime));
+  if (m_winterWorld && m_winterActive && windowVisible) {
+    m_winterWorld->BeginFrameLayout();
+    if (auto *curState = m_gameStateManager->GetCurrentState()) {
+      curState->GatherWinterObstacles(*m_winterWorld);
+    }
+    m_winterWorld->ReconcileLayout(profile.settings.reducedMotion);
+  }
+  UpdateAchievementToasts(static_cast<float>(m_deltaTime));
   ResetInputFrameState();
 }
 
@@ -396,14 +561,152 @@ void Application::TriggerBloom(float boost) {
   }
 }
 
+void Application::ResetLiveAchievements() {
+  profile.stats.SyncFromCounters();
+  m_announcedAchievements = profile.stats.unlockedBits;
+}
+
+void Application::PopulateSeasonalAchievementCtx(
+    AchievementContext &ctx) const {
+  ctx.winterActive = m_winterActive;
+  ctx.seasonalDate = m_seasonalDate;
+  if (!m_winterWorld || !m_winterActive) {
+    return;
+  }
+  ctx.easterEggMask = m_winterWorld->SaveData().easterEggMask;
+  const auto &snowmen = m_winterWorld->Snowmen().Snowmen();
+  ctx.snowmenCount = m_winterWorld->Snowmen().SnowmanCount();
+  for (const auto &sm : snowmen) {
+    if (Seasonal::SnowmanSystem::IsSnowman(sm)) {
+      ctx.maxSnowmanParts = std::max(ctx.maxSnowmanParts, sm.parts.size());
+    }
+  }
+  ctx.honkedPlow = m_winterWorld->HonkedPlow();
+}
+
+Music_ID Application::MenuMusicTrack() const {
+  if (!m_winterActive || profile.settings.musicMode == MusicMode::Original ||
+      profile.settings.musicMode == MusicMode::Hybrid) {
+    return Music_ID::MenuBGM;
+  }
+  return Music_ID::WinterMenuBGM;
+}
+
+void Application::CheckLiveAchievements(const TetrisGame &game,
+                                        const AchievementContext &ctx,
+                                        bool silent) {
+  AchievementContext enriched = ctx;
+  PopulateSeasonalAchievementCtx(enriched);
+  const auto permanent = profile.stats.Unlocked();
+  const auto live = profile.stats.Evaluate(game, enriched);
+  bool unlockedAnyNew = false;
+  for (size_t i = 0; i < kAchievementCount; ++i) {
+    const uint64_t bit = uint64_t{1} << (i & 63);
+    auto &mask = m_announcedAchievements[i >> 6];
+    if (permanent[i]) {
+      mask |= bit;
+      continue;
+    }
+    if (live[i] && (mask & bit) == 0) {
+      mask |= bit;
+      if (!silent) {
+        profile.stats.SetAchievement(i);
+        unlockedAnyNew = true;
+        m_achievementToasts.push_back(
+            {kAchievementDefs[i].title, kAchievementDefs[i].category, i, 0.0f,
+             AchievementToast::kBaseDuration, false});
+      }
+    }
+  }
+  if (unlockedAnyNew) {
+    profile.Save();
+  }
+}
+
+void Application::UpdateAchievementToasts(float dt) {
+  for (size_t i = 0; i < m_toastSparks.size();) {
+    auto &sp = m_toastSparks[i];
+    sp.life -= dt;
+    if (sp.life <= 0.0f) {
+      m_toastSparks[i] = m_toastSparks.back();
+      m_toastSparks.pop_back();
+      continue;
+    }
+    sp.vel *= std::exp(-2.8f * dt);
+    sp.vel.y -= 170.0f * dt;
+    sp.pos += sp.vel * dt;
+    sp.angle += sp.spin * dt;
+    ++i;
+  }
+
+  if (m_achievementToasts.empty()) {
+    return;
+  }
+  auto &front = m_achievementToasts.front();
+  if (!front.started) {
+    front.started = true;
+    front.duration = m_achievementToasts.size() > 1
+                         ? AchievementToast::kFastDuration
+                         : AchievementToast::kBaseDuration;
+    if (m_audioManager) {
+      m_audioManager->Play(SFX_ID::Unlock);
+    }
+    TriggerBloom(0.22f);
+    if (!Theme::ReducedMotion) {
+      constexpr glm::vec4 gold{1.0f, 0.80f, 0.20f, 1.0f};
+      const std::array palette{gold, Theme::Lime, Theme::Pink,
+                               Theme::Tint(Theme::Blue, 0.45f), Theme::Paper};
+      for (int k = 0; k < 18; ++k) {
+        const float baseAngle =
+            (static_cast<float>(k) / 18.0f) * 6.2831853f +
+            Random::Float(-0.18f, 0.18f);
+        const float speed = Random::Float(95.0f, 245.0f);
+        ToastSpark sp;
+        sp.pos = {Random::Float(-8.f, 8.f), Random::Float(-8.f, 8.f)};
+        sp.vel = {std::cos(baseAngle) * speed,
+                  std::sin(baseAngle) * speed + 45.0f};
+        sp.color = palette[static_cast<size_t>(k) % palette.size()];
+        sp.size = Random::Float(3.2f, 5.4f);
+        sp.aspect = Random::Float(1.4f, 2.5f);
+        sp.maxLife = Random::Float(0.55f, 0.95f);
+        sp.life = sp.maxLife;
+        sp.angle = baseAngle;
+        sp.spin = Random::Float(-9.0f, 9.0f);
+        m_toastSparks.push_back(sp);
+      }
+    }
+  }
+  front.elapsed += dt;
+  if (front.elapsed >= front.duration) {
+    m_achievementToasts.pop_front();
+  }
+}
+
 void Application::UpdateWindowSize() {
-  int newWidth;
-  int newHeight;
+  int newWidth = m_windowWidth;
+  int newHeight = m_windowHeight;
   SDL_GetWindowSize(m_window, &newWidth, &newHeight);
 
   if (newWidth != m_windowWidth || newHeight != m_windowHeight) {
     m_windowWidth = newWidth;
     m_windowHeight = newHeight;
+  }
+
+  int fbW = m_framebufferWidth;
+  int fbH = m_framebufferHeight;
+  SDL_GetWindowSizeInPixels(m_window, &fbW, &fbH);
+  if (fbW > 0 && fbH > 0 &&
+      (fbW != m_framebufferWidth || fbH != m_framebufferHeight)) {
+    m_framebufferWidth = fbW;
+    m_framebufferHeight = fbH;
+    SetupExitPrompt();
+    if (m_winterWorld) {
+      m_winterWorld->OnResize(GetFramebufferDimensions());
+    }
+    if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
+      m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth,
+                                                      m_framebufferHeight);
+    }
   }
 }
 
@@ -414,6 +717,10 @@ void Application::Render() {
   }
 
   m_gameStateManager->Render(m_renderer.get());
+
+  if (!m_achievementToasts.empty()) {
+    RenderAchievementToasts();
+  }
 
   if (m_isExitPromptActive) {
     RenderExitPrompt();
@@ -433,6 +740,207 @@ void Application::Render() {
   } else {
     m_renderer->EndSceneWithoutBloom();
   }
+}
+
+void Application::RenderAchievementToasts() {
+  if (m_achievementToasts.empty() && m_toastSparks.empty()) {
+    return;
+  }
+  const auto screen = GetFramebufferDimensions();
+  const float s = std::clamp(Theme::Fit(screen, 860.f, 780.f), 0.58f, 1.30f);
+  const Theme::Canvas ui{*m_renderer, *m_textRenderer,
+                         RenderUtils::CreateUIProjection(screen)};
+
+  constexpr glm::vec4 gold{1.0f, 0.80f, 0.20f, 1.0f};
+  const float margin = 20.f * s;
+  const glm::vec2 baseCardSize = glm::vec2(356.f, 74.f) * s;
+  const glm::vec2 anchorTarget{screen.x - baseCardSize.x * 0.5f - margin,
+                               screen.y - baseCardSize.y * 0.5f - margin};
+
+  if (m_achievementToasts.empty()) {
+    // Let leftover confetti sparks finish fading gracefully.
+    m_renderer->BeginFrame(ui.projection);
+    const glm::vec2 badgeOrigin = anchorTarget + glm::vec2(-132.f * s, 1.f * s);
+    m_renderer->BeginBatchQuads();
+    for (const auto &sp : m_toastSparks) {
+      const float frac = std::clamp(sp.life / sp.maxLife, 0.0f, 1.0f);
+      glm::mat4 m = glm::translate(
+          glm::mat4(1.0f), {badgeOrigin + sp.pos * s, 0.0f});
+      m = glm::rotate(m, sp.angle, {0.0f, 0.0f, 1.0f});
+      m = glm::scale(m, {sp.size * sp.aspect * s * frac, sp.size * s * frac, 1.0f});
+      m_renderer->AddQuadToBatch(m, Theme::Alpha(sp.color, frac * frac));
+    }
+    m_renderer->EndBatchQuads();
+    m_renderer->EndFrame();
+    return;
+  }
+
+  const auto &toast = m_achievementToasts.front();
+  const float t = toast.elapsed;
+  const float dur = toast.duration;
+
+  float slideIn = 1.0f;
+  if (t < 0.42f && !Theme::ReducedMotion) {
+    const float u = std::clamp(t / 0.42f, 0.0f, 1.0f);
+    constexpr float c1 = 1.70158f;
+    constexpr float c3 = c1 + 1.0f;
+    const float x = u - 1.0f;
+    slideIn = 1.0f + c3 * x * x * x + c1 * x * x;
+  }
+  const float exitStart = dur - 0.45f;
+  const float exitU = std::clamp((t - exitStart) / 0.45f, 0.0f, 1.0f);
+  const float slideOut = Theme::ReducedMotion ? exitU : (exitU * exitU);
+  const float alpha = (t < 0.14f) ? std::clamp(t / 0.14f, 0.0f, 1.0f)
+                                  : (1.0f - exitU);
+  if (alpha <= 0.01f) {
+    return;
+  }
+
+  const float pop = std::max(0.0f, 1.0f - t / 0.55f);
+  const float cardScale =
+      Theme::ReducedMotion
+          ? 1.0f
+          : (1.0f + 0.055f * std::sin(std::clamp(t / 0.42f, 0.0f, 1.0f) *
+                                      3.14159f));
+  const glm::vec2 cardSize = baseCardSize * cardScale;
+  const float offY =
+      (1.0f - slideIn + slideOut) * (cardSize.y + margin * 1.6f);
+  const glm::vec2 center{anchorTarget.x, anchorTarget.y + offY};
+  const glm::vec2 pos = glm::round(center - cardSize * 0.5f);
+
+  const float pulse =
+      Theme::ReducedMotion ? 0.5f : (0.5f + 0.5f * std::sin(t * 5.6f));
+  const glm::vec4 accent = glm::mix(gold, Theme::Lime, pulse * 0.55f);
+
+  m_renderer->BeginFrame(ui.projection);
+  if (pop > 0.01f && !Theme::ReducedMotion) {
+    const glm::vec2 extra((6.f + 5.f * (1.f - pop)) * s);
+    m_renderer->DrawRoundedPanel(
+        pos - extra, glm::round(cardSize + extra * 2.f),
+        Theme::Alpha(gold, 0.28f * pop * alpha), 15.f * s, 0.0f, gold,
+        ui.projection);
+  }
+
+  float sheen = 0.0f;
+  float sheenPhase = -0.5f;
+  if (!Theme::ReducedMotion && t >= 0.20f && t <= 1.05f) {
+    sheen = 1.0f;
+    sheenPhase = (t - 0.20f) / 0.85f;
+  } else if (!Theme::ReducedMotion && t >= 1.55f && t <= 2.30f) {
+    sheen = 0.65f;
+    sheenPhase = (t - 1.55f) / 0.75f;
+  }
+  m_renderer->DrawRoundedPanel(pos, glm::round(cardSize),
+                               Theme::Alpha(Theme::Surface, 0.96f * alpha),
+                               12.f * s, std::max(1.5f, 2.0f * s),
+                               Theme::Alpha(accent, 0.95f * alpha),
+                               ui.projection, sheen, sheenPhase);
+
+  // Left trophy emblem badge + double shockwave ripple rings + starburst + confetti
+  const glm::vec2 badgeCenter = center + glm::vec2(-132.f * s, 1.f * s);
+  const glm::vec2 badgeSize = glm::vec2(46.f, 46.f) * s;
+
+  if (!Theme::ReducedMotion && t < 0.80f) {
+    for (int ring = 0; ring < 2; ++ring) {
+      const float delay = static_cast<float>(ring) * 0.14f;
+      const float rt = std::clamp((t - delay) / 0.56f, 0.0f, 1.0f);
+      if (rt > 0.0f && rt < 1.0f) {
+        const float rSize = (46.0f + 42.0f * rt) * s;
+        const float rAlpha = (1.0f - rt) * (1.0f - rt) * 0.75f * alpha;
+        const glm::vec4 rCol = ring == 0 ? gold : Theme::Lime;
+        m_renderer->DrawRoundedPanel(
+            glm::round(badgeCenter - glm::vec2(rSize * 0.5f)),
+            glm::round(glm::vec2(rSize)), Theme::Alpha(rCol, 0.0f),
+            rSize * 0.28f, std::max(1.5f, (2.8f - 1.6f * rt) * s),
+            Theme::Alpha(rCol, rAlpha), ui.projection);
+      }
+    }
+  }
+
+  m_renderer->DrawRoundedPanel(glm::round(badgeCenter - badgeSize * 0.5f),
+                               glm::round(badgeSize),
+                               Theme::Alpha(Theme::Raised, 0.95f * alpha),
+                               10.f * s, std::max(1.f, 1.5f * s),
+                               Theme::Alpha(gold, 0.88f * alpha),
+                               ui.projection);
+
+  if (!Theme::ReducedMotion && t < 0.75f) {
+    const float rayFade = std::max(0.0f, 1.0f - t / 0.75f) * alpha;
+    m_renderer->BeginBatchQuads();
+    for (int k = 0; k < 6; ++k) {
+      const float ang = t * 1.9f + static_cast<float>(k) * 1.047197f;
+      glm::mat4 m = glm::translate(glm::mat4(1.0f), {badgeCenter, 0.0f});
+      m = glm::rotate(m, ang, {0.0f, 0.0f, 1.0f});
+      m = glm::scale(m, {28.f * s, 2.2f * s, 1.0f});
+      m_renderer->AddQuadToBatch(m, Theme::Alpha(gold, 0.34f * rayFade));
+    }
+    m_renderer->EndBatchQuads();
+  }
+
+  const float iconWiggle =
+      Theme::ReducedMotion
+          ? 1.0f
+          : (1.0f + 0.26f * std::exp(-t * 5.5f) * std::sin(t * 20.0f));
+  ui.Icon(ICON_FA_TROPHY, badgeCenter, 22.f * s * iconWiggle,
+          Theme::Alpha(gold, alpha));
+
+  if (!Theme::ReducedMotion && !m_toastSparks.empty()) {
+    m_renderer->BeginBatchQuads();
+    for (const auto &sp : m_toastSparks) {
+      const float frac = std::clamp(sp.life / sp.maxLife, 0.0f, 1.0f);
+      glm::mat4 m = glm::translate(
+          glm::mat4(1.0f), {badgeCenter + sp.pos * s, 0.0f});
+      m = glm::rotate(m, sp.angle, {0.0f, 0.0f, 1.0f});
+      m = glm::scale(
+          m, {sp.size * sp.aspect * s * frac, sp.size * s * frac, 1.0f});
+      m_renderer->AddQuadToBatch(m,
+                                 Theme::Alpha(sp.color, frac * frac * alpha));
+    }
+    m_renderer->EndBatchQuads();
+  }
+
+  if (!Theme::ReducedMotion && t < 2.4f) {
+    const float sparkFade = std::clamp(1.0f - (t - 1.4f), 0.0f, 1.0f) * alpha;
+    for (int k = 0; k < 4; ++k) {
+      const float ang = t * 2.8f + static_cast<float>(k) * 1.570796f;
+      const float dist = (26.f + 5.f * std::sin(t * 7.f + static_cast<float>(k))) * s;
+      const glm::vec2 sp =
+          badgeCenter + glm::vec2(std::cos(ang), std::sin(ang)) * dist;
+      const glm::vec4 spCol = (k % 2 == 0) ? Theme::Lime : gold;
+      ui.Rect(sp, glm::vec2(4.f * s), Theme::Alpha(spCol, 0.85f * sparkFade));
+    }
+  }
+
+  const float leftX = center.x - 92.f * s;
+  const std::string headerTxt =
+      std::string("UNLOCKED  /  ") + toast.category;
+  ui.Label(headerTxt, {leftX, center.y + 13.f * s}, 11.f * s,
+           Theme::Alpha(gold, alpha), "Title", 248.f * s, 0.0f);
+  ui.Label(toast.title, {leftX, center.y - 8.f * s}, 14.f * s,
+           Theme::Alpha(Theme::Paper, alpha), "Default", 248.f * s, 0.0f);
+
+  const float barW = 316.f * s;
+  const float remain = std::clamp(1.0f - t / dur, 0.0f, 1.0f);
+  const float barY = pos.y + 7.f * s;
+  const float fillW = std::max(2.f * s, barW * remain);
+  const float fillCenterX = center.x - barW * 0.5f * (1.0f - remain);
+  ui.Rect({center.x, barY}, {barW, 3.f * s},
+          Theme::Alpha(Theme::Edge, 0.45f * alpha));
+  ui.Rect({fillCenterX, barY}, {fillW, 3.f * s},
+          Theme::Alpha(glm::mix(Theme::Lime, gold, remain), alpha));
+  if (!Theme::ReducedMotion && remain > 0.02f) {
+    const float headX = center.x - barW * 0.5f + barW * remain;
+    ui.Rect({headX, barY}, {6.f * s, 5.f * s}, Theme::Alpha(Theme::Paper, alpha));
+  }
+
+  if (m_achievementToasts.size() > 1) {
+    const std::string more =
+        "+" + std::to_string(m_achievementToasts.size() - 1) + " MORE";
+    ui.Pill({pos.x + cardSize.x - 42.f * s, pos.y + cardSize.y - 2.f * s},
+            glm::vec2(72.f, 20.f) * s, more, s, Theme::Pink, Theme::Paper);
+  }
+
+  m_renderer->EndFrame();
 }
 
 void Application::RenderExitPrompt() {
@@ -480,6 +988,14 @@ void Application::ToggleExitPrompt() {
 }
 
 void Application::Shutdown() {
+  if (m_seasonalAudio && m_audioManager) {
+    Seasonal::SeasonalAudio::Stop(*m_audioManager);
+  }
+  m_seasonalAudio.reset();
+  if (m_winterWorld) {
+    m_winterWorld->FlushSave();
+    m_winterWorld.reset();
+  }
   m_gameStateManager.reset();
   for (auto &scores : m_scores)
     if (scores) {
@@ -517,16 +1033,33 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
 
   switch (event.type) {
     case SDL_EVENT_TEXT_INPUT:
-      if (!m_isExitPromptActive)
+      if (!m_isExitPromptActive) {
         if (auto *state = m_gameStateManager->GetCurrentState()) {
           state->TextInput(event.text.text);
         }
+      }
+      break;
+    case SDL_EVENT_DROP_FILE:
+      if (event.drop.data) {
+        (void)OpenSaveFileFromUtf8(event.drop.data);
+      }
       break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
       m_focused = true;
       break;
+    case SDL_EVENT_SYSTEM_THEME_CHANGED:
+      ApplySettings();
+      break;
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+      if (m_renderer) {
+        m_targetDisplayHz = m_renderer->DetectedDisplayHz();
+      }
+      break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
       m_focused = false;
+      if (m_winterWorld) {
+        m_winterWorld->Snowballs().ForceDropDrag();
+      }
       [[fallthrough]];
     case SDL_EVENT_WINDOW_MINIMIZED:
     case SDL_EVENT_QUIT:
@@ -579,6 +1112,9 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       m_framebufferHeight = height;
 
       SetupExitPrompt();
+      if (m_winterWorld) {
+        m_winterWorld->OnResize(GetFramebufferDimensions());
+      }
       if (m_gameStateManager && !m_gameStateManager->IsEmpty()) {
         m_gameStateManager->GetCurrentState()->OnResize(m_framebufferWidth,
             m_framebufferHeight);
@@ -626,6 +1162,8 @@ HighScoreManager *Application::GetHighScoreManager(GameMode mode,
     int targetLines) {
   const auto index = static_cast<size_t>(mode);
   auto &scores = m_scores.at(index);
+  const int safeTarget =
+      (mode == GameMode::Sprint && targetLines > 0) ? targetLines : 40;
   if (mode == GameMode::Daily) {
     if (!seed) {
       seed = DailySeed();
@@ -638,7 +1176,6 @@ HighScoreManager *Application::GetHighScoreManager(GameMode mode,
       m_dailySeed = seed;
     }
   } else if (mode == GameMode::Sprint) {
-    const int safeTarget = targetLines > 0 ? targetLines : 40;
     if (m_sprintTarget != safeTarget) {
       if (scores) {
         scores->Save();
@@ -648,21 +1185,70 @@ HighScoreManager *Application::GetHighScoreManager(GameMode mode,
     }
   }
   if (!scores) {
-    auto path = Paths::HighScores();
-    if (!path.empty()) {
-      if (mode == GameMode::Daily) {
-        path.replace_filename("daily-" + std::to_string(seed) + ".txt");
-      } else if (mode == GameMode::Sprint && m_sprintTarget != 40) {
-        path.replace_filename("Sprint-" + std::to_string(m_sprintTarget) +
-                              ".txt");
-      } else if (mode != GameMode::Marathon) {
-        path.replace_filename(std::string(ModeName(mode)) + ".txt");
-      }
-    }
-    scores = std::make_unique<HighScoreManager>(path, mode == GameMode::Sprint);
+    const uint32_t subKey =
+        (mode == GameMode::Daily)
+            ? seed
+            : (mode == GameMode::Sprint ? static_cast<uint32_t>(m_sprintTarget)
+                                        : 0u);
+    scores = std::make_unique<HighScoreManager>(
+        Paths::HighScores(), mode == GameMode::Sprint,
+        static_cast<uint8_t>(mode), subKey);
     scores->Load();
   }
   return scores.get();
+}
+
+bool Application::ClearHighScores() {
+  for (auto &scores : m_scores) {
+    scores.reset();
+  }
+  return HighScoreManager::ClearAllBuckets(Paths::HighScores());
+}
+
+bool Application::OpenSaveFileFromUtf8(const char *utf8Path) {
+  if (!utf8Path || !*utf8Path) {
+    return false;
+  }
+  const std::u8string u8(
+      reinterpret_cast<const char8_t *>(utf8Path),
+      reinterpret_cast<const char8_t *>(utf8Path + SDL_strlen(utf8Path)));
+  return OpenSaveFile(std::filesystem::path(u8));
+}
+
+bool Application::OpenSaveFile(const std::filesystem::path &path) {
+  const auto kind = BinarySave::PeekKind(path);
+  if (!kind || !m_gameStateManager) {
+    if (m_audioManager) {
+      m_audioManager->Play(SFX_ID::Error);
+    }
+    return false;
+  }
+  if (*kind == BinarySave::SaveKind::Replay) {
+    if (auto replay = ReplayData::Load(path)) {
+      m_isExitPromptActive = false;
+      if (m_audioManager) {
+        m_audioManager->Play(SFX_ID::MenuSelect);
+      }
+      m_gameStateManager->ChangeState(
+          std::make_unique<GameplayState>(std::move(*replay)));
+      return true;
+    }
+  } else if (*kind == BinarySave::SaveKind::RunCheckpoint) {
+    if (auto run = RunStore::LoadFromFile(path, std::nullopt,
+                                          m_audioManager.get())) {
+      m_isExitPromptActive = false;
+      if (m_audioManager) {
+        m_audioManager->Play(SFX_ID::MenuSelect);
+      }
+      m_gameStateManager->ChangeState(
+          std::make_unique<GameplayState>(std::move(run)));
+      return true;
+    }
+  }
+  if (m_audioManager) {
+    m_audioManager->Play(SFX_ID::Error);
+  }
+  return false;
 }
 
 void Application::ApplySettings() {
@@ -670,6 +1256,8 @@ void Application::ApplySettings() {
   m_audioManager->SetMasterVolume(static_cast<float>(s.master) * .1f);
   m_audioManager->SetMusicVolume(static_cast<float>(s.music) * .1f);
   m_audioManager->SetSfxVolume(static_cast<float>(s.effects) * .1f);
+  m_audioManager->SetAmbienceVolume(static_cast<float>(s.ambienceVol) * .1f);
+  m_audioManager->SetEnvSfxVolume(static_cast<float>(s.envSfxVol) * .1f);
   if (s.vsync != m_vsyncEnabled) {
     SetVSync(s.vsync);
   }
@@ -678,6 +1266,134 @@ void Application::ApplySettings() {
       !SDL_SetWindowFullscreen(m_window, s.fullscreen)) {
     s.fullscreen = fullscreen;
   }
+  SDL_GetWindowSize(m_window, &m_windowWidth, &m_windowHeight);
+  SDL_GetWindowSizeInPixels(m_window, &m_framebufferWidth,
+                            &m_framebufferHeight);
+  SetupExitPrompt();
   Theme::ReducedMotion = s.reducedMotion;
   TetrisCell::palette = s.palette;
+
+  m_seasonalDate = Seasonal::SeasonalClock::ResolveLocalDate();
+  m_winterActive =
+      (s.seasonalMode == SeasonalMode::AlwaysOn) ||
+      (s.seasonalMode == SeasonalMode::Automatic &&
+       Seasonal::SeasonalClock::IsWinterWindow(m_seasonalDate));
+  TetrisCell::crystalMode = m_winterActive && s.crystalPieces;
+  m_audioManager->SetSeasonalContext(m_winterActive, s.musicMode);
+
+  const bool useFrostLight =
+      (s.appearance == AppearanceMode::FrostLight) ||
+      (s.appearance == AppearanceMode::System &&
+       SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT);
+  const bool frostSlateBoard = (s.boardStyle == BoardStyle::FrostSlate);
+  Theme::SetTargetTheme(useFrostLight, m_winterActive, frostSlateBoard,
+                        !m_themeInitialized);
+  if (!m_themeInitialized) {
+    m_backgroundColor = Theme::Ink;
+  }
+
+  if (m_renderer) {
+    if (m_winterActive && !m_renderer->HasWinterAtlas()) {
+      const auto &atlas = Seasonal::BuildWinterPixelAtlas();
+      if (!m_renderer->UploadWinterPixelAtlas(atlas.width, atlas.height,
+                                              atlas.albedoRgba.data(),
+                                              atlas.attrRgba.data())) {
+        SDL_Log("Failed to upload native winter pixel-art atlas");
+      }
+    } else if (!m_winterActive && m_renderer->HasWinterAtlas()) {
+      m_renderer->ReleaseWinterAtlas();
+    }
+  }
+  if (m_winterWorld) {
+    if (m_winterActive) {
+      m_winterWorld->OnResize(GetFramebufferDimensions());
+      m_winterWorld->EnsureLoaded(Paths::HighScores().parent_path(),
+                                  m_seasonalDate, s.snowIntensity);
+    } else {
+      m_winterWorld->ReleaseResources();
+    }
+  }
+  if (m_audioManager && m_gameStateManager && !m_gameStateManager->IsEmpty()) {
+    if (auto *cur = m_gameStateManager->GetCurrentState()) {
+      const auto policy = cur->WinterPolicy();
+      if (!policy.isGameplayActive && m_audioManager->IsMusicPlaying()) {
+        // Keep Menu music synchronized live when toggling Winter/MusicMode in Settings.
+        m_audioManager->Play(MenuMusicTrack(), true, true);
+      }
+    }
+  }
+}
+
+void Application::RenderWinterBackdrop(glm::vec2 screen) const {
+  if (m_winterWorld && m_winterActive && m_renderer) {
+    m_winterWorld->RenderBackdropSnow(
+        *m_renderer, RenderUtils::CreateUIProjection(screen), profile.settings);
+  }
+}
+
+void Application::RenderWinterForeground(const Theme::Canvas &ui) const {
+  if (m_winterWorld && m_winterActive) {
+    m_winterWorld->RenderForeground(ui, profile.settings,
+                                    m_perfGovernor.Current());
+  }
+}
+
+float Application::TargetFrameHz() const {
+  switch (profile.settings.fpsCap) {
+  case FpsCapMode::Auto:
+    return m_targetDisplayHz;
+  case FpsCapMode::Fps30:
+    return 30.0f;
+  case FpsCapMode::Fps60:
+    return 60.0f;
+  case FpsCapMode::Fps90:
+    return 90.0f;
+  case FpsCapMode::Fps120:
+    return 120.0f;
+  case FpsCapMode::Fps144:
+    return 144.0f;
+  case FpsCapMode::Fps165:
+    return 165.0f;
+  case FpsCapMode::Fps240:
+    return 240.0f;
+  case FpsCapMode::Unlimited:
+    return 0.0f;
+  }
+  return m_targetDisplayHz;
+}
+
+bool Application::ResetWinterWorld(WinterResetScope scope) {
+  const auto savesDir = Paths::HighScores().parent_path();
+  if (m_winterWorld && m_winterActive) {
+    if (scope == WinterResetScope::Snow) {
+      m_winterWorld->ClearSnow();
+      return true;
+    }
+    if (scope == WinterResetScope::Snowmen) {
+      m_winterWorld->ClearSnowmen();
+      return true;
+    }
+    m_winterWorld->ClearAll();
+    return true;
+  }
+  if (savesDir.empty()) {
+    return false;
+  }
+  if (scope == WinterResetScope::All) {
+    std::error_code ec;
+    const auto winterPath = savesDir / "winter.tsav";
+    std::filesystem::remove(winterPath, ec);
+    std::filesystem::remove(BinarySave::BackupPath(winterPath), ec);
+    return true;
+  }
+  Seasonal::WinterSaveData data{};
+  if (!Seasonal::WinterSave::Load(savesDir, data)) {
+    return true;
+  }
+  if (scope == WinterResetScope::Snow) {
+    data.floorHeightPx.fill(0.0f);
+  } else if (scope == WinterResetScope::Snowmen) {
+    data.snowmen.clear();
+  }
+  return Seasonal::WinterSave::Save(savesDir, data);
 }

@@ -20,8 +20,8 @@ public:
   void Update(float deltaTime);
   void Render(Renderer *renderer);
 
-  bool HasPreviousState() const { return m_states.size() > 1; }
-  bool IsEmpty() const { return m_states.empty(); }
+  [[nodiscard]] bool HasPreviousState() const { return m_states.size() > 1; }
+  [[nodiscard]] bool IsEmpty() const { return m_states.empty(); }
 
   GameState *GetCurrentState() {
     if (m_states.empty()) {

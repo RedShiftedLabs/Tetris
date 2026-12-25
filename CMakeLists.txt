@@ -7,6 +7,7 @@ find_package(Threads REQUIRED)
 
 add_library(tetris_core STATIC
     src/Core/Application.cpp
+    src/Core/BinarySave.cpp
     src/Core/Controls.cpp
     src/Core/HighScoreManager.cpp
     src/Core/InputManager.cpp
@@ -36,8 +37,23 @@ add_library(tetris_core STATIC
     src/States/SettingsState.cpp
     src/States/VersusState.cpp
     src/UI/Button.cpp
+    src/UI/SettingsWidgets.cpp
     src/UI/Theme.cpp
     src/UI/UI.cpp
+    src/Seasonal/SeasonalClock.cpp
+    src/Seasonal/SeasonalAudio.cpp
+    src/Seasonal/EasterEggs.cpp
+    src/Seasonal/SeasonalPerfGovernor.cpp
+    src/Seasonal/SnowSimulation.cpp
+    src/Seasonal/SnowballSystem.cpp
+    src/Seasonal/SnowmanSystem.cpp
+    src/Seasonal/SnowplowAgent.cpp
+    src/Seasonal/WinterDecor.cpp
+    src/Seasonal/WinterPixelArt.cpp
+    src/Seasonal/WinterPixelChars.cpp
+    src/Seasonal/WinterPixelProps.cpp
+    src/Seasonal/WinterSave.cpp
+    src/Seasonal/WinterWorld.cpp
 )
 target_compile_features(tetris_core PUBLIC cxx_std_20)
 set_target_properties(tetris_core PROPERTIES CXX_EXTENSIONS OFF)
@@ -69,14 +85,28 @@ if(Python3_FOUND AND gpu_shader_sources)
     )
 endif()
 
+add_library(tetris_strict_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(tetris_strict_warnings INTERFACE
+        /utf-8 "$<$<COMPILE_LANGUAGE:CXX>:/W4;/WX>")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(tetris_strict_warnings INTERFACE
+        "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Wimplicit-int-float-conversion;-Wfloat-conversion;-Wnarrowing;-Werror>")
+else()
+    target_compile_options(tetris_strict_warnings INTERFACE
+        "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Wfloat-conversion;-Wnarrowing;-Werror>")
+endif()
+
 # Native GPU rendering (Metal / Vulkan / D3D12) through SDL3's SDL_GPU API.
 target_link_libraries(tetris_core PUBLIC
     SDL3::SDL3 Freetype::Freetype Threads::Threads ${CMAKE_DL_LIBS}
+    tetris_strict_warnings
 )
 
 if(APPLE)
     # Keep the command-line executable and give Finder its own app bundle.
-    add_executable(TetrisApp MACOSX_BUNDLE src/Core/main.cpp packaging/Tetris.icns)
+    add_executable(TetrisApp MACOSX_BUNDLE
+        src/Core/main.cpp packaging/Tetris.icns packaging/TetrisSave.icns)
     target_link_libraries(TetrisApp PRIVATE tetris_core)
     set_target_properties(TetrisApp PROPERTIES
         OUTPUT_NAME Tetris
@@ -85,8 +115,10 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_NAME Tetris
         MACOSX_BUNDLE_GUI_IDENTIFIER com.redshiftedlabs.Tetris
         MACOSX_BUNDLE_ICON_FILE Tetris.icns
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in"
     )
-    set_source_files_properties(packaging/Tetris.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_source_files_properties(packaging/Tetris.icns packaging/TetrisSave.icns
+        PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # SDL_GetBasePath() points to Contents/Resources in a macOS bundle.
     file(GLOB_RECURSE bundle_assets CONFIGURE_DEPENDS "data/*")
     list(FILTER bundle_assets INCLUDE REGEX "${game_asset_pattern}")
@@ -100,7 +132,10 @@ if(APPLE)
         # The linker's ad hoc signature covers only the executable. Sync clean
         # assets and sign the complete bundle whenever its icon or data changes.
         set_property(TARGET TetrisApp APPEND PROPERTY LINK_DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.icns" ${bundle_assets})
+            "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.icns"
+            "${CMAKE_CURRENT_SOURCE_DIR}/packaging/TetrisSave.icns"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in"
+            ${bundle_assets})
         add_custom_command(TARGET TetrisApp POST_BUILD
             COMMAND "${CMAKE_COMMAND}" "-Ddestination=$<TARGET_BUNDLE_DIR:TetrisApp>/Contents/Resources"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GameAssets.cmake"
@@ -129,22 +164,21 @@ elseif(WIN32)
     target_sources(Tetris PRIVATE packaging/Tetris.rc)
     target_include_directories(Tetris PRIVATE packaging)
     set_source_files_properties(packaging/Tetris.rc PROPERTIES
-        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.ico")
+        OBJECT_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.ico;${CMAKE_CURRENT_SOURCE_DIR}/packaging/TetrisSave.ico")
     target_link_libraries(tetris_core PUBLIC ws2_32)
     target_compile_definitions(tetris_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES packaging/com.redshiftedlabs.Tetris.desktop DESTINATION share/applications)
+    install(FILES packaging/com.redshiftedlabs.Tetris.xml DESTINATION share/mime/packages)
     install(FILES packaging/Tetris.png DESTINATION share/icons/hicolor/512x512/apps
         RENAME com.redshiftedlabs.Tetris.png)
+    install(FILES packaging/TetrisSave.png DESTINATION share/icons/hicolor/512x512/mimetypes
+        RENAME application-x-tetris-save.png)
 endif()
 
 if(MINGW AND NOT TETRIS_USE_SYSTEM_LIBS)
     target_link_options(Tetris PRIVATE -static)
-endif()
-if(MSVC)
-    target_compile_options(tetris_core PRIVATE /utf-8 "$<$<COMPILE_LANGUAGE:CXX>:/W4>")
-else()
-    target_compile_options(tetris_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
 endif()
 
 # Run even on asset-only changes, including for multi-config generators.
@@ -166,9 +200,10 @@ install(DIRECTORY data DESTINATION bin FILES_MATCHING REGEX "${game_asset_patter
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(score_tests tests/HighScores.cpp src/Core/HighScoreManager.cpp)
+    add_executable(score_tests tests/HighScores.cpp src/Core/HighScoreManager.cpp src/Core/BinarySave.cpp)
     target_compile_features(score_tests PRIVATE cxx_std_20)
     target_include_directories(score_tests PRIVATE src/Core)
+    target_link_libraries(score_tests PRIVATE tetris_strict_warnings)
     add_test(NAME high_scores COMMAND score_tests)
 
     add_executable(gameplay_tests tests/Gameplay.cpp)
@@ -190,6 +225,26 @@ if(BUILD_TESTING)
     target_link_libraries(network_tests PRIVATE tetris_core)
     add_test(NAME versus_loopback COMMAND network_tests)
     set_tests_properties(versus_loopback PROPERTIES TIMEOUT 15)
+
+    add_executable(seasonal_foundation_tests tests/SeasonalFoundation.cpp)
+    target_link_libraries(seasonal_foundation_tests PRIVATE tetris_core)
+    add_test(NAME seasonal_foundation COMMAND seasonal_foundation_tests)
+
+    add_executable(winter_world_tests tests/WinterWorld.cpp)
+    target_link_libraries(winter_world_tests PRIVATE tetris_core)
+    add_test(NAME winter_world COMMAND winter_world_tests)
+
+    add_executable(winter_plow_tests tests/WinterPlow.cpp)
+    target_link_libraries(winter_plow_tests PRIVATE tetris_core)
+    add_test(NAME winter_plow COMMAND winter_plow_tests)
+
+    add_executable(easter_egg_tests tests/EasterEggs.cpp)
+    target_link_libraries(easter_egg_tests PRIVATE tetris_core)
+    add_test(NAME easter_eggs COMMAND easter_egg_tests)
+
+    add_executable(seasonal_qa_tests tests/SeasonalQA.cpp)
+    target_link_libraries(seasonal_qa_tests PRIVATE tetris_core)
+    add_test(NAME seasonal_qa COMMAND seasonal_qa_tests)
 
     # Run outside bin/ so a working-directory dependency fails the test.
     add_test(NAME startup COMMAND Tetris --smoke-test)

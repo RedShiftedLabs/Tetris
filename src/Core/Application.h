@@ -6,9 +6,13 @@
 #include "InputManager.h"
 #include "Profile.h"
 #include "RunStore.h"
+#include "Seasonal/SeasonalClock.h"
+#include "Seasonal/SeasonalPerfGovernor.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 #include <array>
+#include <cstdint>
+#include <deque>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
@@ -20,6 +24,13 @@ class TextRenderer;
 class GameStateManager;
 class HighScoreManager;
 struct Button;
+namespace Seasonal {
+class WinterWorld;
+class SeasonalAudio;
+}
+namespace Theme {
+struct Canvas;
+}
 
 class Application {
 public:
@@ -75,6 +86,12 @@ public:
   void SetBackgroundColor(const glm::vec4 &color);
   void SetVSync(bool enabled);
   void TriggerBloom(float boost);
+  void ResetLiveAchievements();
+  void CheckLiveAchievements(const TetrisGame &game,
+                             const AchievementContext &ctx = {},
+                             bool silent = false);
+  void PopulateSeasonalAchievementCtx(AchievementContext &ctx) const;
+  [[nodiscard]] Music_ID MenuMusicTrack() const;
   void ToggleExitPrompt();
   void HandleMenuNavigation(std::vector<Button> &buttons, int &selected);
 
@@ -87,6 +104,29 @@ public:
   HighScoreManager *GetHighScoreManager(GameMode mode = GameMode::Marathon,
                                         uint32_t seed = 0,
                                         int targetLines = 40);
+  bool ClearHighScores();
+  bool OpenSaveFile(const std::filesystem::path &path);
+  bool OpenSaveFileFromUtf8(const char *utf8Path);
+
+  enum class WinterResetScope { Snow, Snowmen, All };
+  [[nodiscard]] bool IsWinterActive() const { return m_winterActive; }
+  [[nodiscard]] Seasonal::SeasonalDate CurrentSeasonalDate() const {
+    return m_seasonalDate;
+  }
+  [[nodiscard]] const Seasonal::PerfSnapshot &SeasonalPerf() const {
+    return m_perfGovernor.Current();
+  }
+  [[nodiscard]] float DetectedDisplayHz() const { return m_targetDisplayHz; }
+  [[nodiscard]] float TargetFrameHz() const;
+  bool ResetWinterWorld(WinterResetScope scope);
+  [[nodiscard]] Seasonal::WinterWorld *Winter() const {
+    return m_winterWorld.get();
+  }
+  [[nodiscard]] bool WinterConsumedMouse() const {
+    return m_winterConsumedMouse;
+  }
+  void RenderWinterBackdrop(glm::vec2 screen) const;
+  void RenderWinterForeground(const Theme::Canvas &ui) const;
 
 private:
   SDL_Window *m_window = nullptr;
@@ -118,8 +158,47 @@ private:
   bool m_isExitPromptActive = false;
   float m_exitPromptAnimTimer = 0.0f;
   float m_bloomBoost = 0.0f;
+  Seasonal::SeasonalDate m_seasonalDate{};
+  Seasonal::SeasonalPerfGovernor m_perfGovernor;
+  std::unique_ptr<Seasonal::WinterWorld> m_winterWorld;
+  std::unique_ptr<Seasonal::SeasonalAudio> m_seasonalAudio;
+  float m_seasonalClockCheckAccum = 0.0f;
+  bool m_winterActive = false;
+  bool m_themeInitialized = false;
+  bool m_winterConsumedMouse = false;
+  uint32_t m_cachedAchEggMask = 0;
+  size_t m_cachedAchSnowmen = 0;
+  size_t m_cachedAchMaxParts = 0;
+  bool m_cachedAchHonked = false;
+  float m_targetDisplayHz = 60.0f;
+  struct ToastSpark {
+    glm::vec2 pos{};
+    glm::vec2 vel{};
+    glm::vec4 color{};
+    float size = 4.0f;
+    float aspect = 2.0f;
+    float life = 0.0f;
+    float maxLife = 0.8f;
+    float angle = 0.0f;
+    float spin = 0.0f;
+  };
+
+  struct AchievementToast {
+    static constexpr float kBaseDuration = 4.0f;
+    static constexpr float kFastDuration = 2.8f;
+    const char *title = "";
+    const char *category = "";
+    size_t index = 0;
+    float elapsed = 0.0f;
+    float duration = kBaseDuration;
+    bool started = false;
+  };
+
   std::vector<Button> m_exitPromptButtons;
   int m_selectedExitButton = 0;
+  std::deque<AchievementToast> m_achievementToasts;
+  std::vector<ToastSpark> m_toastSparks;
+  std::array<uint64_t, 2> m_announcedAchievements{};
 
   void InitializeSDL();
   void InitializeGPU();
@@ -129,10 +208,12 @@ private:
   void PumpEventsAndUpdate();
   void UpdateTiming();
   void Update();
+  void UpdateAchievementToasts(float dt);
   void Render();
   void Shutdown();
 
   void HandleExitPromptInput();
+  void RenderAchievementToasts();
   void RenderExitPrompt();
 
   void UpdateWindowSize();

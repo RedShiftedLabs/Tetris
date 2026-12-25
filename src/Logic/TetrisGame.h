@@ -96,6 +96,21 @@ public:
   [[nodiscard]] int Quads() const {
     return m_quads;
   }
+  [[nodiscard]] int Doubles() const { return m_doubles; }
+  [[nodiscard]] int Triples() const { return m_triples; }
+  [[nodiscard]] int TSpinMinis() const { return m_tSpinMinis; }
+  [[nodiscard]] int TSpinSingles() const { return m_tSpinSingles; }
+  [[nodiscard]] int TSpinDoubles() const { return m_tSpinDoubles; }
+  [[nodiscard]] int TSpinTriples() const { return m_tSpinTriples; }
+  [[nodiscard]] int B2Bs() const { return m_b2bs; }
+  [[nodiscard]] int MaxB2BStreak() const { return m_maxB2BStreak; }
+  [[nodiscard]] int Holds() const { return m_holds; }
+  [[nodiscard]] int HardDrops() const { return m_hardDrops; }
+  [[nodiscard]] int Flips180() const { return m_flips180; }
+  [[nodiscard]] int Flip180Clears() const { return m_flip180Clears; }
+  [[nodiscard]] int BufferedActions() const { return m_bufferedActions; }
+  [[nodiscard]] bool DangerRecovered() const { return m_dangerRecovered; }
+  [[nodiscard]] bool ClutchLock() const { return m_clutchLock; }
   [[nodiscard]] bool B2BActive() const {
     return m_difficult;
   }
@@ -153,6 +168,13 @@ private:
   int m_score = 0, m_startLevel = 1, m_level = 1, m_targetLines = 40,
       m_totalLinesCleared = 0, m_comboCount = 0;
   int m_pieces = 0, m_bestCombo = 0, m_spins = 0, m_perfects = 0, m_quads = 0;
+  int m_doubles = 0, m_triples = 0, m_tSpinMinis = 0, m_tSpinSingles = 0,
+      m_tSpinDoubles = 0, m_tSpinTriples = 0;
+  int m_b2bs = 0, m_b2bStreak = 0, m_maxB2BStreak = 0;
+  int m_holds = 0, m_hardDrops = 0, m_flips180 = 0, m_flip180Clears = 0,
+      m_bufferedActions = 0;
+  bool m_flippedThisPiece = false, m_wasInDanger = false,
+       m_dangerRecovered = false, m_clutchLock = false;
   int m_totalAttack = 0, m_finesseFaults = 0, m_piecePresses = 0;
   double m_elapsed = 0;
   float m_fallTimer = 0, m_lockTimer = 0;
@@ -180,6 +202,8 @@ private:
   Tetromino m_lastLockedPiece{TetrominoType::I};
   float m_lockFlashTimer = 0.0f;
   float m_garbageFlashTimer = 0.0f;
+  float m_spawnAnimTimer = 0.0f;
+  float m_rotateAnimTimer = 0.0f;
   int m_garbageFlashRows = 0;
   static constexpr float CLEAR_ANIMATION_DURATION = 0.3f;
   static constexpr float LOCK_DELAY = 0.5f;
@@ -187,6 +211,8 @@ private:
   static constexpr float DROP_BEAM_DURATION = 0.18f;
   static constexpr float LOCK_FLASH_DURATION = 0.13f;
   static constexpr float GARBAGE_FLASH_DURATION = 0.24f;
+  static constexpr float SPAWN_ANIM_DURATION = 0.13f;
+  static constexpr float ROTATE_ANIM_DURATION = 0.095f;
 
   void UpdateVisualEffects(float deltaTime);
 

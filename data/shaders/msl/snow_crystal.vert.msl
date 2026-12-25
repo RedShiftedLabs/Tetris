@@ -1,0 +1,40 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct SnowParams
+{
+    float4x4 uViewProj;
+};
+
+struct main0_out
+{
+    float2 v_local [[user(locn0)]];
+    float4 v_color [[user(locn1)]];
+    float4 v_seed [[user(locn2)]];
+    float4 gl_Position [[position]];
+};
+
+struct main0_in
+{
+    float2 aQuadPos [[attribute(0)]];
+    float4 aCenterSize [[attribute(1)]];
+    float4 aColor [[attribute(2)]];
+    float4 aSeedParams [[attribute(3)]];
+};
+
+vertex main0_out main0(main0_in in [[stage_in]], constant SnowParams& u [[buffer(0)]])
+{
+    main0_out out = {};
+    float c = cos(in.aCenterSize.w);
+    float s = sin(in.aCenterSize.w);
+    float2 scaled = in.aQuadPos * (in.aCenterSize.z * 2.400000095367431640625);
+    float2 rotated = float2((scaled.x * c) - (scaled.y * s), (scaled.x * s) + (scaled.y * c));
+    out.gl_Position = u.uViewProj * float4(in.aCenterSize.xy + rotated, 0.0, 1.0);
+    out.v_local = in.aQuadPos * 2.400000095367431640625;
+    out.v_color = in.aColor;
+    out.v_seed = in.aSeedParams;
+    return out;
+}
+

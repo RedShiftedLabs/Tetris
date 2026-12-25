@@ -42,9 +42,9 @@ struct ReplayData {
 class ReplayRecorder {
 public:
   void Begin(const TetrisGame &game, int delay, int rate, int sdf,
-             std::string playerName);
+             const std::string &playerName);
   void RecordTick(Controls controls);
-  ReplayData Finish(const TetrisGame &game) const;
+  [[nodiscard]] ReplayData Finish(const TetrisGame &game) const;
 
 private:
   ReplayData m_data;

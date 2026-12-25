@@ -2,6 +2,7 @@
 #include "GameStateManager.h"
 #include "Icons.h"
 #include "RenderUtils.h"
+#include "Seasonal/WinterWorld.h"
 #include <array>
 #include <string>
 
@@ -85,6 +86,7 @@ void GuideState::Render(Application *app, Renderer *renderer) {
             RenderUtils::CreateUIProjection(screen)};
   renderer->BeginFrame(ui.projection);
   ui.Background(screen, true);
+  app->RenderWinterBackdrop(screen);
 
   ui.Label("Field Guide", at(0, 336), 32 * s);
   ui.Label(kPageTitles[m_page], at(0, 272), 18 * s, Pink, "Title", 360 * s);
@@ -163,5 +165,24 @@ void GuideState::Render(Application *app, Renderer *renderer) {
   }
 
   DrawButtons(ui, m_buttons, m_selected);
+  app->RenderWinterForeground(ui);
   renderer->EndFrame();
+}
+
+void GuideState::GatherWinterObstacles(Seasonal::WinterWorld &world) const {
+  if (!m_app) {
+    return;
+  }
+  const glm::vec2 screen = m_app->GetFramebufferDimensions();
+  const float s = Scale(screen);
+  auto at = [&](float x, float y) {
+    return screen * .5f + glm::vec2(x, y) * s;
+  };
+  uint32_t id = 1;
+  world.RegisterObstacle(
+      {at(0, -18), glm::vec2(556, 480) * s, true, true, false, id++});
+  for (const auto &b : m_buttons) {
+    world.RegisterObstacle({b.center, b.size, true, true, false, id++});
+  }
+  world.ConfigureSceneDecor(Seasonal::DecorSceneKind::MenuSub, screen, 285.0f * s);
 }

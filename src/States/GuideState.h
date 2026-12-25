@@ -12,6 +12,10 @@ public:
   void Render(Application *app, Renderer *renderer) override;
   void OnResize(int, int) override { Layout(); }
   bool Back() override;
+  [[nodiscard]] WinterScreenPolicy WinterPolicy() const override {
+    return {true, true, false};
+  }
+  void GatherWinterObstacles(Seasonal::WinterWorld &) const override;
 
 private:
   std::vector<Button> m_buttons;

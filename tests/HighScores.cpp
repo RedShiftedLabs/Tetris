@@ -1,43 +1,122 @@
+#include "BinarySave.h"
 #include "HighScoreManager.h"
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+  bool CorruptFile(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    if (bytes.size() < 25) {
+      return false;
+    }
+    bytes.back() ^= 0x5Au;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    return bool(out);
+  }
+} // namespace
 
 int main() {
-  // Use a disposable path in the build tree, never the player's save.
-  const std::filesystem::path path = u8"score test \u2605.txt";
-  std::filesystem::remove(path);
-  HighScoreManager scores(path);
+  namespace fs = std::filesystem;
+  const fs::path path = u8"score test \u2605.tsav";
+  const fs::path bak = BinarySave::BackupPath(path);
+  fs::remove(path);
+  fs::remove(bak);
+
+  HighScoreManager scores(path, false, 0, 0);
   scores.Load();
   scores.Save();
-  if (!scores.GetScores().empty() || std::filesystem::exists(path)) {
+  if (!scores.GetScores().empty() || fs::exists(path)) {
     std::cerr << "Loading a missing file should leave it untouched\n";
     return 1;
   }
 
   for (int score = 0; score <= 1000; score += 100) {
-    scores.AddScore(score, score == 600 ? "pro 1" : "AAA");
+    scores.AddScore(score, score == 600 ? "pro 1" : "AAA", score / 10,
+                    1 + score / 150, score * 95);
   }
   scores.Save();
 
-  HighScoreManager reloaded(path);
+  // Save a second bucket into the same unified records.tsav database.
+  HighScoreManager sprint(path, true, 1, 40);
+  sprint.AddScore(32500, "SPRINT", 40, 4, 32500);
+  sprint.AddScore(29100, "ACE", 40, 4, 29100);
+  sprint.Save();
+
+  HighScoreManager reloaded(path, false, 0, 0);
   reloaded.Load();
   const auto &entries = reloaded.GetScores();
   if (entries.size() != 10 || entries.front().score != 1000 ||
       entries.back().score != 100 || entries.front().date.size() != 10 ||
-      entries.front().name != "AAA" ||
-      entries[4].name != "PRO1" ||
+      entries.front().name != "AAA" || entries[4].name != "PRO 1" ||
+      entries.front().lines != 100 || entries.front().level != 7 ||
+      entries.front().durationMs != 95000 ||
       reloaded.GetScorePosition(600) != 5 || reloaded.IsHighScore(100) ||
       !reloaded.IsHighScore(101)) {
-    std::filesystem::remove(path);
-    std::cerr << "Top ten scores or tags did not survive a save and reload\n";
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "Top ten scores or tags did not survive a binary reload\n";
     return 1;
   }
-  if (!reloaded.RenameEntry(5, "king") ||
-      reloaded.GetScores()[4].name != "KING") {
-    std::filesystem::remove(path);
+  if (!reloaded.RenameEntry(5, "redshifted labs") ||
+      reloaded.GetScores()[4].name != "REDSHIFTED LABS") {
+    fs::remove(path);
+    fs::remove(bak);
     std::cerr << "RenameEntry failed\n";
     return 1;
   }
-  std::filesystem::remove(path);
+  reloaded.Save();
+
+  HighScoreManager sprintReloaded(path, true, 1, 40);
+  sprintReloaded.Load();
+  if (sprintReloaded.GetScores().size() != 2 ||
+      sprintReloaded.GetScores().front().score != 29100 ||
+      sprintReloaded.GetScores().front().name != "ACE") {
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "Unified multi-bucket records failed to stay isolated\n";
+    return 1;
+  }
+
+  // Corrupt primary and verify automatic recovery from rolling .bak backup.
+  if (!CorruptFile(path)) {
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "Failed to corrupt test fixture\n";
+    return 1;
+  }
+  HighScoreManager recovered(path, false, 0, 0);
+  recovered.Load();
+  if (recovered.GetScores().size() != 10 ||
+      recovered.GetScores()[4].name != "PRO 1") {
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "Backup recovery failed on corrupted primary records.tsav\n";
+    return 1;
+  }
+
+  if (!HighScoreManager::ClearAllBuckets(path)) {
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "ClearAllBuckets failed\n";
+    return 1;
+  }
+  HighScoreManager cleared(path, true, 1, 40);
+  cleared.Load();
+  if (!cleared.GetScores().empty()) {
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "ClearAllBuckets left scores behind\n";
+    return 1;
+  }
+
+  fs::remove(path);
+  fs::remove(bak);
   return 0;
 }

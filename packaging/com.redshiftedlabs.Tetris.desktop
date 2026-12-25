@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Tetris
-Exec=Tetris
+Exec=Tetris %f
 Icon=com.redshiftedlabs.Tetris
 Terminal=false
 Categories=Game;BlocksGame;
+MimeType=application/x-tetris-save;
 StartupWMClass=Tetris

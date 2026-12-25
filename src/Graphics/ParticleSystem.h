@@ -25,7 +25,7 @@ struct Particle {
   float initialAlpha = 1.0f;
   bool preserveRotation = false;
 
-  bool IsActive() const { return life > 0.0f; }
+  [[nodiscard]] bool IsActive() const { return life > 0.0f; }
 };
 
 class ParticleSystem {
@@ -43,6 +43,11 @@ public:
   void EmitTSpinBurst(const TetrisCell &cell, const Tetromino &piece, bool mini,
                       int linesCleared);
   void EmitGarbageSlamBurst(const TetrisCell &cell, int lines);
+  void EmitWinterLockBurst(const TetrisCell &cell,
+                           const Tetromino &landingPiece);
+  void EmitIceLineShatter(const TetrisCell &cell, const PlaceResult &result,
+                          int comboCount);
+  void EmitWinterFirework(glm::vec2 center, float scale);
   [[nodiscard]] size_t ActiveCount() const { return m_activeParticleCount; }
 
 private:

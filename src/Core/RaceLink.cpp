@@ -360,7 +360,7 @@ bool RaceLink::Receive(RaceFrame &frame, uint32_t &seed) {
   }
   m->received = 0;
   m->last = Clock::now();
-  const uint8_t sdfIdx = static_cast<uint8_t>((data[3] >> 2) & 7u);
+  const auto sdfIdx = static_cast<uint8_t>((data[3] >> 2) & 7u);
   if (data[0] != 'T' || data[1] != 'R' || data[2] != 1 || data[3] > 0x1F ||
       sdfIdx >= SdfWireOrder.size() || Get(data, 8) >= (1 << ActionCount) ||
       Get(data, 10) >= (1 << ActionCount) || Get(data, 12) > 400 ||

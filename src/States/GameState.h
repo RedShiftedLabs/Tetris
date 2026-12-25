@@ -4,6 +4,15 @@
 
 class Application;
 class Renderer;
+namespace Seasonal {
+class WinterWorld;
+}
+
+struct WinterScreenPolicy {
+  bool allowSnowInteraction = true;
+  bool allowSnowmanBuilder = true;
+  bool isGameplayActive = false;
+};
 
 class GameState {
 public:
@@ -21,6 +30,8 @@ public:
     (void)newWidth;
     (void)newHeight;
   }
+  [[nodiscard]] virtual WinterScreenPolicy WinterPolicy() const { return {}; }
+  virtual void GatherWinterObstacles(Seasonal::WinterWorld &) const {}
 
 protected:
   Application *m_app = nullptr;

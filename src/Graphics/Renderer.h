@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
@@ -20,6 +21,12 @@ public:
       float layer;
     };
     Vertex v[4];
+  };
+
+  struct SnowInstance {
+    glm::vec4 centerSize; // x, y, radiusPx, rotationRad
+    glm::vec4 color;
+    glm::vec4 seedParams; // arms, branches, type, shimmer
   };
 
   Renderer();
@@ -40,7 +47,10 @@ public:
   void EndSceneAndDrawBloom(float intensity = 0.30f, float threshold = 0.68f,
                             float impactPunch = 0.0f);
   void EndSceneWithoutBloom();
-  bool EndSceneAndReadbackRGBA(std::vector<uint8_t> &outRgba);
+  bool EndSceneAndReadbackRGBA(std::vector<uint8_t> &outRgba,
+                               bool applyBloom = false,
+                               float intensity = 0.24f,
+                               float threshold = 0.68f);
 
   void BeginFrame(const glm::mat4 &projection,
                   const glm::mat4 &view = glm::mat4(1.0f));
@@ -56,7 +66,27 @@ public:
 
   void DrawBackdrop(glm::vec2 size, glm::vec4 blue, glm::vec4 violet,
                     float time, bool menu, float intensity = 0.0f,
-                    float danger = 0.0f, bool kingArena = false);
+                    float danger = 0.0f, bool kingArena = false,
+                    float lightBlend = 0.0f);
+  void DrawFrostCorners(glm::vec2 size, float time, float intensity,
+                        float lightBlend, float warmBounce = 0.6f);
+  void PushScissor(const glm::vec2 &bottomLeftPx, const glm::vec2 &sizePx,
+                   float framebufferHeight);
+  void ClearScissor();
+  bool UploadWinterPixelAtlas(int width, int height, const uint8_t *albedoRgba,
+                              const uint8_t *attrRgba);
+  void ReleaseWinterAtlas();
+  [[nodiscard]] bool HasWinterAtlas() const;
+  void SetWinterAtlasEnv(float timeSec, float lightBlend);
+  void DrawAtlasSprite(const glm::mat4 &transform, const glm::vec2 &uvMin,
+                       const glm::vec2 &uvMax,
+                       const glm::vec4 &tint = glm::vec4(1.0f),
+                       float shaderMode = 0.0f);
+  void DrawSnowCrystals(const SnowInstance *instances, size_t count,
+                        const glm::mat4 &projection);
+  [[nodiscard]] float DetectedDisplayHz() const;
+  void DrawSaveIconBackdrop(glm::vec4 primary, glm::vec4 secondary,
+                            bool smallMode = false);
   void DrawRoundedPanel(const glm::vec2 &position, const glm::vec2 &size,
                         const glm::vec4 &color, float cornerRadius,
                         float borderWidth, const glm::vec4 &borderColor,

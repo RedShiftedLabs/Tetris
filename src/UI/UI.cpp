@@ -2,6 +2,7 @@
 #include "Icons.h"
 #include "InputManager.h"
 #include "RenderUtils.h"
+#include "Seasonal/WinterWorld.h"
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <cmath>
@@ -49,8 +50,12 @@ void UI::Reset() {
   m_level = 1;
   m_quads = 0;
   m_spins = 0;
+  m_pieces = 0;
+  m_holdType = -1;
+  m_nextType = -1;
+  m_canHold = true;
   m_b2b = false;
-  m_scorePulse = m_levelPulse = m_rimPulse = 0;
+  m_scorePulse = m_levelPulse = m_rimPulse = m_holdPulse = m_nextPulse = 0;
   m_rimColor = Lime;
 }
 
@@ -58,6 +63,20 @@ void UI::Update(float dt, const TetrisGame &game) {
   m_scorePulse = std::max(0.f, m_scorePulse - dt * 2.7f);
   m_levelPulse = std::max(0.f, m_levelPulse - dt);
   m_rimPulse = std::max(0.f, m_rimPulse - dt * 1.85f);
+  m_holdPulse = std::max(0.f, m_holdPulse - dt * 3.8f);
+  m_nextPulse = std::max(0.f, m_nextPulse - dt * 4.2f);
+
+  const auto held = game.GetHeldPiece();
+  const int curHold = held ? static_cast<int>(held->GetType()) : -1;
+  const int curNext = static_cast<int>(game.GetNextPiece(0).GetType());
+  if ((m_canHold && !game.CanHold()) ||
+      (curHold >= 0 && curHold != m_holdType)) {
+    m_holdPulse = 1.f;
+  }
+  if (m_nextType >= 0 &&
+      (curNext != m_nextType || game.Pieces() != m_pieces)) {
+    m_nextPulse = 1.f;
+  }
 
   if (m_score < game.GetScore()) {
     m_scorePulse = 1;
@@ -72,7 +91,7 @@ void UI::Update(float dt, const TetrisGame &game) {
     m_rimColor = m_b2b ? glm::vec4(1.f, 0.78f, 0.18f, 1.f) : Pink;
   }
 
-  const float target = static_cast<float>(game.GetScore());
+  const auto target = static_cast<float>(game.GetScore());
   if (ReducedMotion || target < m_displayScore) {
     m_displayScore = target;
   } else if (m_displayScore < target) {
@@ -82,12 +101,16 @@ void UI::Update(float dt, const TetrisGame &game) {
   }
 
   if (ReducedMotion) {
-    m_scorePulse = m_levelPulse = m_rimPulse = 0;
+    m_scorePulse = m_levelPulse = m_rimPulse = m_holdPulse = m_nextPulse = 0;
   }
   m_score = game.GetScore();
   m_level = game.GetLevel();
   m_quads = game.Quads();
   m_spins = game.Spins();
+  m_pieces = game.Pieces();
+  m_holdType = curHold;
+  m_nextType = curNext;
+  m_canHold = game.CanHold();
   m_b2b = game.B2BActive();
 }
 
@@ -99,14 +122,13 @@ void UI::RenderBoard(const Canvas &ui, float danger) const {
       ReducedMotion ? 0.85f
                     : 0.55f + 0.45f * std::sin(time * (6.f + 6.f * danger));
   glm::vec4 borderColor =
-      danger > 0.f ? glm::mix(Tint(Edge, .18f), Cherry, danger * pulse)
-                   : Tint(Edge, .18f);
+      danger > 0.f ? glm::mix(BoardRim, Cherry, danger * pulse) : BoardRim;
   if (m_rimPulse > 0.01f) {
     borderColor = glm::mix(borderColor, m_rimColor, m_rimPulse * 0.85f);
   }
-  ui.Panel(center, size + glm::vec2(18 * m_scale), m_scale,
-           Alpha(Surface, 0.90f), borderColor);
-  ui.Rect(center, size, Ink);
+  ui.Panel(center, size + glm::vec2(18 * m_scale), m_scale, BoardWell,
+           borderColor);
+  ui.Rect(center, size, BoardWell);
   // Inlaid corner markers keep the playfield distinct from the side panels.
   for (int x : {-1, 1}) {
     for (int y : {-1, 1}) {
@@ -120,9 +142,9 @@ void UI::RenderBoard(const Canvas &ui, float danger) const {
       if (danger >= 0.5f) {
         color = glm::mix(color, Cherry, danger * pulse);
       }
-      ui.Rect(corner - glm::vec2(x * 12 * m_scale, 0),
+      ui.Rect(corner - glm::vec2(static_cast<float>(x) * 12 * m_scale, 0),
               glm::vec2(28, 4) * m_scale, color);
-      ui.Rect(corner - glm::vec2(0, y * 12 * m_scale),
+      ui.Rect(corner - glm::vec2(0, static_cast<float>(y) * 12 * m_scale),
               glm::vec2(4, 28) * m_scale, color);
     }
   }
@@ -137,7 +159,7 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
     return center + glm::vec2(x, y * h / 348) * s;
   };
   const float label = std::max(10.f, 13 * s);
-  const float number = (m_portrait ? 18 : 22) * s;
+  const float number = static_cast<float>(m_portrait ? 18 : 22) * s;
   ui.Panel(center, glm::vec2(Rail, h) * s, s);
   const bool sprint = game.Mode() == GameMode::Sprint;
   const bool ultra = game.Mode() == GameMode::Ultra;
@@ -145,8 +167,18 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
       sprint ? ("Sprint " + std::to_string(game.GoalLines()) + "L")
              : ModeName(game.Mode());
   if (game.B2BActive()) {
+    const float b2bWave =
+        ReducedMotion
+            ? 0.f
+            : 0.5f +
+                  0.5f * std::sin(static_cast<float>(SDL_GetTicks() % 3600000) /
+                                  1000.f * 7.f);
+    const float pillScale = s * (1.f + 0.04f * b2bWave);
+    const glm::vec4 b2bColor =
+        glm::mix(Pink, glm::vec4(1.f, 0.78f, 0.18f, 1.f), 0.28f * b2bWave);
     ui.Label(modeTitle, at(-78, 140), label, Lime, "Title", 104 * s, 0);
-    ui.Pill(at(56, 140), glm::vec2(46, 18) * s, "B2B", s, Pink, Paper);
+    ui.Pill(at(56, 140), glm::vec2(46, 18) * pillScale, "B2B", pillScale,
+            b2bColor, Paper);
   } else {
     ui.Label(modeTitle, at(0, 140), label, Lime, "Title", 166 * s);
   }
@@ -162,7 +194,8 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
            at(80, 50), label, Paper, "Default", 90 * s, 1);
   ui.Rect(at(0, 22), {156 * s, 1.5f * s}, Edge);
   ui.Label("Level", at(-78, -11), label, Pink, "Default", 80 * s, 0);
-  ui.Label(PaddedNumber(game.GetLevel(), 2), at(78, -11), number * .92f,
+  ui.Label(PaddedNumber(game.GetLevel(), 2), at(78, -11),
+           number * .92f * (1.f + .26f * m_levelPulse),
            glm::mix(Paper, Pink, m_levelPulse), "Title", 68 * s, 1);
   ui.Label("Lines", at(-78, -48), label, Tint(Blue, .55f), "Default", 80 * s,
            0);
@@ -193,8 +226,9 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
 
   if (sprint && pbGhost && pbTimeMs > 0) {
     const float ghostFrac =
-        std::clamp(static_cast<float>(pbGhost->GetLinesCleared()) / goal, 0.f,
-                   1.f);
+        std::clamp(static_cast<float>(pbGhost->GetLinesCleared()) /
+                       static_cast<float>(goal),
+                   0.f, 1.f);
     const float barW = 161.f * s;
     const float markerX = at(0, -120).x - barW * 0.5f + barW * ghostFrac;
     ui.Rect({markerX, at(0, -120).y}, glm::vec2(3.f * s, 15.f * s), Lime);
@@ -222,15 +256,16 @@ void UI::GhostBoard(const Canvas &ui, const TetrisGame &ghost,
   ui.Panel(center, glm::vec2(138, 286) * s, s, Surface, Pink);
   ui.Label("PB GHOST", center + glm::vec2(0, 124 * s), 12 * s, Pink, "Title",
            124 * s);
-  ui.Rect(center + glm::vec2(0, -8 * s), glm::vec2(114, 224) * s, Ink);
+  ui.Rect(center + glm::vec2(0, -8 * s), glm::vec2(114, 224) * s, BoardWell);
 
   const float cellSize = 10.8f * s;
   auto drawCell = [&](int x, int y, glm::vec4 col) {
     if (y < Grid::BUFFER_ZONE || y >= Grid::ACTUAL_HEIGHT)
       return;
-    const float px = center.x + (x - 4.5f) * cellSize;
+    const float px = center.x + (static_cast<float>(x) - 4.5f) * cellSize;
     const float py =
-        center.y - 8.f * s + (9.5f - (y - Grid::BUFFER_ZONE)) * cellSize;
+        center.y - 8.f * s +
+        (9.5f - static_cast<float>(y - Grid::BUFFER_ZONE)) * cellSize;
     ui.Rect({px, py}, glm::vec2(cellSize * 0.9f), col);
   };
   for (int y = Grid::BUFFER_ZONE; y < Grid::ACTUAL_HEIGHT; ++y) {
@@ -266,43 +301,60 @@ void UI::Preview(const Canvas &ui, glm::vec2 center, const TetrisGame &game,
   const float h = m_portrait ? 128 : 216;
   const bool dimmedHold = hold && !game.CanHold();
   const glm::vec4 panelFill =
-      dimmedHold ? Alpha(Ink, 0.78f) : Alpha(Surface, 0.90f);
+      dimmedHold ? Alpha(BoardWell, 0.78f) : Alpha(Surface, 0.90f);
   const glm::vec4 panelBorder =
       dimmedHold ? Alpha(Edge, 0.48f)
                  : (hold && piece ? glm::mix(Edge, Pink, 0.25f) : Edge);
   ui.Panel(center, glm::vec2(Rail, h) * s, s, panelFill, panelBorder);
-  auto header = center + glm::vec2(0, (h * .5f - (m_portrait ? 24 : 35)) * s);
+  auto header =
+      center + glm::vec2(0, (h * .5f - static_cast<float>(m_portrait ? 24 : 35)) * s);
   const auto accent = hold ? (game.CanHold() ? Pink : Muted) : Lime;
-  ui.Label(hold ? "Hold" : "Next", header, (m_portrait ? 15 : 17) * s, accent);
+  ui.Label(hold ? "Hold" : "Next", header,
+           static_cast<float>(m_portrait ? 15 : 17) * s, accent);
   for (int sign : {-1, 1})
-    ui.Rect(header + glm::vec2(sign * 61 * s, 0), glm::vec2(30, 2) * s,
-            glm::mix(Edge, accent, .45f));
-  auto content = center - glm::vec2(0, (m_portrait ? 17 : 21) * s);
+    ui.Rect(header + glm::vec2(static_cast<float>(sign) * 61 * s, 0),
+            glm::vec2(30, 2) * s, glm::mix(Edge, accent, .45f));
+  auto content =
+      center - glm::vec2(0, static_cast<float>(m_portrait ? 17 : 21) * s);
   if (!hold) {
+    const float pulse = ReducedMotion ? 0.f : m_nextPulse * m_nextPulse;
     const glm::vec2 pedSize =
-        glm::vec2(m_portrait ? 142 : 156, m_portrait ? 44 : 86) * s;
+        glm::vec2(m_portrait ? 142 : 156, m_portrait ? 44 : 86) * s *
+        (1.f + 0.05f * pulse);
     const glm::vec2 pedCenter = center + glm::vec2(0, 2 * s);
-    ui.renderer.DrawRoundedPanel(glm::round(pedCenter - pedSize * .5f),
-                                 glm::round(pedSize), Alpha(Raised, 0.74f),
-                                 8 * s, std::max(1.f, s), Alpha(Lime, 0.42f),
-                                 ui.projection);
+    ui.renderer.DrawRoundedPanel(
+        glm::round(pedCenter - pedSize * .5f), glm::round(pedSize),
+        glm::mix(Alpha(Raised, 0.74f), Alpha(Lime, 0.24f), pulse * 0.55f),
+        8 * s, std::max(1.f, s),
+        glm::mix(Alpha(Lime, 0.42f), Paper, pulse * 0.55f), ui.projection);
     RenderUtils::RenderPiecePreview(&ui.renderer, *piece, pedCenter,
-                                    (m_portrait ? 20 : 31) * s);
+                                    static_cast<float>(m_portrait ? 20 : 31) * s *
+                                        (1.f + 0.12f * pulse));
     for (int i = 1; i < 5; i++)
       RenderUtils::RenderPiecePreview(
           &ui.renderer, game.GetNextPiece(i),
-          center + glm::vec2(45 * (i - 2.5f), m_portrait ? -39 : -64) * s,
+          center + glm::vec2(45 * (static_cast<float>(i) - 2.5f),
+                             static_cast<float>(m_portrait ? -39 : -64)) *
+                       s,
           10 * s);
   } else if (piece) {
+    const float pulse = ReducedMotion ? 0.f : m_holdPulse * m_holdPulse;
     const glm::vec2 pedSize =
-        glm::vec2(m_portrait ? 142 : 154, m_portrait ? 54 : 88) * s;
+        glm::vec2(m_portrait ? 142 : 154, m_portrait ? 54 : 88) * s *
+        (1.f + 0.06f * pulse);
+    const glm::vec4 baseFill =
+        dimmedHold ? Alpha(Ink, 0.52f) : Alpha(Raised, 0.58f);
+    const glm::vec4 baseBorder =
+        dimmedHold ? Alpha(Edge, 0.30f) : Alpha(Pink, 0.35f);
     ui.renderer.DrawRoundedPanel(
         glm::round(content - pedSize * .5f), glm::round(pedSize),
-        dimmedHold ? Alpha(Ink, 0.52f) : Alpha(Raised, 0.58f), 8 * s,
+        glm::mix(baseFill, Alpha(Pink, 0.26f), pulse * 0.55f), 8 * s,
         std::max(1.f, s),
-        dimmedHold ? Alpha(Edge, 0.30f) : Alpha(Pink, 0.35f), ui.projection);
+        glm::mix(baseBorder, dimmedHold ? Pink : Paper, pulse * 0.6f),
+        ui.projection);
     RenderUtils::RenderPiecePreview(&ui.renderer, *piece, content,
-                                    (m_portrait ? 30 : 35) * s);
+                                    static_cast<float>(m_portrait ? 30 : 35) * s *
+                                        (1.f + 0.14f * pulse));
   } else {
     const bool usePad = input && input->UsingGamepad();
     const std::string prompt =
@@ -336,8 +388,12 @@ void UI::Controls(const Canvas &ui, const Bindings &bindings,
     return SDL_GetScancodeName(SDL_Scancode(bindings.keys[i]));
   };
   for (int i = 0; i < 9; i++) {
-    auto pos = m_portrait ? At(-278 + (i % 3) * 195, -346 - (i / 3) * 35)
-                          : At(221, 43 - i * 32);
+    const int col = i % 3;
+    const int row = i / 3;
+    auto pos = m_portrait
+                   ? At(static_cast<float>(-278 + col * 195),
+                        static_cast<float>(-346 - row * 35))
+                   : At(221, 43.f - static_cast<float>(i) * 32.f);
     float w = m_portrait ? 50 : 63;
     std::string cap;
     if (i == 0) {
@@ -353,7 +409,7 @@ void UI::Controls(const Canvas &ui, const Bindings &bindings,
     ui.Key(cap, pos + glm::vec2(w * s * .5f, 0), w, s);
     ui.Label(i == 0 ? "Move" : ActionNames[i + 1],
              pos + glm::vec2((w + 8) * s, 0), 12 * s, Paper, "Default",
-             (m_portrait ? 118 : 94) * s, 0);
+             static_cast<float>(m_portrait ? 118 : 94) * s, 0);
   }
 }
 
@@ -386,5 +442,34 @@ void UI::Render(const Canvas &ui, const TetrisGame &game, int best,
              m_boardCenter - glm::vec2(0, (BoardHeight * .5f + 26) * m_scale),
              13 * m_scale, Alpha(Tint(Cherry, .35f * pulse), 0.7f + 0.3f * pulse),
              "Title");
+  }
+}
+
+void UI::GatherWinterObstacles(Seasonal::WinterWorld &world,
+                               bool hasPbGhost) const {
+  const float s = m_scale;
+  // Active Tetris board + rim: protect playfield & accumulate snow only on top frame
+  const glm::vec2 boardPanelSize =
+      glm::vec2(BoardWidth, BoardHeight) * s + glm::vec2(18.0f * s);
+  world.RegisterObstacle({m_boardCenter, boardPanelSize, true, true, true, 1});
+
+  const float statsH = m_portrait ? 250.0f : 348.0f;
+  const glm::vec2 statsCenter = m_portrait ? At(189, 197) : At(-302, 64);
+  world.RegisterObstacle(
+      {statsCenter, glm::vec2(Rail, statsH) * s, true, true, false, 2});
+
+  const float prevH = m_portrait ? 128.0f : 216.0f;
+  world.RegisterObstacle({m_portrait ? At(189, -10) : At(302, 242),
+                          glm::vec2(Rail, prevH) * s, true, true, false, 3});
+  world.RegisterObstacle({m_portrait ? At(189, -156) : At(-302, -242),
+                          glm::vec2(Rail, prevH) * s, true, true, false, 4});
+
+  if (!m_portrait) {
+    world.RegisterObstacle(
+        {At(302, -72), glm::vec2(Rail, 364.0f) * s, true, true, false, 5});
+    if (hasPbGhost && m_screen.x >= 1140.0f * s) {
+      world.RegisterObstacle(
+          {At(-485, 0), glm::vec2(138.0f, 286.0f) * s, true, true, false, 6});
+    }
   }
 }

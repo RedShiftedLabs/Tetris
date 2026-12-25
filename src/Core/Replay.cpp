@@ -1,11 +1,12 @@
 #include "Replay.h"
+#include "BinarySave.h"
 #include "HighScoreManager.h"
 #include "TetrisGame.h"
 #include <algorithm>
-#include <fstream>
-#include <sstream>
 
 namespace {
+constexpr uint32_t kMaxReplayBytes = 2u * 1024u * 1024u;
+
 std::string ModeSlug(GameMode mode, int targetLines) {
   switch (mode) {
   case GameMode::Marathon:
@@ -37,7 +38,7 @@ std::filesystem::path ReplayData::LastPath(const std::filesystem::path &dir) {
   if (dir.empty()) {
     return {};
   }
-  return dir / "replay-last.txt";
+  return dir / "replay-last.tsav";
 }
 
 std::filesystem::path ReplayData::BestPath(const std::filesystem::path &dir,
@@ -45,87 +46,86 @@ std::filesystem::path ReplayData::BestPath(const std::filesystem::path &dir,
   if (dir.empty() || IsVersus(mode)) {
     return {};
   }
-  return dir / ("replay-best-" + ModeSlug(mode, targetLines) + ".txt");
+  return dir / ("replay-best-" + ModeSlug(mode, targetLines) + ".tsav");
 }
 
 bool ReplayData::Save(const std::filesystem::path &file) const {
   if (file.empty() || spans.empty()) {
     return false;
   }
-  auto temp = file;
-  temp += ".tmp";
-  std::ofstream out(temp, std::ios::binary);
-  if (!out) {
-    return false;
-  }
-  out << "RPL1 " << static_cast<int>(mode) << ' ' << seed << ' ' << startLevel
-      << ' ' << targetLines << ' ' << delay << ' ' << rate << ' ' << sdf << ' '
-      << finalScore << ' ' << finalLines << ' ' << elapsedMs << ' '
-      << HighScoreManager::SanitizeTag(playerName) << '\n';
+  BinarySave::Writer w;
+  w.Reserve(64 + spans.size() * 5);
+  w.WriteU8(static_cast<uint8_t>(mode));
+  w.WriteU32(seed);
+  w.WriteU8(static_cast<uint8_t>(startLevel));
+  w.WriteU16(static_cast<uint16_t>(targetLines));
+  w.WriteU16(static_cast<uint16_t>(delay));
+  w.WriteU16(static_cast<uint16_t>(rate));
+  w.WriteU16(static_cast<uint16_t>(sdf));
+  w.WriteI32(finalScore);
+  w.WriteI32(finalLines);
+  w.WriteI32(elapsedMs);
+  w.WriteString(HighScoreManager::SanitizeTag(playerName));
+  w.WriteU32(static_cast<uint32_t>(spans.size()));
   for (const auto &span : spans) {
-    out << span.ticks << ' ' << span.pressed << ' ' << span.held << '\n';
+    w.WriteVarU32(span.ticks);
+    w.WriteU16(span.pressed);
+    w.WriteU16(span.held);
   }
-  out.close();
-  std::error_code ec;
-  if (out) {
-    std::filesystem::rename(temp, file, ec);
-  }
-  if (out && !ec) {
-    return true;
-  }
-  std::filesystem::remove(temp, ec);
-  return false;
+  return BinarySave::WriteFile(file, BinarySave::SaveKind::Replay, w.Data(),
+                               false);
 }
 
 std::optional<ReplayData>
 ReplayData::Load(const std::filesystem::path &file) {
-  std::error_code ec;
-  if (file.empty() || !std::filesystem::exists(file, ec) || ec ||
-      std::filesystem::file_size(file, ec) > 2 * 1024 * 1024) {
+  const auto packet = BinarySave::ReadFile(
+      file, BinarySave::SaveKind::Replay, kMaxReplayBytes, false);
+  if (!packet) {
     return std::nullopt;
   }
-  std::ifstream in(file);
-  if (!in) {
-    return std::nullopt;
-  }
-  std::string version;
-  int modeInt = 0;
+  BinarySave::Reader r(packet->payload);
+  uint8_t modeInt = 0, startLevel = 0;
+  uint16_t targetLines = 0, delay = 0, rate = 0, sdf = 0;
+  uint32_t spanCount = 0;
   ReplayData data;
-  if (!(in >> version >> modeInt >> data.seed >> data.startLevel >>
-        data.targetLines >> data.delay >> data.rate >> data.sdf >>
-        data.finalScore >> data.finalLines >> data.elapsedMs >>
-        data.playerName) ||
-      version != "RPL1" || modeInt < 0 || modeInt > int(GameMode::Daily)) {
+  if (!r.ReadU8(modeInt) || !r.ReadU32(data.seed) || !r.ReadU8(startLevel) ||
+      !r.ReadU16(targetLines) || !r.ReadU16(delay) || !r.ReadU16(rate) ||
+      !r.ReadU16(sdf) || !r.ReadI32(data.finalScore) ||
+      !r.ReadI32(data.finalLines) || !r.ReadI32(data.elapsedMs) ||
+      !r.ReadString(data.playerName, 32) || !r.ReadU32(spanCount)) {
+    return std::nullopt;
+  }
+  if (modeInt > static_cast<uint8_t>(GameMode::Daily) || spanCount == 0 ||
+      spanCount > 500000u) {
     return std::nullopt;
   }
   data.mode = static_cast<GameMode>(modeInt);
-  data.startLevel = std::clamp(data.startLevel, 1, 20);
-  data.targetLines = std::clamp(data.targetLines, 1, 1000);
-  data.delay = std::clamp(data.delay, 0, 400);
-  data.rate = std::clamp(data.rate, 0, 150);
-  data.sdf = std::clamp(data.sdf, 0, 40);
+  data.startLevel = std::clamp<int>(startLevel, 1, 20);
+  data.targetLines = std::clamp<int>(targetLines, 1, 1000);
+  data.delay = std::clamp<int>(delay, 0, 400);
+  data.rate = std::clamp<int>(rate, 0, 150);
+  data.sdf = std::clamp<int>(sdf, 0, 40);
   data.playerName = HighScoreManager::SanitizeTag(data.playerName);
+  data.spans.reserve(spanCount);
 
-  ReplaySpan span;
-  while (in >> span.ticks >> span.pressed >> span.held) {
-    if (span.ticks == 0 || span.ticks > 3600000u ||
+  for (uint32_t i = 0; i < spanCount; ++i) {
+    ReplaySpan span;
+    if (!r.ReadVarU32(span.ticks) || !r.ReadU16(span.pressed) ||
+        !r.ReadU16(span.held) || span.ticks == 0 || span.ticks > 3600000u ||
         span.pressed >= (1u << ActionCount) ||
         span.held >= (1u << ActionCount)) {
       return std::nullopt;
     }
     data.spans.push_back(span);
-    if (data.spans.size() > 500000) {
-      return std::nullopt;
-    }
   }
-  if (data.spans.empty()) {
+  if (!r.AtEnd()) {
     return std::nullopt;
   }
   return data;
 }
 
 void ReplayRecorder::Begin(const TetrisGame &game, int delay, int rate, int sdf,
-                           std::string playerName) {
+                           const std::string &playerName) {
   m_data = {};
   m_data.mode = game.Mode();
   m_data.seed = game.Seed();

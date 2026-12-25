@@ -120,6 +120,8 @@ void TetrisGame::Spawn(TetrominoType type) {
   m_queuedRot = 0;
 
   if (doHold && m_canSwap) {
+    ++m_holds;
+    ++m_bufferedActions;
     const TetrominoType outgoing = type;
     if (m_heldPiece) {
       type = m_heldPiece->GetType();
@@ -142,14 +144,20 @@ void TetrisGame::Spawn(TetrominoType type) {
   for (auto block : Tetromino::GetShapeData(type, 0)) {
     top = std::min(top, int(block.y));
   }
-  m_currentPiece =
-    Tetromino(type, Grid::WIDTH / 2 - 1, Grid::BUFFER_ZONE - top);
+  m_currentPiece = Tetromino(type, static_cast<int8_t>(Grid::WIDTH / 2 - 1),
+                             static_cast<int8_t>(Grid::BUFFER_ZONE - top));
   m_rotated = false;
+  m_flippedThisPiece = false;
   m_lastKickIndex = 0;
   m_lockTimer = m_fallTimer = 0;
   m_lockResets = 0;
   m_piecePresses = 0;
+  m_spawnAnimTimer = SPAWN_ANIM_DURATION;
+  m_rotateAnimTimer = 0.0f;
 
+  if (initRot != 0) {
+    ++m_bufferedActions;
+  }
   if (initRot == 1 || initRot == 3) {
     const bool cw = (initRot == 1);
     auto rotated = m_currentPiece;
@@ -162,6 +170,8 @@ void TetrisGame::Spawn(TetrominoType type) {
       if (Fits(candidate)) {
         m_currentPiece = candidate;
         m_rotated = true;
+        m_flippedThisPiece = true;
+        ++m_flips180;
         m_lastKickIndex = static_cast<int>(k);
         if (m_audio) {
           m_audio->Play(SFX_ID::Rotate);
@@ -179,6 +189,8 @@ void TetrisGame::Spawn(TetrominoType type) {
       if (Fits(candidate)) {
         m_currentPiece = candidate;
         m_rotated = true;
+        m_flippedThisPiece = true;
+        ++m_flips180;
         m_lastKickIndex = static_cast<int>(k);
         if (m_audio) {
           m_audio->Play(SFX_ID::Rotate);
@@ -194,6 +206,7 @@ void TetrisGame::Spawn(TetrominoType type) {
   }
   if (m_rotated) {
     m_piecePresses = 1;
+    m_rotateAnimTimer = ROTATE_ANIM_DURATION;
   }
   if (m_mode != GameMode::Zen && FallInterval() <= 0.f) {
     while (Fall()) {}
@@ -208,6 +221,9 @@ void TetrisGame::Reposition(Tetromino piece, bool rotated, int kickIndex) {
   m_currentPiece = piece;
   m_rotated = rotated;
   m_lastKickIndex = rotated ? kickIndex : 0;
+  if (rotated) {
+    m_rotateAnimTimer = ROTATE_ANIM_DURATION;
+  }
   if (m_audio) {
     m_audio->Play(rotated ? SFX_ID::Rotate : SFX_ID::Move);
   }
@@ -221,7 +237,7 @@ void TetrisGame::Shift(int dx) {
     return;
   }
   auto next = m_currentPiece;
-  next.Move(dx, 0);
+  next.Move(static_cast<int8_t>(dx), 0);
   if (Fits(next)) {
     Reposition(next, false);
   }
@@ -264,6 +280,8 @@ void TetrisGame::Rotate180() {
     auto candidate = rotated;
     candidate.Move(kicks[k].x, kicks[k].y);
     if (Fits(candidate)) {
+      m_flippedThisPiece = true;
+      ++m_flips180;
       Reposition(candidate, true, static_cast<int>(k));
       return;
     }
@@ -280,6 +298,7 @@ void TetrisGame::HoldPiece() {
     }
     return;
   }
+  ++m_holds;
   const auto old = m_currentPiece.GetType();
   const bool swapping = m_heldPiece.has_value();
   Spawn(m_heldPiece ? m_heldPiece->GetType() : m_pieceGenerator.getNext());
@@ -336,6 +355,12 @@ void TetrisGame::UpdateVisualEffects(float deltaTime) {
   if (m_lockFlashTimer > 0.f) {
     m_lockFlashTimer = std::max(0.f, m_lockFlashTimer - deltaTime);
   }
+  if (m_spawnAnimTimer > 0.f) {
+    m_spawnAnimTimer = std::max(0.f, m_spawnAnimTimer - deltaTime);
+  }
+  if (m_rotateAnimTimer > 0.f) {
+    m_rotateAnimTimer = std::max(0.f, m_rotateAnimTimer - deltaTime);
+  }
   if (m_garbageFlashTimer > 0.f) {
     m_garbageFlashTimer = std::max(0.f, m_garbageFlashTimer - deltaTime);
     if (m_garbageFlashTimer <= 0.f) {
@@ -366,9 +391,9 @@ PlaceResult TetrisGame::Drop() {
     m_currentPiece.FillBlockPositions(startPos);
     ghost.FillBlockPositions(ghostPos);
     for (size_t i = 0; i < Tetromino::BLOCKS_PER_PIECE; ++i) {
-      const int colX = startPos[i].x;
-      const int topY = startPos[i].y;
-      const int botY = ghostPos[i].y;
+      const int colX = static_cast<int8_t>(startPos[i].x) + 0;
+      const int topY = static_cast<int8_t>(startPos[i].y) + 0;
+      const int botY = static_cast<int8_t>(ghostPos[i].y) + 0;
       int found = -1;
       for (int c = 0; c < beam.columnCount; ++c) {
         if (beam.columns[c].x == colX) {
@@ -398,6 +423,7 @@ PlaceResult TetrisGame::Drop() {
       m_audio->Play(SFX_ID::HardDrop);
     }
   }
+  ++m_hardDrops;
   return Lock();
 }
 
@@ -470,8 +496,8 @@ PlaceResult TetrisGame::Lock() {
   if (m_rotated && m_currentPiece.GetType() == TetrominoType::T) {
     const auto &blocks = m_currentPiece.GetBlocks();
     const Position tip = blocks[3];
-    const int8_t backX = static_cast<int8_t>(-tip.x);
-    const int8_t backY = static_cast<int8_t>(-tip.y);
+    const auto backX = static_cast<int8_t>(-tip.x);
+    const auto backY = static_cast<int8_t>(-tip.y);
     const std::array<Position, 2> frontOffsets =
         (tip.y != 0) ? std::array<Position, 2>{{{-1, tip.y}, {1, tip.y}}}
                      : std::array<Position, 2>{{{tip.x, -1}, {tip.x, 1}}};
@@ -509,6 +535,8 @@ PlaceResult TetrisGame::Lock() {
     }
   }
   m_lockFlashTimer = allInBuffer ? 0.f : LOCK_FLASH_DURATION;
+  m_spawnAnimTimer = 0.f;
+  m_rotateAnimTimer = 0.f;
   if (allInBuffer) {
     m_gameOver = true;
   } else if (m_piecePresses > 0) {
@@ -522,7 +550,7 @@ PlaceResult TetrisGame::Lock() {
     const int minValidX = -minBlockX;
     const int maxValidX = (Grid::WIDTH - 1) - maxBlockX;
     const int spawnX = Grid::WIDTH / 2 - 1;
-    const int curX = m_currentPiece.GetX();
+    const int curX = static_cast<int8_t>(m_currentPiece.GetX()) + 0;
     const int dx = std::abs(curX - spawnX);
     (void)minDx;
     (void)maxDx;
@@ -544,6 +572,9 @@ PlaceResult TetrisGame::Lock() {
   if (m_gameOver) {
     return result;
   }
+  if (m_lockResets >= 10) {
+    m_clutchLock = true;
+  }
 
   bool emptyAfterClear = true;
   for (int y = 0; y < Grid::ACTUAL_HEIGHT; ++y) {
@@ -560,6 +591,15 @@ PlaceResult TetrisGame::Lock() {
   result.linesCleared = static_cast<int>(result.clearedLineIndices.size());
   result.perfect = emptyAfterClear && result.linesCleared > 0;
   Score(result);
+  if (m_flippedThisPiece && result.linesCleared > 0) {
+    ++m_flip180Clears;
+  }
+  const float dangerNow = DangerLevel();
+  if (dangerNow >= 0.75f) {
+    m_wasInDanger = true;
+  } else if (m_wasInDanger && dangerNow <= 0.30f) {
+    m_dangerRecovered = true;
+  }
   m_canSwap = true;
   if (m_hasLineGoal && m_totalLinesCleared >= m_targetLines) {
     m_grid.clearCompleteLines();
@@ -589,6 +629,11 @@ void TetrisGame::Score(PlaceResult &r) {
     m_difficult = difficult;
     if (r.backToBack) {
       points = points * 3 / 2;
+      ++m_b2bs;
+      ++m_b2bStreak;
+      m_maxB2BStreak = std::max(m_maxB2BStreak, m_b2bStreak);
+    } else if (!difficult) {
+      m_b2bStreak = 0;
     }
     ++m_comboCount;
     m_bestCombo = std::max(m_bestCombo, m_comboCount);
@@ -600,6 +645,14 @@ void TetrisGame::Score(PlaceResult &r) {
     m_comboCount = 0;
   }
   m_spins += (r.tSpin || r.tSpinMini);
+  m_tSpinMinis += r.tSpinMini;
+  if (r.tSpin) {
+    m_tSpinSingles += (n == 1);
+    m_tSpinDoubles += (n == 2);
+    m_tSpinTriples += (n == 3);
+  }
+  m_doubles += (n == 2 && !r.tSpin && !r.tSpinMini);
+  m_triples += (n == 3 && !r.tSpin && !r.tSpinMini);
   m_perfects += r.perfect;
   m_quads += n == 4;
   r.points = points * m_level;
@@ -670,7 +723,7 @@ bool TetrisGame::ApplyGarbage(int count, int holeX) {
     bool lifted = false;
     for (int dy = 1; dy <= count; ++dy) {
       auto candidate = m_currentPiece;
-      candidate.Move(0, -dy);
+      candidate.Move(0, static_cast<int8_t>(-dy));
       if (Fits(candidate)) {
         m_currentPiece = candidate;
         lifted = true;
@@ -722,7 +775,7 @@ float TetrisGame::DangerLevel() const {
   if (screenY > 5) {
     return 0.f;
   }
-  float danger = std::clamp((6 - screenY) / 4.f, 0.25f, 1.f);
+  float danger = std::clamp(static_cast<float>(6 - screenY) / 4.f, 0.25f, 1.f);
   if (spawnThreat) {
     danger = std::max(danger, screenY <= 2 ? 1.f : 0.75f);
   }
@@ -744,8 +797,8 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
   constexpr glm::vec4 checkerColor{0.136f, 0.124f, 0.243f, 0.16f};
   for (int row = 0; row < Grid::VISIBLE_HEIGHT; ++row) {
     for (int col = (row & 1); col < Grid::WIDTH; col += 2) {
-      const float cx = origin.x + (col + 0.5f) * cellSize;
-      const float cy = origin.y + (row + 0.5f) * cellSize;
+      const float cx = origin.x + (static_cast<float>(col) + 0.5f) * cellSize;
+      const float cy = origin.y + (static_cast<float>(row) + 0.5f) * cellSize;
       glm::mat4 model = glm::translate(glm::mat4(1.0f), {cx, cy, 0.f});
       model = glm::scale(model, {cellSize, cellSize, 1.0f});
       renderer->AddQuadToBatch(model, checkerColor);
@@ -767,11 +820,11 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
             : 0.55f + 0.45f * std::sin(static_cast<float>(m_elapsed) *
                                        (6.f + 6.f * danger));
     for (int row = 0; row < 4; ++row) {
-      const float rowWeight = (4 - row) / 4.f;
+      const float rowWeight = static_cast<float>(4 - row) / 4.f;
       const float alpha = danger * pulse * rowWeight * 0.14f;
-      renderer->DrawQuad({origin.x, origin.y + row * cellSize, 0.f},
-                         {boardWidth, cellSize},
-                         {0.890625f, 0.1f, 0.34375f, alpha});
+      renderer->DrawQuad(
+          {origin.x, origin.y + static_cast<float>(row) * cellSize, 0.f},
+          {boardWidth, cellSize}, {0.890625f, 0.1f, 0.34375f, alpha});
     }
     if (danger >= 0.5f) {
       const float barHeight = std::max(2.f, cellSize * 0.10f);
@@ -795,17 +848,23 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
       constexpr int kSlices = 6;
       for (int c = 0; c < beam.columnCount; ++c) {
         const auto &col = beam.columns[c];
-        const float topY = std::max(
-            origin.y, origin.y + (col.topY - Grid::BUFFER_ZONE) * cellSize);
-        const float botY = std::min(
-            boardBottom,
-            origin.y + (col.bottomY + 1 - Grid::BUFFER_ZONE) * cellSize);
+        const float topY =
+            std::max(origin.y,
+                     origin.y +
+                         static_cast<float>(col.topY - Grid::BUFFER_ZONE) *
+                             cellSize);
+        const float botY =
+            std::min(boardBottom,
+                     origin.y +
+                         static_cast<float>(col.bottomY + 1 - Grid::BUFFER_ZONE) *
+                             cellSize);
         const float animTopY = topY + (botY - topY) * tailSweep;
         const float spanH = botY - animTopY;
         if (spanH <= 2.f) {
           continue;
         }
-        const float centerX = origin.x + (col.x + 0.5f) * cellSize;
+        const float centerX =
+            origin.x + (static_cast<float>(col.x) + 0.5f) * cellSize;
         const float sliceH = spanH / static_cast<float>(kSlices);
         for (int s = 0; s < kSlices; ++s) {
           const float tMid =
@@ -897,10 +956,12 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
           const int guideTop = std::max(0, minScreenY);
           const int guideBot = std::min(Grid::VISIBLE_HEIGHT - 1, maxScreenY);
           if (guideBot > guideTop && minCol <= maxCol) {
-            const float railX = origin.x + minCol * cellSize;
-            const float railY = origin.y + guideTop * cellSize;
-            const float railW = (maxCol - minCol + 1) * cellSize;
-            const float railH = (guideBot - guideTop + 1) * cellSize;
+            const float railX = origin.x + static_cast<float>(minCol) * cellSize;
+            const float railY = origin.y + static_cast<float>(guideTop) * cellSize;
+            const float railW =
+                static_cast<float>(maxCol - minCol + 1) * cellSize;
+            const float railH =
+                static_cast<float>(guideBot - guideTop + 1) * cellSize;
             renderer->DrawQuad({railX, railY, 0.f}, {railW, railH},
                                {color.r, color.g, color.b, 0.045f});
             const float edgeW = std::max(1.f, cellSize * 0.03f);
@@ -913,7 +974,20 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
         }
 
         if (showGhost) {
-          const glm::vec4 ghostTint(1.0f, 1.0f, 1.0f, 0.3f);
+          const float ghostPulse =
+              reducedMotion
+                  ? 0.5f
+                  : 0.5f + 0.5f * std::sin(static_cast<float>(m_elapsed) * 4.6f);
+          const float spawnGhost =
+              reducedMotion || m_spawnAnimTimer <= 0.f
+                  ? 1.0f
+                  : 1.0f - std::clamp(m_spawnAnimTimer / SPAWN_ANIM_DURATION,
+                                      0.f, 1.f);
+          const float ghostScale =
+              reducedMotion ? 1.0f : (0.93f + 0.04f * ghostPulse);
+          const glm::vec4 ghostTint(
+              1.0f, 1.0f, 1.0f,
+              (0.22f + 0.12f * ghostPulse) * (0.45f + 0.55f * spawnGhost));
           for (const auto &pos : ghostPos) {
             if (pos.y >= Grid::BUFFER_ZONE - 1 &&
                 Grid::isValidPosition(pos.x, pos.y)) {
@@ -923,7 +997,8 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
                       ? glm::vec4(ghostTint.r, ghostTint.g, ghostTint.b,
                                   ghostTint.a * 0.6f)
                       : ghostTint;
-              m_cell.DrawAt(renderer, pos.x, screenY, color, cellTint);
+              m_cell.DrawAt(renderer, pos.x, screenY, color, cellTint,
+                            ghostScale);
             }
           }
         }
@@ -933,14 +1008,32 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
     const float lockProg = LockProgress();
     const int resetsLeft = LockResetsRemaining();
     glm::vec4 activeTint(1.0f);
+    float activeScale = 1.0f;
+    if (!reducedMotion && m_spawnAnimTimer > 0.f) {
+      const float sp =
+          1.0f - std::clamp(m_spawnAnimTimer / SPAWN_ANIM_DURATION, 0.f, 1.f);
+      const float u = sp - 1.0f;
+      const float backOut = 1.0f + 2.4f * u * u * u + 1.4f * u * u;
+      activeScale *= 0.78f + 0.22f * backOut;
+      activeTint.a *= 0.65f + 0.35f * sp;
+    }
+    if (!reducedMotion && m_rotateAnimTimer > 0.f) {
+      const float rt =
+          std::clamp(m_rotateAnimTimer / ROTATE_ANIM_DURATION, 0.f, 1.f);
+      const float snap = rt * rt;
+      activeScale *= 1.0f + 0.065f * snap;
+      activeTint =
+          glm::mix(activeTint, glm::vec4(1.16f, 1.16f, 1.16f, 1.0f),
+                   0.38f * snap);
+    }
     if (lockProg > 0.f) {
       const float shade = 1.0f - 0.38f * lockProg;
-      activeTint = glm::vec4(shade, shade, shade, 1.0f);
+      activeTint = glm::vec4(shade, shade, shade, activeTint.a);
       if (lockProg > 0.65f || resetsLeft <= 3) {
         const float urgency =
             reducedMotion ? 0.55f : 0.5f + 0.5f * std::sin(m_lockTimer * 28.f);
         activeTint =
-            glm::mix(activeTint, glm::vec4(1.0f, 0.88f, 0.72f, 1.0f),
+            glm::mix(activeTint, glm::vec4(1.0f, 0.88f, 0.72f, activeTint.a),
                      0.45f * urgency);
       }
     }
@@ -957,7 +1050,8 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
                 ? glm::vec4(activeTint.r, activeTint.g, activeTint.b,
                             activeTint.a * 0.65f)
                 : activeTint;
-        m_cell.DrawAt(renderer, pos.x, screenY, currentColor, cellTint);
+        m_cell.DrawAt(renderer, pos.x, screenY, currentColor, cellTint,
+                      activeScale);
       }
     }
 
@@ -991,7 +1085,9 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
         for (int i = 0; i < MAX_LOCK_RESETS; ++i) {
           const bool available = i < resetsLeft;
           renderer->DrawQuad(
-              {trackX + i * pipStep + (pipStep - pipW) * 0.5f, pipY, 0.f},
+              {trackX + static_cast<float>(i) * pipStep +
+                   (pipStep - pipW) * 0.5f,
+               pipY, 0.f},
               {pipW, pipH},
               available ? glm::vec4(0.978f, 0.968f, 1.f, 0.85f)
                         : glm::vec4(0.890625f, 0.1f, 0.34375f, 0.45f));
@@ -1005,8 +1101,10 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
         std::clamp(m_garbageFlashTimer / GARBAGE_FLASH_DURATION, 0.f, 1.f);
     const int topScreenRow =
         std::max(0, Grid::VISIBLE_HEIGHT - m_garbageFlashRows);
-    const float slamY = origin.y + topScreenRow * cellSize;
-    const float slamH = (Grid::VISIBLE_HEIGHT - topScreenRow) * cellSize;
+    const float slamY =
+        origin.y + static_cast<float>(topScreenRow) * cellSize;
+    const float slamH =
+        static_cast<float>(Grid::VISIBLE_HEIGHT - topScreenRow) * cellSize;
     renderer->DrawQuad({origin.x, slamY, 0.f}, {boardWidth, slamH},
                        {0.96f, 0.16f, 0.36f, 0.24f * gt * gt});
     renderer->DrawQuad({origin.x, slamY, 0.f},
@@ -1041,7 +1139,8 @@ void TetrisGame::Render(Renderer *renderer, bool reducedMotion,
         continue;
       }
       const float rowMidY =
-          origin.y + (row - Grid::BUFFER_ZONE + 0.5f) * cellSize;
+          origin.y +
+          (static_cast<float>(row - Grid::BUFFER_ZONE) + 0.5f) * cellSize;
       if (maskAlpha > 0.01f) {
         glm::mat4 maskM =
             glm::translate(glm::mat4(1.f), {centerX, rowMidY, 0.f});

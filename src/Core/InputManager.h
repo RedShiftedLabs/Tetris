@@ -25,6 +25,9 @@ public:
   [[nodiscard]] bool IsKeyJustPressed(int key) const;
   [[nodiscard]] bool IsMouseButtonPressed(int button) const;
   [[nodiscard]] bool IsMouseButtonJustPressed(int button) const;
+  [[nodiscard]] bool IsMouseButtonJustReleased(int button) const;
+  [[nodiscard]] float WheelDeltaY() const { return m_wheelY; }
+  [[nodiscard]] bool MouseMoved() const { return m_mouseMoved; }
   [[nodiscard]] glm::vec2 GetMousePosition() const {
     return m_mousePos;
   }
@@ -52,6 +55,8 @@ private:
   bool m_keysJustPressed[SDL_SCANCODE_COUNT] = {};
   bool m_mouseButtonsPressed[5] = {};
   bool m_mouseButtonsJustPressed[5] = {};
+  bool m_mouseButtonsJustReleased[5] = {};
+  float m_wheelY = 0.0f;
   bool m_mouseMoved = false;
   bool m_usingGamepad = false;
   glm::vec2 m_mousePos{0.0f, 0.0f};

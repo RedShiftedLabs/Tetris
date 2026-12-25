@@ -2,7 +2,6 @@
 """Compile GLSL 450 shaders in shaders/ to SPIR-V, MSL, and HLSL (plus DXIL/DXBC if available)."""
 
 import argparse
-import os
 import pathlib
 import shutil
 import subprocess

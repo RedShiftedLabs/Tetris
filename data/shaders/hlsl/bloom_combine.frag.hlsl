@@ -27,8 +27,10 @@ void frag_main()
 {
     float bloomIntensity = u_params.x;
     float impactPunch = u_params.y;
+    bool preserveAlpha = u_params.z > 0.5f;
     float2 centered = TexCoords - 0.5f.xx;
-    float3 scene = sceneTexture.Sample(_sceneTexture_sampler, TexCoords).xyz;
+    float4 rawScene = sceneTexture.Sample(_sceneTexture_sampler, TexCoords);
+    float3 scene = rawScene.xyz;
     if (impactPunch > 0.001000000047497451305389404296875f)
     {
         float2 split = centered * (impactPunch * 0.00650000013411045074462890625f);
@@ -42,10 +44,17 @@ void frag_main()
     float3 color = scene + (bloom * bloomIntensity);
     float3 over = max(0.0f.xxx, color - 0.85000002384185791015625f.xxx);
     color = (color - over) + (over / (1.0f.xxx + (over * 0.449999988079071044921875f)));
-    float dist2 = dot(centered, centered);
-    float vignette = 1.0f - (smoothstep(0.180000007152557373046875f, 0.7200000286102294921875f, dist2) * 0.2199999988079071044921875f);
-    color *= vignette;
-    FragColor = float4(color, 1.0f);
+    if (!preserveAlpha)
+    {
+        float dist2 = dot(centered, centered);
+        float vignette = 1.0f - (smoothstep(0.180000007152557373046875f, 0.7200000286102294921875f, dist2) * 0.2199999988079071044921875f);
+        color *= vignette;
+        FragColor = float4(color, 1.0f);
+        return;
+    }
+    float bloomAlpha = clamp((max(bloom.x, max(bloom.y, bloom.z)) * bloomIntensity) * 0.85000002384185791015625f, 0.0f, 1.0f);
+    float outAlpha = clamp(rawScene.w + (bloomAlpha * (1.0f - rawScene.w)), 0.0f, 1.0f);
+    FragColor = float4(color, outAlpha);
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)

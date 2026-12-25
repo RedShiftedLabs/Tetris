@@ -34,6 +34,18 @@ enum class SFX_ID {
   MenuClick,
   MenuTab,
   Error,
+  // Phase 4 Seasonal & Interactive Snow SFX
+  SnowCrunch,
+  SnowScatter,
+  SnowballThrow,
+  SnowballShatter,
+  IceCrack,
+  PlowHorn,
+  FestiveChime,
+  OrnamentClink,
+  GiftPop,
+  WinterFanfare,
+  DistantBells,
   Count
 };
 
@@ -44,5 +56,11 @@ enum class Music_ID {
   ZenBGM,
   DailyBGM,
   VersusBGM,
-  KingBGM
+  KingBGM,
+  // Seasonal Holiday BGM
+  WinterMenuBGM,
+  WinterArcadeBGM,
+  WinterZenBGM,
+  WinterKingBGM,
+  WinterSleighStem
 };

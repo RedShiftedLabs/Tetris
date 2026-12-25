@@ -53,11 +53,11 @@ public:
   void RenderCenteredIcon(const glm::mat4 &projection, const std::string &icon,
                           glm::vec2 center, float size, const glm::vec4 &color);
 
-  glm::vec2 MeasureText(const std::string &fontFamilyName,
-                        const std::string &text, float scale,
-                        FontWeight weight = FontWeight::REGULAR) const;
+  [[nodiscard]] glm::vec2 MeasureText(const std::string &fontFamilyName,
+                                      const std::string &text, float scale,
+                                      FontWeight weight = FontWeight::REGULAR) const;
 
-  bool HasFont(const std::string &fontFamilyName) const;
+  [[nodiscard]] bool HasFont(const std::string &fontFamilyName) const;
 
 private:
   Renderer *m_renderer = nullptr;

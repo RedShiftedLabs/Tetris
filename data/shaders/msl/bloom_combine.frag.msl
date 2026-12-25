@@ -23,8 +23,10 @@ fragment main0_out main0(main0_in in [[stage_in]], constant CombineParams& u [[b
     main0_out out = {};
     float bloomIntensity = u.params.x;
     float impactPunch = u.params.y;
+    bool preserveAlpha = u.params.z > 0.5;
     float2 centered = in.TexCoords - float2(0.5);
-    float3 scene = sceneTexture.sample(sceneTextureSmplr, in.TexCoords).xyz;
+    float4 rawScene = sceneTexture.sample(sceneTextureSmplr, in.TexCoords);
+    float3 scene = rawScene.xyz;
     if (impactPunch > 0.001000000047497451305389404296875)
     {
         float2 split = centered * (impactPunch * 0.00650000013411045074462890625);
@@ -38,10 +40,17 @@ fragment main0_out main0(main0_in in [[stage_in]], constant CombineParams& u [[b
     float3 color = scene + (bloom * bloomIntensity);
     float3 over = fast::max(float3(0.0), color - float3(0.85000002384185791015625));
     color = (color - over) + (over / (float3(1.0) + (over * 0.449999988079071044921875)));
-    float dist2 = dot(centered, centered);
-    float vignette = 1.0 - (smoothstep(0.180000007152557373046875, 0.7200000286102294921875, dist2) * 0.2199999988079071044921875);
-    color *= vignette;
-    out.FragColor = float4(color, 1.0);
+    if (!preserveAlpha)
+    {
+        float dist2 = dot(centered, centered);
+        float vignette = 1.0 - (smoothstep(0.180000007152557373046875, 0.7200000286102294921875, dist2) * 0.2199999988079071044921875);
+        color *= vignette;
+        out.FragColor = float4(color, 1.0);
+        return out;
+    }
+    float bloomAlpha = fast::clamp((fast::max(bloom.x, fast::max(bloom.y, bloom.z)) * bloomIntensity) * 0.85000002384185791015625, 0.0, 1.0);
+    float outAlpha = fast::clamp(rawScene.w + (bloomAlpha * (1.0 - rawScene.w)), 0.0, 1.0);
+    out.FragColor = float4(color, outAlpha);
     return out;
 }
 

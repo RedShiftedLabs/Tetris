@@ -60,7 +60,7 @@ void ParticleSystem::Render(Renderer *renderer) {
         std::clamp(particle.life / particle.lifeTime, 0.0f, 1.0f);
     const float taper = 0.35f + 0.65f * lifeRatio;
 
-    glm::mat4 model = glm::mat4(1.0f);
+    auto model = glm::mat4(1.0f);
     model = glm::translate(model, glm::vec3(particle.position, 0.0f));
     model = glm::rotate(model, glm::radians(particle.rotation),
                         glm::vec3(0.0f, 0.0f, 1.0f));
@@ -105,14 +105,13 @@ void ParticleSystem::EmitHardDropBurst(const TetrisCell &cell,
 
   std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
   landingPiece.FillBlockPositions(positions);
-  for (size_t idx = 0; idx < positions.size(); ++idx) {
-    const auto &pos = positions[idx];
+  for (const auto &pos : positions) {
     if (pos.y < Grid::BUFFER_ZONE - 1) {
       continue;
     }
-    const float cx = offset.x + (pos.x + 0.5f) * cellSize;
+    const float cx = offset.x + (static_cast<float>(pos.x) + 0.5f) * cellSize;
     const float cy =
-        offset.y + (pos.y - Grid::BUFFER_ZONE + 0.82f) * cellSize;
+        offset.y + (static_cast<float>(pos.y - Grid::BUFFER_ZONE) + 0.82f) * cellSize;
 
     for (int i = 0; i < 4; ++i) {
       Particle p;
@@ -162,18 +161,19 @@ void ParticleSystem::EmitLineClearBurst(const TetrisCell &cell,
   }
   const float s = cellSize / 30.0f;
   const glm::vec2 offset = cell.GetGridOffsets();
-  const float boardW = Grid::WIDTH * cellSize;
+  const float boardW = static_cast<float>(Grid::WIDTH) * cellSize;
   const float centerX = offset.x + boardW * 0.5f;
   const float comboBoost =
-      1.0f + std::min(std::max(0, comboCount - 1), 5) * 0.16f;
+      1.0f + static_cast<float>(std::min(std::max(0, comboCount - 1), 5)) * 0.16f;
   const bool isQuad = (result.linesCleared >= 4);
   const glm::vec4 streakColor =
       isQuad ? Theme::Tint(Theme::Blue, 0.65f) : Theme::Paper;
 
   for (int row : result.clearedLineIndices) {
     const float rowY =
-        offset.y + (row - Grid::BUFFER_ZONE + 0.5f) * cellSize;
-    const int streakCount = static_cast<int>((isQuad ? 18 : 10) * comboBoost);
+        offset.y + (static_cast<float>(row - Grid::BUFFER_ZONE) + 0.5f) * cellSize;
+    const int streakCount =
+        static_cast<int>(static_cast<float>(isQuad ? 18 : 10) * comboBoost);
     for (int i = 0; i < streakCount; ++i) {
       Particle p;
       const float x = offset.x + Random::Float(0.0f, boardW);
@@ -192,7 +192,8 @@ void ParticleSystem::EmitLineClearBurst(const TetrisCell &cell,
       Emit(p);
     }
 
-    const int emberCount = static_cast<int>((isQuad ? 28 : 18) * comboBoost);
+    const int emberCount =
+        static_cast<int>(static_cast<float>(isQuad ? 28 : 18) * comboBoost);
     for (int i = 0; i < emberCount; ++i) {
       Particle p;
       p.position = {offset.x + Random::Float(0.0f, boardW), rowY};
@@ -214,7 +215,7 @@ void ParticleSystem::EmitLineClearBurst(const TetrisCell &cell,
         centerX, offset.y + (Grid::VISIBLE_HEIGHT * 0.55f) * cellSize};
     for (int i = 0; i < 44; ++i) {
       Particle p;
-      const float theta = (kTwoPi * i) / 44.0f;
+      const float theta = (kTwoPi * static_cast<float>(i)) / 44.0f;
       const float speed = Random::Float(150.f, 290.f) * s;
       p.position = boardCenter;
       p.velocity = {std::cos(theta) * speed, std::sin(theta) * speed - 40.f * s};
@@ -242,14 +243,15 @@ void ParticleSystem::EmitTSpinBurst(const TetrisCell &cell,
   const float s = cellSize / 30.0f;
   const glm::vec2 offset = cell.GetGridOffsets();
   const glm::vec2 center{
-      offset.x + (piece.GetX() + 0.5f) * cellSize,
-      offset.y + (piece.GetY() - Grid::BUFFER_ZONE + 0.5f) * cellSize};
+      offset.x + (static_cast<float>(piece.GetX()) + 0.5f) * cellSize,
+      offset.y + (static_cast<float>(piece.GetY() - Grid::BUFFER_ZONE) + 0.5f) *
+                     cellSize};
   const int count = mini ? 16 : (26 + linesCleared * 8);
   const float baseRadius = (mini ? 0.55f : 0.78f) * cellSize;
 
   for (int i = 0; i < count; ++i) {
     Particle p;
-    const float theta = (kTwoPi * i) / static_cast<float>(count) +
+    const float theta = (kTwoPi * static_cast<float>(i)) / static_cast<float>(count) +
                         Random::Float(-0.15f, 0.15f);
     const glm::vec2 radial{std::cos(theta), std::sin(theta)};
     const glm::vec2 tangent{-radial.y, radial.x};
@@ -298,6 +300,101 @@ void ParticleSystem::EmitGarbageSlamBurst(const TetrisCell &cell, int lines) {
                   : ((i % 3 == 1) ? Theme::Cherry : TetrisCell::GarbageColor());
     p.size = Random::Float(2.6f, 5.0f) * s;
     p.life = Random::Float(0.30f, 0.62f);
+    Emit(p);
+  }
+}
+
+void ParticleSystem::EmitWinterLockBurst(const TetrisCell &cell,
+                                         const Tetromino &landingPiece) {
+  const float cellSize = cell.GetSize();
+  if (cellSize <= 0.0f) {
+    return;
+  }
+  const float s = cellSize / 30.0f;
+  const glm::vec2 offset = cell.GetGridOffsets();
+  std::array<Position, Tetromino::BLOCKS_PER_PIECE> positions;
+  landingPiece.FillBlockPositions(positions);
+  for (const auto &pos : positions) {
+    if (pos.y < Grid::BUFFER_ZONE - 1) {
+      continue;
+    }
+    const float cx = offset.x + (static_cast<float>(pos.x) + 0.5f) * cellSize;
+    const float cy =
+        offset.y + (static_cast<float>(pos.y - Grid::BUFFER_ZONE) + 0.72f) * cellSize;
+    for (int i = 0; i < 3; ++i) {
+      Particle p;
+      p.position = {cx + Random::Float(-0.35f, 0.35f) * cellSize, cy};
+      p.velocity = {Random::Float(-68.f, 68.f) * s,
+                    Random::Float(-90.f, -15.f) * s};
+      p.gravity = 190.f * s;
+      p.drag = 2.8f;
+      p.color = (i == 0) ? Theme::SnowLit : Theme::FrostRim;
+      p.size = Random::Float(2.2f, 4.0f) * s;
+      p.life = Random::Float(0.28f, 0.58f);
+      p.angularVelocity = Random::Float(-180.f, 180.f);
+      Emit(p);
+    }
+  }
+}
+
+void ParticleSystem::EmitIceLineShatter(const TetrisCell &cell,
+                                        const PlaceResult &result,
+                                        int comboCount) {
+  if (result.linesCleared <= 0) {
+    return;
+  }
+  const float cellSize = cell.GetSize();
+  if (cellSize <= 0.0f) {
+    return;
+  }
+  const float s = cellSize / 30.0f;
+  const glm::vec2 offset = cell.GetGridOffsets();
+  const float boardW = static_cast<float>(Grid::WIDTH) * cellSize;
+  const float centerX = offset.x + boardW * 0.5f;
+  const int countPerRow = 14 + std::min(comboCount, 4) * 3;
+  for (int row : result.clearedLineIndices) {
+    const float rowY =
+        offset.y + (static_cast<float>(row - Grid::BUFFER_ZONE) + 0.5f) * cellSize;
+    for (int i = 0; i < countPerRow; ++i) {
+      Particle p;
+      const float x = offset.x + Random::Float(0.0f, boardW);
+      const float dir = (x < centerX) ? -1.0f : 1.0f;
+      p.position = {x, rowY + Random::Float(-0.2f, 0.2f) * cellSize};
+      p.velocity = {dir * Random::Float(95.f, 240.f) * s,
+                    Random::Float(-110.f, 35.f) * s};
+      p.gravity = 210.f * s;
+      p.drag = 2.0f;
+      p.aspect = 1.9f;
+      p.preserveRotation = true;
+      p.rotation = Random::Float(0.0f, 360.0f);
+      p.angularVelocity = Random::Float(-320.f, 320.f);
+      p.color = (i % 3 == 0)
+                    ? Theme::SnowLit
+                    : ((i % 3 == 1) ? Theme::FrostRim : Theme::HolidayGold);
+      p.size = Random::Float(2.5f, 4.4f) * s;
+      p.life = Random::Float(0.32f, 0.72f);
+      Emit(p);
+    }
+  }
+}
+
+void ParticleSystem::EmitWinterFirework(glm::vec2 center, float scale) {
+  for (int i = 0; i < 42; ++i) {
+    Particle p;
+    const float ang =
+        (kTwoPi * static_cast<float>(i)) / 42.0f + Random::Float(-0.08f, 0.08f);
+    const float spd = Random::Float(95.f, 260.f) * scale;
+    p.position = center;
+    p.velocity = {std::cos(ang) * spd, std::sin(ang) * spd - 35.f * scale};
+    p.gravity = 190.f * scale;
+    p.drag = 1.9f;
+    p.aspect = 2.2f;
+    p.preserveRotation = true;
+    p.rotation = ang * kRadToDeg;
+    p.color = (i % 3 == 0) ? Theme::HolidayGold
+                           : ((i % 3 == 1) ? Theme::FrostRim : Theme::HollyRed);
+    p.size = Random::Float(2.8f, 4.8f) * scale;
+    p.life = Random::Float(0.45f, 0.92f);
     Emit(p);
   }
 }

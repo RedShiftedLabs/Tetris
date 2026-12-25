@@ -23,6 +23,13 @@ int main(int argc, char **argv) {
       app.RunBenchmark(initMs);
       return (app.GetRenderer() && !app.GetRenderer()->HasError()) ? 0 : 1;
     }
+    for (int i = 1; i < argc; ++i) {
+      const std::string_view arg(argv[i]);
+      if (!arg.empty() && arg.front() != '-') {
+        (void)app.OpenSaveFileFromUtf8(argv[i]);
+        break;
+      }
+    }
     app.Run();
     return 0;
   } catch (const std::exception &e) {

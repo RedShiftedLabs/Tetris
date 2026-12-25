@@ -17,28 +17,39 @@ public:
   Race(GameMode mode, uint32_t seed, AudioManager *audio = nullptr,
        int localPlayer = 0, VersusRules rules = VersusRules::Battle);
   void Tick(const RaceFrame &first, const RaceFrame &second);
-  TetrisGame &Board(int player) { return m_boards.at(player); }
-  const TetrisGame &Board(int player) const { return m_boards.at(player); }
-  bool Paused() const { return m_paused; }
-  int Countdown() const { return (m_countdown + 59) / 60; }
-  int Winner() const { return m_winner; } // -1 playing, 0/1 player, 2 draw
-  bool Finished() const { return m_winner != -1; }
-  VersusRules Rules() const { return m_rules; }
+  [[nodiscard]] TetrisGame &Board(int player) { return m_boards.at(player); }
+  [[nodiscard]] const TetrisGame &Board(int player) const {
+    return m_boards.at(player);
+  }
+  [[nodiscard]] bool Paused() const { return m_paused; }
+  [[nodiscard]] int Countdown() const { return (m_countdown + 59) / 60; }
+  [[nodiscard]] int Winner() const {
+    return m_winner;
+  } // -1 playing, 0/1 player, 2 draw
+  [[nodiscard]] bool Finished() const { return m_winner != -1; }
+  [[nodiscard]] VersusRules Rules() const { return m_rules; }
 
-  int PendingGarbage(int player) const;
-  int ReadyGarbage(int player) const;
-  int AttacksSent(int player) const { return m_attacksSent.at(player); }
-  int GarbageReceived(int player) const { return m_garbageReceived.at(player); }
-  const PlaceResult &LastResult(int player) const {
+  [[nodiscard]] int PendingGarbage(int player) const;
+  [[nodiscard]] int ReadyGarbage(int player) const;
+  [[nodiscard]] int AttacksSent(int player) const {
+    return m_attacksSent.at(player);
+  }
+  [[nodiscard]] int GarbageCanceled(int player) const {
+    return m_garbageCanceled.at(player);
+  }
+  [[nodiscard]] int GarbageReceived(int player) const {
+    return m_garbageReceived.at(player);
+  }
+  [[nodiscard]] const PlaceResult &LastResult(int player) const {
     return m_lastResults.at(player);
   }
-  int LastGarbageApplied(int player) const {
+  [[nodiscard]] int LastGarbageApplied(int player) const {
     return m_lastGarbageApplied.at(player);
   }
-  const std::optional<Tetromino> &LastHardDrop(int player) const {
+  [[nodiscard]] const std::optional<Tetromino> &LastHardDrop(int player) const {
     return m_lastHardDrops.at(player);
   }
-  int LastDropDistance(int player) const {
+  [[nodiscard]] int LastDropDistance(int player) const {
     return m_lastDropDistances.at(player);
   }
 
@@ -58,6 +69,7 @@ private:
   std::array<PlayerInput, 2> m_input{};
   std::array<std::deque<GarbageBatch>, 2> m_garbageQueue{};
   std::array<int, 2> m_attacksSent{};
+  std::array<int, 2> m_garbageCanceled{};
   std::array<int, 2> m_garbageReceived{};
   std::array<PlaceResult, 2> m_lastResults{};
   std::array<int, 2> m_lastGarbageApplied{};

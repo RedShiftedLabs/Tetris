@@ -12,7 +12,7 @@ struct Position {
   constexpr Position(int8_t x = 0, int8_t y = 0) : x(x), y(y) {}
 
   constexpr Position operator+(const Position &other) const {
-    return Position(x + other.x, y + other.y);
+    return {static_cast<int8_t>(x + other.x), static_cast<int8_t>(y + other.y)};
   }
 };
 
@@ -40,8 +40,8 @@ public:
 
   void Draw(Renderer *renderer, const TetrisCell &cell) const;
   constexpr void Move(int8_t deltaX, int8_t deltaY) {
-    m_position.x += deltaX;
-    m_position.y += deltaY;
+    m_position.x = static_cast<int8_t>(m_position.x + deltaX);
+    m_position.y = static_cast<int8_t>(m_position.y + deltaY);
   }
   constexpr void SetPosition(int8_t x, int8_t y) {
     m_position = Position(x, y);
@@ -51,17 +51,18 @@ public:
     m_rotation = clockwise ? ((m_rotation + 1) & 3) : ((m_rotation + 3) & 3);
   }
 
-  constexpr TetrominoType GetType() const { return m_type; }
-  constexpr Position GetPosition() const { return m_position; }
-  constexpr uint8_t GetRotation() const { return m_rotation; }
-  constexpr int8_t GetX() const { return m_position.x; }
-  constexpr int8_t GetY() const { return m_position.y; }
+  [[nodiscard]] constexpr TetrominoType GetType() const { return m_type; }
+  [[nodiscard]] constexpr Position GetPosition() const { return m_position; }
+  [[nodiscard]] constexpr uint8_t GetRotation() const { return m_rotation; }
+  [[nodiscard]] constexpr int8_t GetX() const { return m_position.x; }
+  [[nodiscard]] constexpr int8_t GetY() const { return m_position.y; }
 
-  constexpr TetrisCell::Color GetColor() const {
+  [[nodiscard]] constexpr TetrisCell::Color GetColor() const {
     return GetTetrominoColor(m_type);
   }
 
-  const std::array<Position, BLOCKS_PER_PIECE> &GetBlocks() const {
+  [[nodiscard]] const std::array<Position, BLOCKS_PER_PIECE> &
+  GetBlocks() const {
     return GetShapeData(m_type, m_rotation);
   }
 

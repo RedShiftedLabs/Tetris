@@ -22,7 +22,7 @@ struct Button {
       : text(std::move(label)), center(center), size(size),
         onClick(std::move(action)), accent(accent), icon(std::move(icon)) {}
 
-  bool IsHovered(glm::vec2 mouse) const {
+  [[nodiscard]] bool IsHovered(glm::vec2 mouse) const {
     return glm::all(glm::lessThanEqual(glm::abs(mouse - center), size * .5f));
   }
 

@@ -80,6 +80,7 @@ void frag_main()
 {
     float2 size = u_viewTime.xy;
     float time = u_viewTime.z;
+    float lightBlend = clamp(u_viewTime.w, 0.0f, 1.0f);
     bool menu = u_modeParams.x > 0.5f;
     float intensity = u_modeParams.y;
     float danger = u_modeParams.z;
@@ -88,8 +89,19 @@ void frag_main()
     float2 pixel = floor(uv * size);
     float unit = max(0.699999988079071044921875f, min(size.x, size.y) / 800.0f);
     float wing = smoothstep(0.07999999821186065673828125f, 0.4799999892711639404296875f, abs(uv.x - 0.5f));
-    bool3 _176 = kingArena.xxx;
-    float3 sky = float3(_176.x ? float3(0.0419999994337558746337890625f, 0.017999999225139617919921875f, 0.05200000107288360595703125f).x : float3(0.0280000008642673492431640625f, 0.0240000002086162567138671875f, 0.07400000095367431640625f).x, _176.y ? float3(0.0419999994337558746337890625f, 0.017999999225139617919921875f, 0.05200000107288360595703125f).y : float3(0.0280000008642673492431640625f, 0.0240000002086162567138671875f, 0.07400000095367431640625f).y, _176.z ? float3(0.0419999994337558746337890625f, 0.017999999225139617919921875f, 0.05200000107288360595703125f).z : float3(0.0280000008642673492431640625f, 0.0240000002086162567138671875f, 0.07400000095367431640625f).z);
+    bool3 _182 = kingArena.xxx;
+    float3 darkSky = float3(_182.x ? float3(0.0419999994337558746337890625f, 0.017999999225139617919921875f, 0.05200000107288360595703125f).x : float3(0.0280000008642673492431640625f, 0.0240000002086162567138671875f, 0.07400000095367431640625f).x, _182.y ? float3(0.0419999994337558746337890625f, 0.017999999225139617919921875f, 0.05200000107288360595703125f).y : float3(0.0280000008642673492431640625f, 0.0240000002086162567138671875f, 0.07400000095367431640625f).y, _182.z ? float3(0.0419999994337558746337890625f, 0.017999999225139617919921875f, 0.05200000107288360595703125f).z : float3(0.0280000008642673492431640625f, 0.0240000002086162567138671875f, 0.07400000095367431640625f).z);
+    float3 _186;
+    if (kingArena)
+    {
+        _186 = float3(0.882000029087066650390625f, 0.87349998950958251953125f, 0.9110000133514404296875f);
+    }
+    else
+    {
+        _186 = lerp(float3(0.800000011920928955078125f, 0.87999999523162841796875f, 0.980000019073486328125f), float3(0.930000007152557373046875f, 0.959999978542327880859375f, 1.0f), clamp(uv.y, 0.0f, 1.0f).xxx);
+    }
+    float3 lightSky = _186;
+    float3 sky = lerp(darkSky, lightSky, lightBlend.xxx);
     float3 accentA = u_blue.xyz;
     float3 accentB = u_violet.xyz;
     if (!menu)
@@ -105,22 +117,24 @@ void frag_main()
     float2 param = (uv - float2(0.3499999940395355224609375f, 0.64999997615814208984375f)) * float2(2.7999999523162841796875f, 2.5f);
     float2 param_1 = (uv - float2(0.75f, 0.560000002384185791015625f)) * float2(3.0f, 2.7000000476837158203125f);
     float3 aura = (accentA * lightFalloff(param)) + (accentB * lightFalloff(param_1));
-    float _257;
+    float auraSign = lerp(1.0f, -0.3499999940395355224609375f, lightBlend);
+    float _294;
     if (menu)
     {
-        _257 = 0.1599999964237213134765625f;
+        _294 = 0.1599999964237213134765625f;
     }
     else
     {
-        _257 = 0.07500000298023223876953125f + (0.04500000178813934326171875f * intensity);
+        _294 = 0.07500000298023223876953125f + (0.04500000178813934326171875f * intensity);
     }
-    sky += (aura * _257);
+    sky += ((aura * _294) * auraSign);
     if (!menu)
     {
         float waveA = sin(((uv.x * 5.19999980926513671875f) + (time * 0.319999992847442626953125f)) + cos((uv.y * 3.099999904632568359375f) - (time * 0.180000007152557373046875f)));
         float waveB = cos(((uv.x * 7.80000019073486328125f) - (time * 0.23999999463558197021484375f)) + sin((uv.y * 4.400000095367431640625f) + (time * 0.14000000059604644775390625f)));
         float aurora = (smoothstep(0.0f, 1.0f, (0.5f + (0.300000011920928955078125f * waveA)) + (0.20000000298023223876953125f * waveB)) * smoothstep(0.23999999463558197021484375f, 0.920000016689300537109375f, uv.y)) * wing;
-        sky += ((lerp(accentA, accentB, (0.5f + (0.5f * waveA)).xxx) * aurora) * (kingArena ? 0.0949999988079071044921875f : 0.064999997615814208984375f));
+        float3 auroraTint = lerp(lerp(accentA, accentB, (0.5f + (0.5f * waveA)).xxx), float3(0.449999988079071044921875f, 0.7200000286102294921875f, 0.980000019073486328125f), (lightBlend * 0.5f).xxx);
+        sky += (((auroraTint * aurora) * (kingArena ? 0.0949999988079071044921875f : 0.064999997615814208984375f)) * lerp(1.0f, 0.550000011920928955078125f, lightBlend));
         if (uv.y < 0.36000001430511474609375f)
         {
             float dy = max(0.01400000043213367462158203125f, 0.36000001430511474609375f - uv.y);
@@ -134,12 +148,12 @@ void frag_main()
             float gridMask = max(lineX, lineZ);
             float distFade = smoothstep(0.0f, 0.1599999964237213134765625f, dy) * smoothstep(22.0f, 1.39999997615814208984375f, z);
             float3 floorHue = lerp(accentA, accentB, clamp((z * 0.07999999821186065673828125f) + (danger * 0.5f), 0.0f, 1.0f).xxx);
-            sky += (((floorHue * gridMask) * distFade) * (kingArena ? 0.1599999964237213134765625f : 0.10999999940395355224609375f));
-            sky += ((lerp(accentA, accentB, 0.3499999940395355224609375f.xxx) * exp((-dy) * 15.0f)) * (kingArena ? 0.119999997317790985107421875f : 0.07500000298023223876953125f));
+            sky = lerp(sky + (((floorHue * gridMask) * distFade) * (kingArena ? 0.1599999964237213134765625f : 0.10999999940395355224609375f)), lerp(sky, float3(0.540000021457672119140625f, 0.680000007152557373046875f, 0.87999999523162841796875f), ((gridMask * distFade) * 0.2199999988079071044921875f).xxx), lightBlend.xxx);
+            sky += (((lerp(accentA, accentB, 0.3499999940395355224609375f.xxx) * exp((-dy) * 15.0f)) * (kingArena ? 0.119999997317790985107421875f : 0.07500000298023223876953125f)) * lerp(1.0f, 0.449999988079071044921875f, lightBlend));
         }
         else
         {
-            sky += ((lerp(accentA, accentB, 0.5f.xxx) * exp((-(uv.y - 0.36000001430511474609375f)) * 14.0f)) * (kingArena ? 0.100000001490116119384765625f : 0.054999999701976776123046875f));
+            sky += (((lerp(accentA, accentB, 0.5f.xxx) * exp((-(uv.y - 0.36000001430511474609375f)) * 14.0f)) * (kingArena ? 0.100000001490116119384765625f : 0.054999999701976776123046875f)) * lerp(1.0f, 0.449999988079071044921875f, lightBlend));
         }
         if (danger > 0.0500000007450580596923828125f)
         {
@@ -150,47 +164,47 @@ void frag_main()
     float2 field = pixel / (46.0f * unit).xx;
     float2 id = floor(field);
     int2 cellId = int2(id);
-    uint _540_dummy_parameter;
-    int2 tableDims = int2(spvTextureSize(starTable, uint(0), _540_dummy_parameter));
-    bool _546 = cellId.x >= 0;
-    bool _552;
-    if (_546)
+    uint _610_dummy_parameter;
+    int2 tableDims = int2(spvTextureSize(starTable, uint(0), _610_dummy_parameter));
+    bool _616 = cellId.x >= 0;
+    bool _622;
+    if (_616)
     {
-        _552 = cellId.y >= 0;
+        _622 = cellId.y >= 0;
     }
     else
     {
-        _552 = _546;
+        _622 = _616;
     }
-    bool _560;
-    if (_552)
+    bool _630;
+    if (_622)
     {
-        _560 = cellId.x < tableDims.x;
-    }
-    else
-    {
-        _560 = _552;
-    }
-    bool _568;
-    if (_560)
-    {
-        _568 = cellId.y < tableDims.y;
+        _630 = cellId.x < tableDims.x;
     }
     else
     {
-        _568 = _560;
+        _630 = _622;
     }
-    float4 _569;
-    if (_568)
+    bool _638;
+    if (_630)
     {
-        _569 = starTable.Load(int3(cellId, 0));
+        _638 = cellId.y < tableDims.y;
+    }
+    else
+    {
+        _638 = _630;
+    }
+    float4 _639;
+    if (_638)
+    {
+        _639 = starTable.Load(int3(cellId, 0));
     }
     else
     {
         float2 param_2 = id;
-        _569 = starData(param_2);
+        _639 = starData(param_2);
     }
-    float4 star = _569;
+    float4 star = _639;
     float2 delta = abs(frac(field) - star.yz) * 46.0f;
     bool sparkle = star.x > 0.953999996185302734375f;
     if ((max(delta.x, delta.y) < 1.5f) || sparkle)
@@ -204,27 +218,28 @@ void frag_main()
             shine += ((1.0f - smoothstep(0.300000011920928955078125f, 1.10000002384185791015625f, min(d.x, d.y))) * (1.0f - smoothstep(2.0f, 5.0f, radius)));
             shine += (0.2800000011920928955078125f * exp((-0.0500000007450580596923828125f) * dot(d, d)));
         }
-        float3 _653;
+        float3 _723;
         if (kingArena)
         {
-            _653 = lerp(float3(1.0f, 0.800000011920928955078125f, 0.2800000011920928955078125f), float3(1.0f, 0.319999992847442626953125f, 0.449999988079071044921875f), star.w.xxx);
+            _723 = lerp(float3(1.0f, 0.800000011920928955078125f, 0.2800000011920928955078125f), float3(1.0f, 0.319999992847442626953125f, 0.449999988079071044921875f), star.w.xxx);
         }
         else
         {
-            _653 = lerp(float3(0.5099999904632568359375f, 0.589999973773956298828125f, 1.0f), float3(1.0f, 0.62999999523162841796875f, 0.9700000286102294921875f), star.w.xxx);
+            _723 = lerp(float3(0.5099999904632568359375f, 0.589999973773956298828125f, 1.0f), float3(1.0f, 0.62999999523162841796875f, 0.9700000286102294921875f), star.w.xxx);
         }
-        float3 tint = _653;
+        float3 tint = _723;
+        tint = lerp(tint, float3(0.920000016689300537109375f, 0.9700000286102294921875f, 1.0f), (lightBlend * 0.75f).xxx);
         float pulse = 0.300000011920928955078125f + (0.25f * sin((star.x * 100.0f) + (time * 1.5f)));
-        float _697;
+        float _771;
         if (menu)
         {
-            _697 = 1.0f;
+            _771 = 1.0f;
         }
         else
         {
-            _697 = kingArena ? 0.579999983310699462890625f : 0.4199999868869781494140625f;
+            _771 = kingArena ? 0.579999983310699462890625f : 0.4199999868869781494140625f;
         }
-        sky += (((tint * min(1.0f, shine)) * (pulse + (sparkle ? 0.5f : 0.0f))) * _697);
+        sky += ((((tint * min(1.0f, shine)) * (pulse + (sparkle ? 0.5f : 0.0f))) * _771) * lerp(1.0f, 0.3499999940395355224609375f, lightBlend));
     }
     if (((!menu) && kingArena) && (time > 0.0f))
     {
@@ -234,33 +249,33 @@ void frag_main()
         float2 ed = abs(frac(emberUv) - starCenter(param_4)) * 34.0f;
         float2 param_5 = eid + 73.0f.xx;
         float eSeed = hash(param_5);
-        bool _759 = eSeed > 0.7799999713897705078125f;
-        bool _769;
-        if (_759)
+        bool _836 = eSeed > 0.7799999713897705078125f;
+        bool _846;
+        if (_836)
         {
-            _769 = max(ed.x, ed.y) < 2.400000095367431640625f;
+            _846 = max(ed.x, ed.y) < 2.400000095367431640625f;
         }
         else
         {
-            _769 = _759;
+            _846 = _836;
         }
-        if (_769)
+        if (_846)
         {
             float glow = exp((-0.3499999940395355224609375f) * dot(ed, ed));
             sky += (((lerp(accentA, accentB, frac(eSeed * 13.0f).xxx) * glow) * wing) * 0.37999999523162841796875f);
         }
     }
     float block = floor(26.0f * unit);
-    bool _808;
+    bool _884;
     if (menu)
     {
-        _808 = pixel.y < (7.0f * block);
+        _884 = pixel.y < (7.0f * block);
     }
     else
     {
-        _808 = menu;
+        _884 = menu;
     }
-    if (_808)
+    if (_884)
     {
         float2 cell_1 = floor(pixel / block.xx);
         float side = pow(abs((uv.x * 2.0f) - 1.0f), 2.0f);
@@ -272,7 +287,8 @@ void frag_main()
             float2 param_7 = cell_1 + 13.0f.xx;
             float3 hue = lerp(u_blue.xyz, u_violet.xyz, hash(param_7).xxx);
             float2 param_8 = cell_1;
-            sky += ((hue * (0.100000001490116119384765625f + (0.1599999964237213134765625f * hash(param_8)))) * (1.0f - smoothstep(0.0f, 8.0f, cell_1.y)));
+            float3 blockAdd = (hue * (0.100000001490116119384765625f + (0.1599999964237213134765625f * hash(param_8)))) * (1.0f - smoothstep(0.0f, 8.0f, cell_1.y));
+            sky = lerp(sky + blockAdd, lerp(sky, (hue * 0.7200000286102294921875f) + 0.449999988079071044921875f.xxx, (0.1599999964237213134765625f * (1.0f - smoothstep(0.0f, 8.0f, cell_1.y))).xxx), lightBlend.xxx);
         }
     }
     color = float4(sky, 1.0f);

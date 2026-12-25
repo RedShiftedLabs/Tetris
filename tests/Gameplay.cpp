@@ -1,3 +1,4 @@
+#include "BinarySave.h"
 #include "BotPlayer.h"
 #include "Controls.h"
 #include "Graphics/ParticleSystem.h"
@@ -89,7 +90,8 @@ namespace {
     for (int i = 0; i < 30; i++) {
       g.MoveDown();
     }
-    int x = g.Current().GetX(), y = g.Current().GetY();
+    int x = static_cast<int8_t>(g.Current().GetX()) + 0,
+        y = static_cast<int8_t>(g.Current().GetY()) + 0;
     for (int dx : {
            -1, 1
          })
@@ -172,7 +174,7 @@ namespace {
     TetrisGame zen(GameMode::Zen);
     for (int i = 0; i < 7; i++) {
       zen.Reset(SeedFor(TetrominoType(i)));
-      int y = zen.Current().GetY();
+      int y = static_cast<int8_t>(zen.Current().GetY()) + 0;
       for (auto block : zen.Current().GetBlocks()) {
         Check(y + block.y >= Grid::BUFFER_ZONE, "Spawned a hidden piece");
       }
@@ -181,7 +183,7 @@ namespace {
     }
     PlayerInput player;
     auto left = Controls::Mask(Action::Left);
-    int x = zen.Current().GetX();
+    int x = static_cast<int8_t>(zen.Current().GetX()) + 0;
     player.Apply(zen, {left, left}, .01f, 150, 50);
     player.Apply(zen, {0, left}, .149f, 150, 50);
     Check(zen.Current().GetX() == x - 1,
@@ -222,7 +224,7 @@ namespace {
     p.settings.showGhost = false;
     p.settings.showDropTrail = true;
     p.settings.showGrid = false;
-    p.settings.playerName = "ace 9";
+    p.settings.playerName = "redshifted labs";
     p.settings.reducedMotion = true;
     p.settings.fullscreen = true;
     TetrisGame g;
@@ -237,59 +239,99 @@ namespace {
           s.players[1].pad[3] == SDL_GAMEPAD_BUTTON_DPAD_RIGHT &&
           s.music == 3 && s.fullscreen && s.reducedMotion && s.palette == 2 &&
           s.rate == 0 && s.sdf == 0 && s.bloom == 2 && !s.showGhost &&
-          s.showDropTrail && !s.showGrid && s.playerName == "ACE9",
+          s.showDropTrail && !s.showGrid &&
+          s.playerName == "REDSHIFTED LABS",
           "Bindings or settings save");
     Check(reload.stats.wins == 1 && reload.stats.timeMs == 500 &&
           reload.stats.pieces == 1,
           "Profile statistics");
-    // Verify legacy v3 and v4 profiles load cleanly with defaults for newer fields.
+    // Save a second time so .bak retains the first snapshot, then test CRC
+    // corruption fallback + complete rejection of invalid/legacy data.
+    p.settings.playerName = "NEW 2";
+    p.Save();
     {
-      std::ifstream in(path / "profile.txt");
-      std::string contents((std::istreambuf_iterator<char>(in)),
-                           std::istreambuf_iterator<char>());
-      auto v5Pos = contents.find("v5\n");
-      Check(v5Pos == 0, "Expected v5 profile header");
-      auto lineEnd = contents.find('\n', 3);
-      std::string tail = contents.substr(lineEnd + 1);
-      std::ofstream outV3(path / "profile.txt");
-      outV3 << "v3\n"
-            << "3 3 10 1 1 1 2 150 0 0 0 0 ACE9\n"
-            << tail;
-      outV3.close();
-      reload.Load(path);
-      Check(!reload.settings.showDropTrail && reload.settings.bloom == 0 &&
-                reload.settings.playerName == "ACE9" &&
-                !reload.settings.showGhost && !reload.settings.showGrid,
-            "v3 profile backwards compatibility");
-
-      std::ofstream outV4(path / "profile.txt");
-      outV4 << "v4\n"
-            << "3 3 10 1 1 1 2 150 0 0 0 0 1 ACE9\n"
-            << tail;
-      outV4.close();
+      std::ifstream in(path / "profile.tsav", std::ios::binary);
+      std::string raw((std::istreambuf_iterator<char>(in)), {});
+      in.close();
+      Check(raw.size() > 30, "Expected binary profile.tsav");
+      raw.back() = static_cast<char>(static_cast<unsigned char>(raw.back()) ^ 0xFFu);
+      std::ofstream out(path / "profile.tsav", std::ios::binary | std::ios::trunc);
+      out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
     }
     reload.Load(path);
-    Check(reload.settings.showDropTrail && reload.settings.bloom == 0 &&
-              reload.settings.playerName == "ACE9",
-          "v4 profile backwards compatibility");
-    std::ofstream(path / "profile.txt") << "v1 100 0";
+    Check(reload.settings.playerName == "REDSHIFTED LABS" &&
+          reload.settings.showDropTrail && reload.settings.bloom == 2,
+          "Corrupt profile.tsav should recover from profile.tsav.bak");
+
+    std::ofstream(path / "profile.tsav", std::ios::binary | std::ios::trunc)
+        << "v5\n3 3 10 1 1 1 2 150 0 0 0 0 ACE9\n";
+    std::filesystem::remove(BinarySave::BackupPath(path / "profile.tsav"));
     reload.Load(path);
-    Check(reload.settings.master == 10 && reload.settings.music == 10,
-          "Bad settings should load defaults");
-    HighScoreManager times(path / "times.txt", true);
+    Check(reload.settings.master == 10 && reload.settings.music == 10 &&
+          reload.settings.playerName == "YOU",
+          "Bad/legacy profile should load defaults");
+
+    HighScoreManager times(path / "times.tsav", true, 1, 40);
     for (int n = 20; n > 0; n--) {
       times.AddScore(n * 1000);
     }
     times.Save();
-    HighScoreManager saved(path / "times.txt", true);
+    HighScoreManager saved(path / "times.tsav", true, 1, 40);
     saved.Load();
     Check(saved.GetScores().size() == 10 &&
           saved.GetScores().front().score == 1000 &&
           saved.IsHighScore(1900) && !saved.IsHighScore(11000),
           "Sprint ranking");
-    std::filesystem::remove(path / "profile.txt");
-    std::filesystem::remove(path / "times.txt");
+    std::filesystem::remove(path / "profile.tsav");
+    std::filesystem::remove(BinarySave::BackupPath(path / "profile.tsav"));
+    std::filesystem::remove(path / "times.tsav");
+    std::filesystem::remove(BinarySave::BackupPath(path / "times.tsav"));
     std::filesystem::remove(path);
+
+    // Live mid-run achievement tracking across all 120 achievements.
+    static_assert(kAchievementCount == 120);
+    Statistics baseStats;
+    baseStats.lines = 996;
+    uint32_t seed = 0;
+    while (PieceGenerator(seed).peek() != TetrominoType::I) {
+      ++seed;
+    }
+    TetrisGame liveAch(GameMode::Marathon, nullptr, seed);
+    liveAch.Rotate();
+    int gap = liveAch.Current().GetX() + liveAch.Current().GetBlocks()[0].x;
+    for (int y = Grid::ACTUAL_HEIGHT - 4; y < Grid::ACTUAL_HEIGHT; ++y)
+      for (int x = 0; x < Grid::WIDTH; ++x)
+        if (x != gap) {
+          liveAch.GetGrid().setCell(x, y, 1);
+        }
+    Check(liveAch.Drop().perfect, "Live achievement fixture setup");
+    const auto mid = baseStats.Evaluate(liveAch, AchievementContext{});
+    Check(!mid[0] && mid[1] && mid[4] && mid[7],
+          "Quad, Perfect Clear, and 1,000-line milestone should unlock live mid-run");
+    AchievementContext kingCtx{};
+    kingCtx.finished = true;
+    kingCtx.won = true;
+    kingCtx.isVersus = true;
+    kingCtx.rules = VersusRules::Battle;
+    kingCtx.botDiff = BotDifficulty::King;
+    kingCtx.versusAttacksSent = 25;
+    kingCtx.versusGarbageCanceled = 10;
+    kingCtx.versusGarbageReceived = 0;
+    const auto fin = baseStats.Evaluate(liveAch, kingCtx);
+    Check(fin[0] && fin[6] && fin[104] && fin[105] && fin[106] && fin[107],
+          "Versus King victory, attack, cancel, and clean-sheet bits should evaluate");
+
+    const auto bitPath = std::filesystem::temp_directory_path() / "tetris-ach-bits";
+    std::filesystem::create_directories(bitPath);
+    Profile achProf;
+    achProf.Load(bitPath);
+    achProf.Finish(liveAch, true, &kingCtx);
+    Profile achReload;
+    achReload.Load(bitPath);
+    const auto savedBits = achReload.stats.Unlocked();
+    Check(savedBits[1] && savedBits[104] && savedBits[107],
+          "High-index (>=64) achievement bits did not survive profile.tsav roundtrip");
+    std::filesystem::remove_all(bitPath);
   }
 
   void LocalRace() {
@@ -492,26 +534,27 @@ namespace {
       raceOnly.Tick({}, {});
     raceOnly.Board(0).GetGrid().setCell(0, Grid::ACTUAL_HEIGHT - 5, 2);
     for (int row = Grid::ACTUAL_HEIGHT - 4; row < Grid::ACTUAL_HEIGHT; ++row)
-      for (int col = 0; col < 9; ++col)
+      for (int col = 0; col < 9; ++col) {
         raceOnly.Board(0).GetGrid().setCell(col, row, 1);
+      }
     raceOnly.Tick(rot, {});
     for (int i = 0; i < 6; ++i)
       raceOnly.Tick(right, {});
     raceOnly.Tick(drop, {});
     Check(raceOnly.LastResult(0).linesCleared == 4 &&
-              raceOnly.LastResult(0).attackSent == 0 &&
-              raceOnly.LastResult(0).garbageCanceled == 0 &&
-              raceOnly.AttacksSent(0) == 0 && raceOnly.PendingGarbage(1) == 0,
+          raceOnly.LastResult(0).attackSent == 0 &&
+          raceOnly.LastResult(0).garbageCanceled == 0 &&
+          raceOnly.AttacksSent(0) == 0 && raceOnly.PendingGarbage(1) == 0,
           "40-Line Race should emit zero attacks or garbage");
   }
 
   void BotVersusGameplay() {
     BotPlayer defBot;
     Check(defBot.Difficulty() == BotDifficulty::Novice &&
-              std::string(BotDifficultyName(defBot.Difficulty())) == "Novice" &&
-              int(BotDifficulty::Novice) < int(BotDifficulty::Easy) &&
-              int(BotDifficulty::Master) < int(BotDifficulty::King) &&
-              std::string(BotDifficultyName(BotDifficulty::King)) == "King",
+          std::string(BotDifficultyName(defBot.Difficulty())) == "Novice" &&
+          int(BotDifficulty::Novice) < int(BotDifficulty::Easy) &&
+          int(BotDifficulty::Master) < int(BotDifficulty::King) &&
+          std::string(BotDifficultyName(BotDifficulty::King)) == "King",
           "Difficulty ordering should run Novice -> ... -> Ace -> King");
 
     // Novice vs Hard stability test
@@ -547,8 +590,8 @@ namespace {
         race.Tick(f0, f1);
       }
       Check(race.Board(1).Pieces() > race.Board(0).Pieces() &&
-                race.Board(1).Pieces() >= 60 &&
-                race.AttacksSent(1) > race.AttacksSent(0),
+            race.Board(1).Pieces() >= 60 &&
+            race.AttacksSent(1) > race.AttacksSent(0),
             "King should vastly outpace Ace in PPS and attack output");
     }
   }
@@ -559,7 +602,7 @@ namespace {
       TetrisGame zen(GameMode::Zen, nullptr, SeedFor(TetrominoType::O));
       PlayerInput player;
       const uint16_t left = Controls::Mask(Action::Left);
-      const int startX = zen.Current().GetX();
+      const int startX = static_cast<int8_t>(zen.Current().GetX()) + 0;
       player.Apply(zen, {left, left}, 0.01f, 120, 0, 20);
       Check(zen.Current().GetX() == startX - 1,
             "Initial press with DAS > 0 should step 1 cell before wall slam");
@@ -568,19 +611,20 @@ namespace {
             "0 ms ARR after DAS expiry should slam instantaneously to wall");
 
       // Instant (20G / sdf == 0) soft drop drops to bottom without locking.
-      const int startY = zen.Current().GetY();
+      const int startY = static_cast<int8_t>(zen.Current().GetY()) + 0;
       const int ghostY = zen.GetGhostPiece().GetY();
       const uint16_t soft = Controls::Mask(Action::Soft);
       player.Apply(zen, {soft, soft}, 0.016f, 120, 0, 0);
       Check(zen.Current().GetY() == ghostY && zen.Current().GetY() > startY &&
-                zen.CanAct() && zen.GetScore() == ghostY - startY,
+            zen.CanAct() && zen.GetScore() == ghostY - startY,
             "Instant SDF should sonic drop to surface without locking");
 
       // 0 ms DAS + 0 ms ARR slams to wall on the very first press.
       TetrisGame wallTest(GameMode::Zen, nullptr, SeedFor(TetrominoType::O));
       PlayerInput instantPlayer;
       instantPlayer.Apply(wallTest, {Controls::Mask(Action::Right),
-                                     Controls::Mask(Action::Right)},
+                                     Controls::Mask(Action::Right)
+                                    },
                           0.016f, 0, 0, 20);
       Check(wallTest.Current().GetX() == Grid::WIDTH - 2,
             "0 ms DAS + 0 ms ARR should reach right wall in 1 frame");
@@ -601,7 +645,7 @@ namespace {
       const TetrominoType secondType = g.GetNextPiece(0).GetType();
       const TetrominoType thirdType = g.GetNextPiece(1).GetType();
       Check(g.Current().GetType() == TetrominoType::I &&
-                thirdType == TetrominoType::T,
+            thirdType == TetrominoType::T,
             "Unexpected seed layout");
       FillAroundGhost(g);
       PlayerInput input;
@@ -619,9 +663,9 @@ namespace {
       input.Apply(g, {0, left}, 0.11f, 100, 0, 20);
       g.Update(0.26f); // Completes 0.30s clear animation -> spawns with IHS + IRS!
       Check(g.CanAct() && g.GetHeldPiece().has_value() &&
-                g.GetHeldPiece()->GetType() == secondType &&
-                g.Current().GetType() == thirdType &&
-                g.Current().GetRotation() == 2,
+            g.GetHeldPiece()->GetType() == secondType &&
+            g.Current().GetType() == thirdType &&
+            g.Current().GetRotation() == 2,
             "IHS + IRS failed to hold and 180-rotate on spawn");
 
       // First active tick after spawn must still have DAS charged (no fresh 100 ms wait).
@@ -639,10 +683,11 @@ namespace {
       // Occupy BOTH back corners and ONE front corner -> T-Spin Mini!
       TetrisGame mini(GameMode::Zen, nullptr, SeedFor(TetrominoType::T));
       mini.Rotate(false); // rot 3
-      for (int i = 0; i < 20; ++i)
+      for (int i = 0; i < 20; ++i) {
         mini.MoveDown();
-      const int tx = mini.Current().GetX();
-      const int fy = mini.Current().GetY();
+      }
+      const int tx = static_cast<int8_t>(mini.Current().GetX()) + 0;
+      const int fy = static_cast<int8_t>(mini.Current().GetY()) + 0;
       Check(fy == Grid::ACTUAL_HEIGHT - 2, "T did not reach bottom row");
       mini.GetGrid().setCell(tx - 1, fy - 1, 1); // back-left
       mini.GetGrid().setCell(tx + 1, fy - 1, 1); // back-right
@@ -661,33 +706,37 @@ namespace {
       const float lv1 = fast.FallInterval();
       for (int i = 0; i < 140; ++i) {
         fast.GetGrid().clear();
-        for (int x = 0; x < Grid::WIDTH; ++x)
+        for (int x = 0; x < Grid::WIDTH; ++x) {
           fast.GetGrid().setCell(x, Grid::ACTUAL_HEIGHT - 1, 1);
+        }
         fast.Drop();
         fast.Update(0.31f);
       }
       Check(fast.GetLevel() == 15 && fast.FallInterval() < 0.02f &&
-                fast.FallInterval() < lv1,
+            fast.FallInterval() < lv1,
             "Master gravity curve should continue accelerating past Level 10");
 
       for (int i = 0; i < 50; ++i) {
         fast.GetGrid().clear();
-        for (int x = 0; x < Grid::WIDTH; ++x)
+        for (int x = 0; x < Grid::WIDTH; ++x) {
           fast.GetGrid().setCell(x, Grid::ACTUAL_HEIGHT - 1, 1);
+        }
         fast.Drop();
         fast.Update(0.31f);
       }
       Check(fast.GetLevel() == 20 && fast.FallInterval() == 0.f &&
-                fast.Current().GetY() == fast.GetGhostPiece().GetY(),
+            fast.Current().GetY() == fast.GetGhostPiece().GetY(),
             "Level 20 should engage 20G instant gravity on spawn");
 
       // Guideline Lock-Out vs poking buffer zone:
       TetrisGame bufPoke(GameMode::Zen, nullptr, SeedFor(TetrominoType::I));
       bufPoke.Rotate(); // vertical I spans 4 rows in col = X + 1
-      for (int i = 0; i < 4; ++i)
-        bufPoke.MoveLeft(); // push safely to col 1, clear of cols 3..6 spawn box
-      for (int y = 4; y < Grid::ACTUAL_HEIGHT; ++y)
+      for (int i = 0; i < 4; ++i) {
+        bufPoke.MoveLeft();  // push safely to col 1, clear of cols 3..6 spawn box
+      }
+      for (int y = 4; y < Grid::ACTUAL_HEIGHT; ++y) {
         bufPoke.GetGrid().setCell(bufPoke.Current().GetX() + 1, y, 1);
+      }
       bufPoke.Drop();
       Check(!bufPoke.IsGameOver(),
             "Locking partly into buffer zone should NOT trigger immediate top-out");
@@ -707,8 +756,8 @@ namespace {
     // 1. Custom Marathon starting level & custom Sprint target lines
     TetrisGame startLv20(GameMode::Marathon, nullptr, 1234, false, 20, 0);
     Check(startLv20.StartLevel() == 20 && startLv20.GetLevel() == 20 &&
-              startLv20.FallInterval() == 0.f &&
-              startLv20.Current().GetY() == startLv20.GetGhostPiece().GetY(),
+          startLv20.FallInterval() == 0.f &&
+          startLv20.Current().GetY() == startLv20.GetGhostPiece().GetY(),
           "Custom Lv 20 start should launch immediately in 20G");
 
     TetrisGame shortSprint(GameMode::Sprint, nullptr, SeedFor(TetrominoType::I),
@@ -716,8 +765,9 @@ namespace {
     Check(shortSprint.GoalLines() == 20, "Custom Sprint target not applied");
     for (int i = 0; i < 20; ++i) {
       shortSprint.GetGrid().clear();
-      for (int x = 0; x < Grid::WIDTH; ++x)
+      for (int x = 0; x < Grid::WIDTH; ++x) {
         shortSprint.GetGrid().setCell(x, Grid::ACTUAL_HEIGHT - 1, 1);
+      }
       shortSprint.Drop();
       shortSprint.Update(0.31f);
     }
@@ -726,7 +776,7 @@ namespace {
 
     // 2. Daily date shifting across year boundaries
     Check(ShiftDailySeed(20260101, -1) == 20251231 &&
-              FormatDailyDate(20251231) == "2025-12-31",
+          FormatDailyDate(20251231) == "2025-12-31",
           "Daily date stepping across year boundary failed");
 
     // 3. Finesse fault tracking & rate telemetry
@@ -752,7 +802,7 @@ namespace {
 
     // 4. Deterministic Replay record -> save -> load -> exact playback parity
     {
-      const auto replayPath = std::filesystem::current_path() / "replay-test.txt";
+      const auto replayPath = std::filesystem::current_path() / "replay-test.tsav";
       std::filesystem::remove(replayPath);
       constexpr uint32_t seed = 98765;
       TetrisGame live(GameMode::Marathon, nullptr, seed, false, 3, 0);
@@ -763,27 +813,40 @@ namespace {
       constexpr float step = 1.f / 60.f;
       for (int tick = 0; tick < 240 && !live.IsGameOver(); ++tick) {
         Controls c{};
-        if (tick % 17 == 1)
+        if (tick % 17 == 1) {
           c.pressed |= Controls::Mask(Action::Clockwise);
-        if (tick % 23 < 10)
+        }
+        if (tick % 23 < 10) {
           c.held |= Controls::Mask(Action::Left);
-        if (tick % 23 == 0)
+        }
+        if (tick % 23 == 0) {
           c.pressed |= Controls::Mask(Action::Left);
-        if (tick % 19 == 0)
+        }
+        if (tick % 19 == 0) {
           c.pressed |= Controls::Mask(Action::Drop);
-        if (tick == 40)
+        }
+        if (tick == 40) {
           c.pressed |= Controls::Mask(Action::Hold);
+        }
         recorder.RecordTick(c);
         liveInput.Apply(live, c, step, 120, 0, 20);
         live.Update(step);
       }
       const ReplayData saved = recorder.Finish(live);
       Check(!saved.Empty() && saved.Save(replayPath), "Replay save failed");
+      Check(BinarySave::PeekKind(replayPath) == BinarySave::SaveKind::Replay,
+            "PeekKind did not recognize binary Replay");
 
       auto loadedOpt = ReplayData::Load(replayPath);
+      {
+        std::ofstream corrupt(replayPath, std::ios::binary | std::ios::app);
+        corrupt << '!';
+      }
+      Check(!ReplayData::Load(replayPath).has_value(),
+            "Corrupted replay CRC should fail Load");
       std::filesystem::remove(replayPath);
       Check(loadedOpt.has_value() && loadedOpt->seed == seed &&
-                loadedOpt->startLevel == 3 && loadedOpt->playerName == "PLY1",
+            loadedOpt->startLevel == 3 && loadedOpt->playerName == "PLY1",
             "Replay reload metadata mismatch");
 
       TetrisGame playback(loadedOpt->mode, nullptr, loadedOpt->seed, false,
@@ -798,9 +861,9 @@ namespace {
         playback.Update(step);
       }
       Check(playback.GetScore() == live.GetScore() &&
-                playback.Pieces() == live.Pieces() &&
-                playback.GetLinesCleared() == live.GetLinesCleared() &&
-                playback.FinesseFaults() == live.FinesseFaults(),
+            playback.Pieces() == live.Pieces() &&
+            playback.GetLinesCleared() == live.GetLinesCleared() &&
+            playback.FinesseFaults() == live.FinesseFaults(),
             "Replay playback diverged in counters");
       for (int y = 0; y < Grid::ACTUAL_HEIGHT; ++y)
         for (int x = 0; x < Grid::WIDTH; ++x)
@@ -817,7 +880,7 @@ namespace {
     Check(expectedDrop > 5, "Expected room to hard drop in fresh board");
     const auto res = g.Drop();
     Check(res.locked && g.LastLockedPiece().GetType() == spawned.GetType() &&
-              g.LastLockedPiece().GetY() == ghost.GetY(),
+          g.LastLockedPiece().GetY() == ghost.GetY(),
           "LastLockedPiece should match landed drop pose");
 
     Race race(GameMode::Local, 777u, nullptr, 0, VersusRules::Battle);

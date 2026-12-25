@@ -5,9 +5,9 @@
 
 namespace {
 // SDL returns UTF-8 even when the native filesystem uses wide paths.
-  std::filesystem::path FromSDL(const char *path) {
-    return std::u8string(path, path + SDL_strlen(path));
-  }
+std::filesystem::path FromSDL(const char *path) {
+  return std::u8string(path, path + SDL_strlen(path));
+}
 } // namespace
 
 std::filesystem::path Paths::Asset(const char *relative) {
@@ -18,12 +18,20 @@ std::filesystem::path Paths::Asset(const char *relative) {
   return FromSDL(base) / "data" / relative;
 }
 
-std::filesystem::path Paths::HighScores() {
+std::filesystem::path Paths::SaveDir() {
   std::unique_ptr<char, decltype(&SDL_free)> dir(
-    SDL_GetPrefPath("RedShiftedLabs", "Tetris"), SDL_free);
+      SDL_GetPrefPath("RedShiftedLabs", "Tetris"), SDL_free);
   if (!dir) {
-    SDL_Log("High scores unavailable: %s", SDL_GetError());
+    SDL_Log("Save directory unavailable: %s", SDL_GetError());
     return {};
   }
-  return FromSDL(dir.get()) / "highscores.txt";
+  return FromSDL(dir.get());
+}
+
+std::filesystem::path Paths::HighScores() {
+  const auto dir = SaveDir();
+  if (dir.empty()) {
+    return {};
+  }
+  return dir / "records.tsav";
 }

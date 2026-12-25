@@ -5,21 +5,26 @@
 #include "Theme.h"
 
 class InputManager;
+namespace Seasonal {
+class WinterWorld;
+}
 
 class UI {
 public:
   void OnResize(glm::vec2 screen, TetrisGame &game, Renderer *renderer);
   void Update(float dt, const TetrisGame &game);
   void Reset();
-  void RenderBoard(const Theme::Canvas &canvas, float danger = 0.f) const;
-  void Render(const Theme::Canvas &canvas, const TetrisGame &game, int best,
+  void RenderBoard(const Theme::Canvas &ui, float danger = 0.f) const;
+  void Render(const Theme::Canvas &ui, const TetrisGame &game, int best,
               const Bindings &bindings, const InputManager *input = nullptr,
               bool isReplay = false, int replaySpeed = 1,
               const TetrisGame *pbGhost = nullptr, int pbTimeMs = 0) const;
 
-  float Scale() const { return m_scale; }
-  glm::vec2 BoardCenter() const { return m_boardCenter; }
-  glm::vec2 ActionCenter() const;
+  [[nodiscard]] float Scale() const { return m_scale; }
+  [[nodiscard]] glm::vec2 BoardCenter() const { return m_boardCenter; }
+  [[nodiscard]] glm::vec2 ActionCenter() const;
+  void GatherWinterObstacles(Seasonal::WinterWorld &world,
+                             bool hasPbGhost = false) const;
 
 private:
   glm::vec2 m_screen{};
@@ -31,13 +36,19 @@ private:
   int m_level = 1;
   int m_quads = 0;
   int m_spins = 0;
+  int m_pieces = 0;
+  int m_holdType = -1;
+  int m_nextType = -1;
+  bool m_canHold = true;
   bool m_b2b = false;
   float m_scorePulse = 0;
   float m_levelPulse = 0;
   float m_rimPulse = 0;
+  float m_holdPulse = 0;
+  float m_nextPulse = 0;
   glm::vec4 m_rimColor = Theme::Lime;
 
-  glm::vec2 At(float x, float y) const;
+  [[nodiscard]] glm::vec2 At(float x, float y) const;
   void Stats(const Theme::Canvas &ui, const TetrisGame &game, int best,
              const TetrisGame *pbGhost, int pbTimeMs) const;
   void GhostBoard(const Theme::Canvas &ui, const TetrisGame &ghost,

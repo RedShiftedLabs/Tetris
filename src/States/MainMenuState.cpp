@@ -4,16 +4,113 @@
 #include "GuideState.h"
 #include "HighScoreManager.h"
 #include "Icons.h"
+#include "Keys.h"
 #include "Paths.h"
 #include "RenderUtils.h"
+#include "Seasonal/WinterWorld.h"
 #include "SettingsState.h"
 #include "VersusState.h"
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 #include <random>
 
 namespace {
 float MenuScale(glm::vec2 screen) { return Theme::Fit(screen, 610, 760); }
+float RecordsPanelWidth(glm::vec2 screen, float s) {
+  return std::clamp(screen.x / std::max(0.1f, s) - 44.f, 520.f, 700.f);
+}
+std::string FormatCommaInt(int64_t val) {
+  const bool neg = val < 0;
+  std::string raw = std::to_string(neg ? -val : val);
+  std::string out;
+  out.reserve(raw.size() + raw.size() / 3 + 1);
+  for (size_t i = 0; i < raw.size(); ++i) {
+    if (i > 0 && (raw.size() - i) % 3 == 0) {
+      out.push_back(',');
+    }
+    out.push_back(raw[i]);
+  }
+  return neg ? ("-" + out) : out;
+}
+std::string FormatShortDuration(int64_t ms) {
+  const int64_t totalSec = std::max<int64_t>(0, ms / 1000);
+  const int64_t hours = totalSec / 3600;
+  const int64_t mins = (totalSec % 3600) / 60;
+  const int64_t secs = totalSec % 60;
+  if (hours > 0) {
+    return std::to_string(hours) + "h " + std::to_string(mins) + "m";
+  }
+  if (mins > 0) {
+    return std::to_string(mins) + "m " + std::to_string(secs) + "s";
+  }
+  return std::to_string(secs) + "s";
+}
+bool HitRect(glm::vec2 p, glm::vec2 center, glm::vec2 size) {
+  return std::abs(p.x - center.x) <= size.x * 0.5f &&
+         std::abs(p.y - center.y) <= size.y * 0.5f;
+}
+struct RecordsGeometry {
+  float panelW = 680.f;
+  glm::vec2 cardCenter{};
+  glm::vec2 cardSize{};
+  std::array<std::pair<glm::vec2, glm::vec2>, 5> modeTabRects{};
+  std::array<std::pair<glm::vec2, glm::vec2>, 3> sprintTargetRects{};
+  std::array<std::pair<glm::vec2, glm::vec2>, 10> rowRects{};
+  std::array<std::pair<glm::vec2, glm::vec2>, 8> achCardRects{};
+  std::pair<glm::vec2, glm::vec2> renamePillRect{};
+  std::pair<glm::vec2, glm::vec2> playPillRect{};
+};
+
+RecordsGeometry ComputeRecordsGeometry(glm::vec2 screen, float s) {
+  RecordsGeometry g;
+  g.panelW = RecordsPanelWidth(screen, s);
+  auto at = [&](float x, float y) {
+    return screen * 0.5f + glm::vec2(x, y) * s;
+  };
+  g.cardCenter = at(0.f, 22.f);
+  g.cardSize = glm::vec2(g.panelW, 384.f) * s;
+
+  const float barW = std::min(g.panelW, 640.f);
+  constexpr float gap = 8.f;
+  const float pillW = (barW - 4.f * gap) / 5.f;
+  for (size_t i = 0; i < 5; ++i) {
+    const float cx =
+        -barW * 0.5f + pillW * 0.5f + static_cast<float>(i) * (pillW + gap);
+    g.modeTabRects[i] = {at(cx, 266.f), glm::vec2(pillW, 34.f) * s};
+  }
+
+  for (size_t i = 0; i < 3; ++i) {
+    const float cx = -g.panelW * 0.5f + 132.f + static_cast<float>(i) * 52.f;
+    g.sprintTargetRects[i] = {at(cx, 191.f), glm::vec2(46.f, 22.f) * s};
+  }
+
+  for (size_t i = 0; i < 10; ++i) {
+    const float rowY = 132.f - 26.0f * static_cast<float>(i);
+    g.rowRects[i] = {at(0.f, rowY),
+                     glm::vec2(g.panelW - 24.f, 22.6f) * s};
+  }
+
+  const float achCardW = (g.panelW - 42.f) * 0.5f;
+  for (size_t i = 0; i < 8; ++i) {
+    const int col = static_cast<int>(i % 2);
+    const int row = static_cast<int>(i / 2);
+    const float cx =
+        (col == 0 ? -1.f : 1.f) * (achCardW * 0.5f + 7.f);
+    const float cy = 114.f - static_cast<float>(row) * 69.f;
+    g.achCardRects[i] = {at(cx, cy), glm::vec2(achCardW, 60.f) * s};
+  }
+
+  g.playPillRect = {at(g.panelW * 0.5f - 62.f, -146.f),
+                    glm::vec2(96.f, 26.f) * s};
+  g.renamePillRect = {at(g.panelW * 0.5f - 166.f, -146.f),
+                      glm::vec2(96.f, 26.f) * s};
+  return g;
+}
+
 constexpr std::array descriptions{
     "Clear lines as the speed increases",
     "Clear a target line count as fast as possible",
@@ -30,13 +127,15 @@ constexpr std::array kSprintTargets{20, 40, 100};
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
   m_runs = app->runs.List(app->GetAudioManager());
-  app->GetAudioManager()->Play(Music_ID::MenuBGM);
+  m_pageAnim = Theme::ReducedMotion ? 1.f : 0.f;
+  app->GetAudioManager()->Play(app->MenuMusicTrack(), true, true);
   Layout();
 }
 
 void MainMenuState::OnExit() {
-  if (m_editingSeed) {
+  if (m_editingSeed || m_editingRecordName) {
     m_editingSeed = false;
+    m_editingRecordName = false;
     if (m_app && m_app->GetWindow()) {
       SDL_StopTextInput(m_app->GetWindow());
     }
@@ -57,15 +156,21 @@ void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
   m_app->GetAudioManager()->Play(cue);
   m_page = page;
   m_selected = selected;
-  if (m_editingSeed) {
+  m_pageAnim = Theme::ReducedMotion ? 1.f : 0.f;
+  m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
+  m_selectedRecordRow = 0;
+  m_hoveredRecordRow = -1;
+  m_hoveredAchCard = -1;
+  if (m_editingSeed || m_editingRecordName) {
     m_editingSeed = false;
+    m_editingRecordName = false;
     SDL_StopTextInput(m_app->GetWindow());
   }
   if (page == Page::SoloSetup) {
     RefreshSetupReplays();
   } else if (page == Page::Records) {
     const auto dir = Paths::HighScores().parent_path();
-    const GameMode mode = GameMode(m_record);
+    const auto mode = static_cast<GameMode>(m_record);
     m_bestReplay = ReplayData::Load(
         ReplayData::BestPath(dir, mode, m_recordSprintTarget));
   }
@@ -77,6 +182,12 @@ bool MainMenuState::Back() {
     m_editingSeed = false;
     SDL_StopTextInput(m_app->GetWindow());
     Layout();
+    return true;
+  }
+  if (m_editingRecordName) {
+    m_editingRecordName = false;
+    SDL_StopTextInput(m_app->GetWindow());
+    m_app->GetAudioManager()->Play(SFX_ID::MenuBack);
     return true;
   }
   if (m_page == Page::Home)
@@ -92,9 +203,10 @@ bool MainMenuState::Back() {
       Open(Page::Home, SFX_ID::MenuBack);
   } else if (m_page == Page::Stats || m_page == Page::Achievements)
     Open(Page::Records, SFX_ID::MenuBack, 2);
-  else
-    Open(Page::Home, SFX_ID::MenuBack,
-         int(!m_runs.empty()) + (m_page == Page::Play ? 0 : 1));
+  else {
+    const int offset = int(!m_runs.empty()) + (m_page == Page::Play ? 0 : 1);
+    Open(Page::Home, SFX_ID::MenuBack, offset);
+  }
   return true;
 }
 
@@ -106,12 +218,110 @@ void MainMenuState::SwitchRun(int direction) {
   m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
 }
 
-void MainMenuState::SwitchRecord(int direction) {
-  m_record = (m_record + direction + 5) % 5;
+void MainMenuState::SelectRecordMode(int modeIndex) {
+  const int target = ((modeIndex % 5) + 5) % 5;
+  if (target == m_record && m_page == Page::Records) {
+    return;
+  }
+  if (m_editingRecordName) {
+    m_editingRecordName = false;
+    SDL_StopTextInput(m_app->GetWindow());
+  }
+  m_record = target;
+  m_selectedRecordRow = 0;
+  m_hoveredRecordRow = -1;
+  m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
   m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
   const auto dir = Paths::HighScores().parent_path();
   m_bestReplay = ReplayData::Load(
       ReplayData::BestPath(dir, GameMode(m_record), m_recordSprintTarget));
+  Layout();
+}
+
+void MainMenuState::SelectSprintTarget(int targetLines) {
+  if (m_recordSprintTarget == targetLines) {
+    return;
+  }
+  if (m_editingRecordName) {
+    m_editingRecordName = false;
+    SDL_StopTextInput(m_app->GetWindow());
+  }
+  m_recordSprintTarget = targetLines;
+  m_selectedRecordRow = 0;
+  m_hoveredRecordRow = -1;
+  m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  const auto dir = Paths::HighScores().parent_path();
+  m_bestReplay = ReplayData::Load(
+      ReplayData::BestPath(dir, GameMode::Sprint, m_recordSprintTarget));
+  Layout();
+}
+
+void MainMenuState::BeginRenameRecord() {
+  if (m_page != Page::Records || !m_app) {
+    return;
+  }
+  const auto mode = GameMode(m_record);
+  const auto &scores =
+      m_app->GetHighScoreManager(mode, 0, m_recordSprintTarget)->GetScores();
+  if (scores.empty()) {
+    return;
+  }
+  const size_t sel = std::min(static_cast<size_t>(std::max(0, m_selectedRecordRow)),
+                              scores.size() - 1);
+  m_selectedRecordRow = static_cast<int>(sel);
+  m_recordNameDraft = scores[sel].name;
+  m_editingRecordName = true;
+  SDL_StartTextInput(m_app->GetWindow());
+  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+}
+
+void MainMenuState::CommitRenameRecord() {
+  if (!m_editingRecordName || !m_app) {
+    return;
+  }
+  const auto mode = GameMode(m_record);
+  auto *mgr = m_app->GetHighScoreManager(mode, 0, m_recordSprintTarget);
+  const auto &scores = mgr->GetScores();
+  if (!scores.empty()) {
+    const int pos = std::clamp(m_selectedRecordRow + 1, 1,
+                               static_cast<int>(scores.size()));
+    const std::string clean = HighScoreManager::SanitizeTag(m_recordNameDraft);
+    if (mgr->RenameEntry(pos, clean)) {
+      mgr->Save();
+    }
+  }
+  m_editingRecordName = false;
+  SDL_StopTextInput(m_app->GetWindow());
+  m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+}
+
+void MainMenuState::LaunchRecordMode() {
+  if (!m_app) {
+    return;
+  }
+  const auto mode = GameMode(m_record);
+  m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+  m_soloConfig = {mode, 1, m_recordSprintTarget,
+                  mode == GameMode::Daily
+                      ? std::optional<uint32_t>{DailySeed()}
+                      : std::nullopt,
+                  true};
+  Open(Page::SoloSetup);
+}
+
+void MainMenuState::SwitchRecord(int direction) {
+  SelectRecordMode(m_record + direction);
+}
+
+void MainMenuState::SwitchAchievementPage(int direction) {
+  constexpr int perPage = 8;
+  constexpr int totalPages =
+      static_cast<int>((kAchievementCount + perPage - 1) / perPage);
+  m_achPage = (m_achPage + direction + totalPages) % totalPages;
+  m_hoveredAchCard = -1;
+  m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
   Layout();
 }
 
@@ -166,15 +376,18 @@ void MainMenuState::AdjustSoloSetup(int row, int dir) {
 }
 
 void MainMenuState::TextInput(const char *text) {
-  if (m_page != Page::SoloSetup || !m_editingSeed) {
+  if (m_page == Page::SoloSetup && m_editingSeed) {
+    for (; *text && m_seedInput.size() < 9; ++text) {
+      if (*text >= '0' && *text <= '9') {
+        m_seedInput.push_back(*text);
+      }
+    }
+    Layout();
     return;
   }
-  for (; *text && m_seedInput.size() < 9; ++text) {
-    if (*text >= '0' && *text <= '9') {
-      m_seedInput.push_back(*text);
-    }
+  if (m_page == Page::Records && m_editingRecordName) {
+    HighScoreManager::AppendTagInput(m_recordNameDraft, text);
   }
-  Layout();
 }
 
 void MainMenuState::HandleInput(Application *app) {
@@ -206,12 +419,120 @@ void MainMenuState::HandleInput(Application *app) {
       return;
     }
   }
+  if (m_page == Page::Records && m_editingRecordName) {
+    if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) &&
+        !m_recordNameDraft.empty()) {
+      m_recordNameDraft.pop_back();
+      return;
+    }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_V) &&
+        (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (auto *clipboard = SDL_GetClipboardText()) {
+        TextInput(clipboard);
+        SDL_free(clipboard);
+      }
+      return;
+    }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_RETURN)) {
+      CommitRenameRecord();
+      return;
+    }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_ESCAPE)) {
+      m_editingRecordName = false;
+      SDL_StopTextInput(app->GetWindow());
+      app->GetAudioManager()->Play(SFX_ID::MenuBack);
+      return;
+    }
+    return;
+  }
   if (input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_EAST)) {
     if (!Back())
       app->ToggleExitPrompt();
     return;
   }
-  if (m_page == Page::Records || m_page == Page::Saved) {
+  if (m_page == Page::Records || m_page == Page::Achievements) {
+    const glm::vec2 win = app->GetWindowDimensions();
+    const glm::vec2 fb = app->GetFramebufferDimensions();
+    const float s = MenuScale(fb);
+    const glm::vec2 mouse = input->GetMousePositionInFramebuffer(win, fb);
+    const auto geo = ComputeRecordsGeometry(fb, s);
+    const bool clicked = input->IsMouseButtonJustPressed(MouseButtons::LEFT);
+    const bool moved = input->MouseMoved();
+
+    if (m_page == Page::Records) {
+      const auto mode = GameMode(m_record);
+      const auto &scores =
+          app->GetHighScoreManager(mode, 0, m_recordSprintTarget)->GetScores();
+      if (moved || clicked) {
+        m_hoveredRecordRow = -1;
+        for (size_t i = 0; i < scores.size(); ++i) {
+          if (HitRect(mouse, geo.rowRects[i].first, geo.rowRects[i].second)) {
+            m_hoveredRecordRow = static_cast<int>(i);
+            break;
+          }
+        }
+      }
+      if (clicked) {
+        for (size_t i = 0; i < 5; ++i) {
+          if (HitRect(mouse, geo.modeTabRects[i].first,
+                      geo.modeTabRects[i].second)) {
+            SelectRecordMode(static_cast<int>(i));
+            return;
+          }
+        }
+        if (mode == GameMode::Sprint) {
+          for (size_t i = 0; i < kSprintTargets.size(); ++i) {
+            if (HitRect(mouse, geo.sprintTargetRects[i].first,
+                        geo.sprintTargetRects[i].second)) {
+              SelectSprintTarget(kSprintTargets[i]);
+              return;
+            }
+          }
+        }
+        if (HitRect(mouse, geo.playPillRect.first, geo.playPillRect.second)) {
+          LaunchRecordMode();
+          return;
+        }
+        if (!scores.empty() &&
+            HitRect(mouse, geo.renamePillRect.first,
+                    geo.renamePillRect.second)) {
+          BeginRenameRecord();
+          return;
+        }
+        for (size_t i = 0; i < scores.size(); ++i) {
+          if (HitRect(mouse, geo.rowRects[i].first, geo.rowRects[i].second)) {
+            const int idx = static_cast<int>(i);
+            if (m_selectedRecordRow == idx &&
+                mouse.x >= geo.rowRects[i].first.x + geo.rowRects[i].second.x * 0.14f &&
+                mouse.x <= geo.rowRects[i].first.x + geo.rowRects[i].second.x * 0.36f) {
+              BeginRenameRecord();
+            } else {
+              m_selectedRecordRow = idx;
+              app->GetAudioManager()->Play(SFX_ID::MenuClick);
+            }
+            return;
+          }
+        }
+      }
+      if ((input->IsKeyJustPressed(SDL_SCANCODE_E) ||
+           input->IsKeyJustPressed(SDL_SCANCODE_F2)) &&
+          !scores.empty()) {
+        BeginRenameRecord();
+        return;
+      }
+    } else if (m_page == Page::Achievements && (moved || clicked)) {
+      m_hoveredAchCard = -1;
+      for (size_t i = 0; i < 8; ++i) {
+        if (HitRect(mouse, geo.achCardRects[i].first,
+                    geo.achCardRects[i].second)) {
+          m_hoveredAchCard = static_cast<int>(i);
+          break;
+        }
+      }
+    }
+  }
+  if (m_page == Page::Records || m_page == Page::Saved ||
+      m_page == Page::Achievements) {
     int change =
         int(input->IsKeyJustPressed(SDL_SCANCODE_RIGHT) ||
             input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) -
@@ -220,6 +541,8 @@ void MainMenuState::HandleInput(Application *app) {
     if (change) {
       if (m_page == Page::Saved)
         SwitchRun(change);
+      else if (m_page == Page::Achievements)
+        SwitchAchievementPage(change);
       else
         SwitchRecord(change);
       return;
@@ -241,8 +564,13 @@ void MainMenuState::HandleInput(Application *app) {
   app->HandleMenuNavigation(m_buttons, m_selected);
 }
 
-void MainMenuState::Update(Application *, float dt) {
+void MainMenuState::Update(Application *app, float dt) {
+  (void)app;
   UpdateButtons(m_buttons, m_selected, dt);
+  m_pageAnim =
+      Theme::ReducedMotion ? 1.f : std::min(1.f, m_pageAnim + dt / 0.18f);
+  m_recordAnim =
+      Theme::ReducedMotion ? 1.f : std::min(1.f, m_recordAnim + dt / 0.45f);
 }
 
 void MainMenuState::Layout() {
@@ -255,33 +583,40 @@ void MainMenuState::Layout() {
   m_buttons.clear();
   if (m_page == Page::Home) {
     const bool saved = !m_runs.empty();
-    auto size = glm::vec2(322, saved ? 50 : 57) * s;
-    if (saved)
-      m_buttons.emplace_back(
-          "Continue", at(0, 20), size,
+    const float btnH = saved ? 50.0f : 57.0f;
+    const float step = saved ? 64.0f : 73.0f;
+    float curY = saved ? 20.0f : 2.0f;
+    auto size = glm::vec2(322.0f, btnH) * s;
+    auto pushBtn = [&](const char *label, std::function<void()> fn,
+                       glm::vec4 accent, const char *icon) {
+      m_buttons.emplace_back(label, at(0, curY), size, std::move(fn), accent,
+                             icon);
+      curY -= step;
+    };
+
+    if (saved) {
+      pushBtn(
+          "Continue",
           [this] {
             m_fromPlay = false;
             m_slot = 0;
             Open(Page::Saved);
           },
           Lime, ICON_FA_PLAY);
-    m_buttons.emplace_back(
-        "Play", at(0, saved ? -44 : 2), size, [this] { Open(Page::Play); },
-        saved ? Blue : Lime, saved ? ICON_FA_GAMEPAD : ICON_FA_PLAY);
-    m_buttons.emplace_back(
-        "Records", at(0, saved ? -108 : -71), size,
-        [this] { Open(Page::Records); }, Pink, ICON_FA_TROPHY);
-    m_buttons.emplace_back(
-        "Settings", at(0, saved ? -172 : -144), size,
+    }
+    pushBtn("Play", [this] { Open(Page::Play); }, saved ? Blue : Lime,
+            saved ? ICON_FA_GAMEPAD : ICON_FA_PLAY);
+    pushBtn("Records", [this] { Open(Page::Records); }, Pink, ICON_FA_TROPHY);
+    pushBtn(
+        "Settings",
         [this] {
           m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
           m_app->GetStateManager()->PushState(
               std::make_unique<SettingsState>());
         },
         Blue, ICON_FA_COG);
-    m_buttons.emplace_back(
-        "Quit", at(0, saved ? -236 : -217), size,
-        [this] { m_app->ToggleExitPrompt(); }, Cherry, ICON_FA_POWER_OFF);
+    pushBtn("Quit", [this] { m_app->ToggleExitPrompt(); }, Cherry,
+            ICON_FA_POWER_OFF);
     return;
   }
   if (m_page == Page::Saved) {
@@ -306,7 +641,7 @@ void MainMenuState::Layout() {
     if (m_runs.size() > 1)
       for (int d : {-1, 1})
         m_buttons.emplace_back(
-            "", at(d * 195, 244), glm::vec2(52, 42) * s,
+            "", at(static_cast<float>(d * 195), 244), glm::vec2(52, 42) * s,
             [this, d] { SwitchRun(d); }, Pink,
             d < 0 ? ICON_FA_ARROW_LEFT : ICON_FA_ARROW_RIGHT);
     return;
@@ -432,7 +767,8 @@ void MainMenuState::Layout() {
           });
       int slot = run == m_runs.end() ? -1 : int(run - m_runs.begin());
       m_buttons.emplace_back(
-          ModeName(mode), at(0, 212 - 57 * int(i)), glm::vec2(375, 45) * s,
+          ModeName(mode), at(0, static_cast<float>(212 - 57 * static_cast<int>(i))),
+          glm::vec2(375, 45) * s,
           [this, mode, slot] {
             if (slot >= 0) {
               m_fromPlay = true;
@@ -459,16 +795,16 @@ void MainMenuState::Layout() {
           slot >= 0 ? ICON_FA_SAVE : "");
     }
   } else {
-    if (m_page == Page::Records) {
+    if (m_page == Page::Achievements) {
       for (int d : {-1, 1})
         m_buttons.emplace_back(
-            "", at(193 * d, 214), glm::vec2(54, 42) * s,
-            [this, d] { SwitchRecord(d); }, Pink,
+            "", at(static_cast<float>(244 * d), 266), glm::vec2(52, 36) * s,
+            [this, d] { SwitchAchievementPage(d); }, Pink,
             d < 0 ? ICON_FA_ARROW_LEFT : ICON_FA_ARROW_RIGHT);
     }
     m_buttons.emplace_back(
-        m_page == Page::Stats ? "Leaderboard" : "Statistics", at(-168, -207),
-        glm::vec2(156, 48) * s,
+        m_page == Page::Stats ? "Leaderboard" : "Statistics", at(-168, -218),
+        glm::vec2(156, 44) * s,
         [this] {
           Open(m_page == Page::Stats ? Page::Records : Page::Stats,
                SFX_ID::MenuTab);
@@ -476,7 +812,7 @@ void MainMenuState::Layout() {
         Blue);
     m_buttons.emplace_back(
         m_page == Page::Achievements ? "Leaderboard" : "Achievements",
-        at(0, -207), glm::vec2(156, 48) * s,
+        at(0, -218), glm::vec2(156, 44) * s,
         [this] {
           Open(m_page == Page::Achievements ? Page::Records
                                             : Page::Achievements,
@@ -484,7 +820,7 @@ void MainMenuState::Layout() {
         },
         Pink);
     m_buttons.emplace_back(
-        "Guide", at(168, -207), glm::vec2(156, 48) * s,
+        "Guide", at(168, -218), glm::vec2(156, 44) * s,
         [this] {
           m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
           m_app->GetStateManager()->PushState(std::make_unique<GuideState>());
@@ -492,7 +828,7 @@ void MainMenuState::Layout() {
         Lime);
     if (m_page == Page::Records && m_bestReplay) {
       m_buttons.emplace_back(
-          "Watch PB", at(-132, -281), glm::vec2(190, 49) * s,
+          "Watch PB", at(-132, -286), glm::vec2(190, 48) * s,
           [this] {
             m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
             m_app->GetStateManager()->ChangeState(
@@ -500,13 +836,13 @@ void MainMenuState::Layout() {
           },
           Blue, ICON_FA_PLAY);
       m_buttons.emplace_back(
-          "Back", at(132, -281), glm::vec2(190, 49) * s, [this] { Back(); },
+          "Back", at(132, -286), glm::vec2(190, 48) * s, [this] { Back(); },
           Cherry);
       return;
     }
   }
   m_buttons.emplace_back(
-      "Back", at(0, -281), glm::vec2(218, 49) * s, [this] { Back(); }, Cherry);
+      "Back", at(0, -286), glm::vec2(218, 48) * s, [this] { Back(); }, Cherry);
 }
 
 void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
@@ -515,67 +851,520 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
   auto at = [&](float x, float y) {
     return screen * .5f + glm::vec2(x, y) * s;
   };
-  bool board = m_page == Page::Records;
-  bool stats = m_page == Page::Stats;
+  const auto geo = ComputeRecordsGeometry(screen, s);
+  const float panelW = geo.panelW;
+  const float ticks =
+      ReducedMotion ? 0.f
+                    : static_cast<float>(SDL_GetTicks() % 3600000) / 1000.f;
+
+  const bool board = (m_page == Page::Records);
+  const bool stats = (m_page == Page::Stats);
   ui.Label(board   ? "Leaderboard"
            : stats ? "Statistics"
                    : "Achievements",
-           at(0, 309), 34 * s);
-  ui.Panel(at(0, 15), glm::vec2(506, 325) * s, s);
+           at(0.f, 336.f), 31.f * s);
+
   if (board) {
-    auto mode = GameMode(m_record);
-    ui.Label(ModeName(mode), at(0, 214), 21 * s, Pink, "Title", 300 * s);
+    // Interactive mode selector pills across the top
+    const std::array modeColors{Lime, Blue, Pink, Violet, HolidayGold};
+    for (int i = 0; i < 5; ++i) {
+      const auto &r = geo.modeTabRects[static_cast<size_t>(i)];
+      const bool active = (i == m_record);
+      const glm::vec4 col = modeColors[static_cast<size_t>(i)];
+      const glm::vec4 fill =
+          active ? Tint(col, 0.16f) : Alpha(Raised, 0.72f);
+      const glm::vec4 border =
+          active ? Tint(col, 0.55f) : Alpha(Edge, 0.55f);
+      ui.renderer.DrawRoundedPanel(
+          glm::round(r.first - r.second * 0.5f), glm::round(r.second), fill,
+          9.f * s, std::max(1.f, (active ? 1.8f : 1.0f) * s), border,
+          ui.projection, active && !ReducedMotion ? 0.45f : 0.f,
+          std::fmod(ticks * 0.35f, 1.f));
+      ui.Label(ModeName(GameMode(i)), r.first, (active ? 13.f : 11.5f) * s,
+               active ? OnAccent(fill) : Muted, "Title",
+               r.second.x - 10.f * s);
+    }
+  } else if (stats) {
+    ui.Label("Career totals, ratios, and best feats", at(0.f, 266.f),
+             13.5f * s, Muted, "Default", panelW * s);
+  }
+
+  // Main elevated Records Card
+  ui.Panel(geo.cardCenter, geo.cardSize, s);
+
+  if (board) {
+    const auto mode = GameMode(m_record);
     const auto &scores =
         m_app->GetHighScoreManager(mode, 0, m_recordSprintTarget)->GetScores();
-    if (scores.empty())
-      ui.Label(mode == GameMode::Sprint ? "Finish a sprint to set a time"
-                                        : "Finish a run to set a score",
-               at(0, 15), 15 * s, Muted, "Default", 422 * s);
-    for (size_t i = 0; i < scores.size(); i++) {
-      float y = 149 - 30 * int(i);
-      ui.Label(PaddedNumber(i + 1, 2), at(-226, y), 14 * s, Muted, "Default", 0,
-               0);
-      ui.Label(mode == GameMode::Sprint ? FormatTime(scores[i].score)
-                                        : PaddedNumber(scores[i].score, 6),
-               at(-158, y), 15 * s, i ? Paper : Lime, "Default", 132 * s, 0);
-      ui.Label(scores[i].name, at(40, y), 14 * s, i ? Pink : Lime, "Title",
-               96 * s);
-      ui.Label(scores[i].date, at(224, y), 13 * s, Muted, "Default", 120 * s,
-               1);
+    const float halfInner = (panelW - 28.f) * 0.5f;
+    const float cardLeft = -halfInner;
+    const float cardRight = halfInner;
+
+    // Header band inside card
+    ui.Icon(ICON_FA_TROPHY, at(cardLeft + 14.f, 191.f), 16.f * s, HolidayGold);
+    ui.Label(ModeName(mode), at(cardLeft + 32.f, 191.f), 17.5f * s, Paper,
+             "Title", 160.f * s, 0.f);
+    if (mode == GameMode::Sprint) {
+      for (size_t i = 0; i < kSprintTargets.size(); ++i) {
+        const auto &tr = geo.sprintTargetRects[i];
+        const bool sel = (m_recordSprintTarget == kSprintTargets[i]);
+        ui.Pill(tr.first, tr.second, std::to_string(kSprintTargets[i]) + "L",
+                s, sel ? Blue : Edge, sel ? Paper : Muted);
+      }
+    } else {
+      ui.Label("Top 10", at(cardLeft + 148.f, 191.f), 11.5f * s, Muted,
+               "Default", 70.f * s, 0.f);
     }
+
+    // Right-hand summary chips inside header
+    if (!scores.empty()) {
+      const std::string bestStr =
+          mode == GameMode::Sprint
+              ? ("PB " + FormatTime(scores.front().score))
+              : ("PB " + FormatCommaInt(scores.front().score));
+      const float chipX = m_bestReplay ? (cardRight - 146.f) : (cardRight - 46.f);
+      ui.Pill(at(chipX, 191.f), glm::vec2(108.f, 22.f) * s, bestStr, s,
+              Lime, Paper);
+      if (m_bestReplay) {
+        ui.Pill(at(cardRight - 42.f, 191.f), glm::vec2(84.f, 22.f) * s,
+                "Replay", s, Blue, Paper);
+      }
+    } else {
+      ui.Pill(at(cardRight - 48.f, 191.f), glm::vec2(96.f, 22.f) * s,
+              "No runs yet", s, Edge, Muted);
+    }
+
+    // Column Header Strip
+    const float innerW = panelW - 28.f;
+    auto colX = [&](float frac) { return cardLeft + innerW * frac; };
+    ui.Rect(at(0.f, 161.f), glm::vec2(panelW - 18.f, 20.f) * s,
+            Alpha(Ink, 0.42f));
+    ui.Label("#", at(colX(0.042f), 161.f), 10.5f * s, Muted, "Default");
+    ui.Label(mode == GameMode::Sprint ? "TIME" : "SCORE",
+             at(colX(0.105f), 161.f), 10.5f * s, Muted, "Default", 0.f, 0.f);
+    ui.Label("PACE / VS PB", at(colX(0.47f), 161.f), 10.5f * s, Muted,
+             "Default");
+    ui.Label("PLAYER", at(colX(0.775f), 161.f), 10.5f * s, Muted, "Default");
+    ui.Label("DATE", at(colX(0.99f), 161.f), 10.5f * s, Muted, "Default", 0.f,
+             1.f);
+    ui.Rect(at(0.f, 149.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+            Alpha(Edge, 0.50f));
+
+    const glm::vec4 silverBadge{0.82f, 0.88f, 0.98f, 1.0f};
+    const glm::vec4 bronzeBadge{0.90f, 0.58f, 0.34f, 1.0f};
+    const int bestScore = scores.empty() ? 0 : scores.front().score;
+
+    for (size_t i = 0; i < 10; ++i) {
+      const auto &rr = geo.rowRects[i];
+      if (i >= scores.size()) {
+        // Subtle open placeholder slot so 10-row card stays cohesive
+        ui.renderer.DrawRoundedPanel(
+            glm::round(rr.first - rr.second * 0.5f), glm::round(rr.second),
+            Alpha(Ink, 0.24f), 6.f * s, std::max(1.f, 0.8f * s),
+            Alpha(Edge, 0.18f), ui.projection);
+        ui.Label(PaddedNumber(static_cast<int>(i + 1), 2),
+                 {at(colX(0.042f), 0.f).x, rr.first.y}, 10.5f * s,
+                 Alpha(Muted, 0.42f), "Default");
+        ui.Label(i == scores.size() ? "Play to claim this slot" : "---",
+                 {at(colX(0.105f), 0.f).x, rr.first.y}, 10.5f * s,
+                 Alpha(Muted, 0.35f), "Default", innerW * 0.55f * s, 0.f);
+        continue;
+      }
+
+      const float rowDelay = static_cast<float>(i) * 0.032f;
+      const float rowT =
+          ReducedMotion
+              ? 1.f
+              : std::clamp((m_recordAnim - rowDelay) / 0.24f, 0.f, 1.f);
+      const float invR = 1.f - rowT;
+      const float rowEase = 1.f - invR * invR * invR;
+      const float slidePx = (1.f - rowEase) * 18.f * s;
+
+      const bool isFirst = (i == 0);
+      const bool isSelected = (static_cast<int>(i) == m_selectedRecordRow);
+      const bool isHovered = (static_cast<int>(i) == m_hoveredRecordRow);
+
+      const glm::vec4 medalAccent =
+          (i == 0) ? HolidayGold
+          : (i == 1) ? silverBadge
+          : (i == 2) ? bronzeBadge
+                     : (isSelected ? Pink : Blue);
+
+      const glm::vec4 rowFill =
+          isFirst ? Alpha(glm::mix(Raised, HolidayGold, 0.16f),
+                          isSelected || isHovered ? 0.92f : 0.72f)
+                  : Alpha(Raised,
+                          isSelected ? 0.85f
+                          : isHovered ? 0.70f
+                                      : (i % 2 == 0 ? 0.44f : 0.28f));
+      const glm::vec4 rowBorder =
+          isSelected ? Tint(medalAccent, 0.35f)
+          : isHovered ? Alpha(medalAccent, 0.65f)
+          : isFirst ? Alpha(HolidayGold, 0.55f)
+                    : Alpha(Edge, 0.28f);
+
+      const glm::vec2 rowCenter = rr.first + glm::vec2(slidePx, 0.f);
+      const float sheen =
+          (isFirst && !ReducedMotion) ? 0.45f : (isSelected ? 0.25f : 0.f);
+      ui.renderer.DrawRoundedPanel(
+          glm::round(rowCenter - rr.second * 0.5f), glm::round(rr.second),
+          rowFill, 6.5f * s, std::max(1.f, (isSelected || isFirst ? 1.5f : 0.9f) * s),
+          rowBorder, ui.projection, sheen, std::fmod(ticks * 0.32f, 1.f));
+
+      // Rank pill
+      const glm::vec2 badgeCenter{at(colX(0.042f), 0.f).x + slidePx, rr.first.y};
+      if (i < 3) {
+        const glm::vec2 bSz = glm::vec2(34.f, 17.5f) * s;
+        ui.renderer.DrawRoundedPanel(
+            glm::round(badgeCenter - bSz * 0.5f), glm::round(bSz),
+            Alpha(medalAccent, 0.24f), 8.f * s, std::max(1.f, 1.2f * s),
+            medalAccent, ui.projection);
+        ui.Label("#" + std::to_string(i + 1), badgeCenter, 10.5f * s,
+                 medalAccent, "Title", bSz.x - 4.f * s);
+      } else {
+        ui.Label(PaddedNumber(static_cast<int>(i + 1), 2), badgeCenter,
+                 11.f * s, isSelected ? Paper : Muted, "Default");
+      }
+
+      // Count-up animated Score / Time
+      const int shownVal =
+          static_cast<int>(std::lround(static_cast<double>(scores[i].score) *
+                                       static_cast<double>(rowEase)));
+      const std::string valStr =
+          mode == GameMode::Sprint ? FormatTime(shownVal)
+                                   : FormatCommaInt(shownVal);
+      const glm::vec4 scoreCol =
+          isFirst ? HolidayGold : (isSelected ? Lime : Paper);
+      ui.Label(valStr, {at(colX(0.105f), 0.f).x + slidePx, rr.first.y},
+               (isFirst ? 14.5f : 13.f) * s, scoreCol,
+               isFirst ? "Title" : "Default", innerW * 0.21f * s, 0.f);
+
+      // Relative progress bar + run details (Lv/Lines or % of PB)
+      float ratio = 0.f;
+      if (bestScore > 0 && scores[i].score > 0) {
+        ratio = mode == GameMode::Sprint
+                    ? std::clamp(static_cast<float>(bestScore) /
+                                     static_cast<float>(scores[i].score),
+                                 0.08f, 1.0f)
+                    : std::clamp(static_cast<float>(scores[i].score) /
+                                     static_cast<float>(bestScore),
+                                 0.05f, 1.0f);
+      }
+      const float fillRatio = ratio * rowEase;
+      const float barW = innerW * 0.23f * s;
+      const float barH = 7.5f * s;
+      const glm::vec2 trackPos{at(colX(0.34f), 0.f).x + slidePx,
+                               rr.first.y - barH * 0.5f};
+      ui.renderer.DrawRoundedPanel(glm::round(trackPos),
+                                   glm::round(glm::vec2(barW, barH)),
+                                   Alpha(Ink, 0.58f), barH * 0.5f, 0.f, Ink,
+                                   ui.projection);
+      if (fillRatio > 0.01f) {
+        const float fw = std::max(barH, barW * fillRatio);
+        ui.renderer.DrawRoundedPanel(
+            glm::round(trackPos), glm::round(glm::vec2(fw, barH)),
+            Alpha(i < 3 ? medalAccent : Pink, 0.88f), barH * 0.5f, 0.f,
+            medalAccent, ui.projection);
+      }
+
+      std::string metaStr;
+      if (scores[i].level > 0 || scores[i].lines > 0) {
+        metaStr = "Lv" + std::to_string(scores[i].level) + " · " +
+                  std::to_string(scores[i].lines) + "L";
+      } else {
+        const int pct = static_cast<int>(std::lround(ratio * 100.f));
+        metaStr = std::to_string(pct) + "%";
+      }
+      ui.Label(metaStr,
+               {at(colX(0.592f), 0.f).x + slidePx, rr.first.y}, 10.5f * s,
+               isFirst ? HolidayGold : Muted, "Default", innerW * 0.10f * s,
+               0.f);
+
+      // Player Tag (live editable highlight if currently renaming)
+      const bool editingThis =
+          m_editingRecordName && isSelected;
+      const std::string tagText =
+          editingThis
+              ? (m_recordNameDraft.empty() ? "_" : m_recordNameDraft + "_")
+              : scores[i].name;
+      const glm::vec4 tagCol =
+          editingThis ? Lime
+          : isFirst   ? HolidayGold
+          : isSelected ? Paper
+                       : Pink;
+      ui.Label(tagText,
+               {at(colX(0.775f), 0.f).x + slidePx, rr.first.y}, 12.f * s,
+               tagCol, "Title", innerW * 0.165f * s);
+
+      // Date
+      ui.Label(scores[i].date,
+               {at(colX(0.99f), 0.f).x + slidePx, rr.first.y}, 11.f * s,
+               isSelected ? Paper : Muted, "Default", innerW * 0.145f * s, 1.f);
+    }
+
+    // Inspector & Quick Actions Footer inside Card
+    ui.Rect(at(0.f, -123.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+            Alpha(Edge, 0.50f));
+    if (!scores.empty()) {
+      const size_t sel = std::min(
+          static_cast<size_t>(std::max(0, m_selectedRecordRow)),
+          scores.size() - 1);
+      const auto &ent = scores[sel];
+      std::string detail = "#" + PaddedNumber(static_cast<int>(sel + 1), 2) +
+                           "  " + ent.name + "  ·  ";
+      detail += (mode == GameMode::Sprint ? FormatTime(ent.score)
+                                          : (FormatCommaInt(ent.score) + " pts"));
+      if (sel == 0) {
+        detail += "  ·  Personal Best";
+      } else if (mode == GameMode::Sprint) {
+        detail += "  (+" + FormatTime(ent.score - scores[0].score) + ")";
+      } else {
+        detail += "  (-" + FormatCommaInt(scores[0].score - ent.score) + ")";
+      }
+      if (ent.lines > 0 || ent.level > 0) {
+        detail += "  ·  Lv " + std::to_string(ent.level) + ", " +
+                  std::to_string(ent.lines) + " lines";
+        if (ent.durationMs > 0 && mode != GameMode::Sprint) {
+          detail += " (" + FormatShortDuration(ent.durationMs) + ")";
+        }
+      }
+      if (m_editingRecordName) {
+        detail = "Type name (A-Z / 0-9)   /   Enter saves   /   Esc cancels";
+      }
+      ui.Label(detail, at(cardLeft + 4.f, -146.f), 11.2f * s,
+               m_editingRecordName ? Lime : Muted, "Default",
+               (panelW - 246.f) * s, 0.f);
+      ui.Pill(geo.renamePillRect.first, geo.renamePillRect.second,
+              m_editingRecordName ? "Save Tag" : "Edit Name", s,
+              m_editingRecordName ? Lime : Pink, Paper);
+    } else {
+      ui.Label("Finish a run to record scores & unlock PB ghost replays",
+               at(cardLeft + 4.f, -146.f), 11.5f * s, Muted, "Default",
+               (panelW - 140.f) * s, 0.f);
+    }
+    ui.Pill(geo.playPillRect.first, geo.playPillRect.second, "Play Mode", s,
+            Lime, Paper);
     return;
   }
+
   const auto &t = m_app->profile.stats;
   if (stats) {
-    ui.Label("Lifetime totals", at(0, 214), 21 * s, Pink);
-    constexpr std::array names{"Finished games",    "Time played (min)",
-                               "Pieces placed",     "Lines cleared",
-                               "Four-line clears",  "T-spins",
-                               "Perfect clears",    "Longest combo",
-                               "Sprints completed", "Versus wins"};
-    const int64_t values[]{
-        t.runs,  t.timeMs / 60000, t.pieces, t.lines,   t.quads,
-        t.spins, t.perfects,       t.combo,  t.sprints, t.wins};
-    for (int i = 0; i < 10; i++) {
-      ui.Label(names[i], at(-216, 149 - i * 30), 15 * s, Paper, "Default",
-               288 * s, 0);
-      ui.Label(std::to_string(values[i]), at(216, 149 - i * 30), 15 * s, Lime,
-               "Default", 117 * s, 1);
+    const float invR = 1.f - m_recordAnim;
+    const float animEase = ReducedMotion ? 1.f : (1.f - invR * invR * invR);
+    const float halfInner = (panelW - 32.f) * 0.5f;
+    const float kpiW = ((panelW - 32.f) - 3.f * 10.f) / 4.f;
+    struct KpiDef {
+      const char *icon;
+      const char *title;
+      std::string value;
+      glm::vec4 accent;
+    };
+    const std::array<KpiDef, 4> kpis{{
+        {ICON_FA_GAMEPAD, "GAMES",
+         FormatCommaInt(static_cast<int64_t>(
+             std::llround(static_cast<double>(t.runs) * static_cast<double>(animEase)))),
+         Lime},
+        {ICON_FA_CLOCK, "PLAYTIME",
+         FormatShortDuration(static_cast<int64_t>(
+             std::llround(static_cast<double>(t.timeMs) * static_cast<double>(animEase)))),
+         Blue},
+        {ICON_FA_LAYER_GROUP, "LINES",
+         FormatCommaInt(static_cast<int64_t>(
+             std::llround(static_cast<double>(t.lines) * static_cast<double>(animEase)))),
+         Pink},
+        {ICON_FA_TROPHY, "VS WINS",
+         FormatCommaInt(static_cast<int64_t>(
+             std::llround(static_cast<double>(t.wins) * static_cast<double>(animEase)))),
+         HolidayGold},
+    }};
+    for (size_t k = 0; k < 4; ++k) {
+      const float cx = -halfInner + kpiW * 0.5f +
+                       static_cast<float>(k) * (kpiW + 10.f);
+      const glm::vec2 c = at(cx, 152.f);
+      const glm::vec2 sz = glm::vec2(kpiW, 82.f) * s;
+      ui.renderer.DrawRoundedPanel(
+          glm::round(c - sz * 0.5f), glm::round(sz),
+          Alpha(Raised, 0.72f), 10.f * s, std::max(1.f, 1.3f * s),
+          Alpha(kpis[k].accent, 0.55f), ui.projection);
+      ui.Icon(kpis[k].icon, at(cx, 175.f), 17.f * s, kpis[k].accent);
+      ui.Label(kpis[k].value, at(cx, 146.f), 19.f * s, Paper, "Title",
+               sz.x - 14.f * s);
+      ui.Label(kpis[k].title, at(cx, 122.f), 9.5f * s, Muted, "Default",
+               sz.x - 12.f * s);
     }
+
+    const int64_t avgLines = t.runs > 0 ? (t.lines / t.runs) : 0;
+    struct StatCardDef {
+      std::string label;
+      std::string value;
+      float meterFrac;
+      glm::vec4 accent;
+    };
+    const int64_t maxClears =
+        std::max<int64_t>({1, t.doubles, t.triples, t.quads, t.spins});
+    const std::array<StatCardDef, 6> cards{{
+        {"Pieces placed", FormatCommaInt(t.pieces),
+         std::min(1.f, static_cast<float>(t.pieces) / 2500.f), Blue},
+        {"Four-line Quads", FormatCommaInt(t.quads),
+         static_cast<float>(t.quads) / static_cast<float>(maxClears), Lime},
+        {"T-Spins  (" + std::to_string(t.tSpinDoubles) + " TSD)",
+         FormatCommaInt(t.spins),
+         static_cast<float>(t.spins) / static_cast<float>(maxClears), Pink},
+        {"Perfect clears", FormatCommaInt(t.perfects),
+         std::min(1.f, static_cast<float>(t.perfects) / 10.f), HolidayGold},
+        {"Longest combo", std::to_string(t.combo) + " chain",
+         std::min(1.f, static_cast<float>(t.combo) / 12.f), Cherry},
+        {"Avg lines / game",
+         std::to_string(avgLines) + "  (" + std::to_string(t.sprints) +
+             " sprints)",
+         std::min(1.f, static_cast<float>(avgLines) / 60.f), Violet},
+    }};
+    const float colW = ((panelW - 32.f) - 12.f) * 0.5f;
+    for (size_t idx = 0; idx < cards.size(); ++idx) {
+      const int col = static_cast<int>(idx % 2);
+      const int row = static_cast<int>(idx / 2);
+      const float cx = (col == 0 ? -1.f : 1.f) * (colW * 0.5f + 6.f);
+      const float cy = 62.f - static_cast<float>(row) * 66.f;
+      const glm::vec2 c = at(cx, cy);
+      const glm::vec2 sz = glm::vec2(colW, 56.f) * s;
+      ui.renderer.DrawRoundedPanel(
+          glm::round(c - sz * 0.5f), glm::round(sz),
+          Alpha(Raised, 0.44f), 8.5f * s, std::max(1.f, 1.0f * s),
+          Alpha(Edge, 0.45f), ui.projection);
+      ui.Label(cards[idx].label, at(cx - colW * 0.5f + 12.f, cy + 10.f),
+               11.5f * s, Muted, "Default", colW * 0.56f * s, 0.f);
+      ui.Label(cards[idx].value, at(cx + colW * 0.5f - 12.f, cy + 10.f),
+               12.5f * s, Paper, "Title", colW * 0.40f * s, 1.f);
+      const float trackW = (colW - 24.f) * s;
+      const float trackH = 6.5f * s;
+      const glm::vec2 tp = at(cx - colW * 0.5f + 12.f, cy - 12.f);
+      ui.renderer.DrawRoundedPanel(
+          glm::round(tp), glm::round(glm::vec2(trackW, trackH)),
+          Alpha(Ink, 0.55f), trackH * 0.5f, 0.f, Ink, ui.projection);
+      const float fw = trackW * std::clamp(cards[idx].meterFrac, 0.f, 1.f) * animEase;
+      if (fw > 1.f) {
+        ui.renderer.DrawRoundedPanel(
+            glm::round(tp),
+            glm::round(glm::vec2(std::max(trackH, fw), trackH)),
+            Alpha(cards[idx].accent, 0.90f), trackH * 0.5f, 0.f,
+            cards[idx].accent, ui.projection);
+      }
+    }
+
+    ui.Rect(at(0.f, -123.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+            Alpha(Edge, 0.50f));
+    const std::string careerNote =
+        "Doubles: " + FormatCommaInt(t.doubles) +
+        "   ·   Triples: " + FormatCommaInt(t.triples) +
+        "   ·   180° Flips: " + FormatCommaInt(t.flips180) +
+        "   ·   Holds: " + FormatCommaInt(t.holds);
+    ui.Label(careerNote, at(0.f, -146.f), 11.5f * s, Muted, "Default",
+             (panelW - 28.f) * s);
   } else {
+    // Achievements Page
     const auto unlocked = t.Unlocked();
-    ui.Label(
-        std::to_string(std::count(unlocked.begin(), unlocked.end(), true)) +
-            " / 8 unlocked",
-        at(0, 214), 21 * s, Pink);
-    for (size_t i = 0; i < AchievementGoals.size(); i++) {
-      float y = 145.f - 37.f * i;
-      ui.Icon(ICON_FA_TROPHY, at(-208, y), 18 * s, unlocked[i] ? Lime : Edge);
-      ui.Label(AchievementGoals[i], at(-174, y), 15 * s,
-               unlocked[i] ? Paper : Muted, "Default", 301 * s, 0);
-      ui.Label(unlocked[i] ? "Done" : "Locked", at(216, y), 13 * s,
-               unlocked[i] ? Lime : Muted, "Default", 78 * s, 1);
+    const size_t unlockedCount = static_cast<size_t>(
+        std::count(unlocked.begin(), unlocked.end(), true));
+    constexpr size_t perPage = 8;
+    const size_t totalPages = (kAchievementCount + perPage - 1) / perPage;
+    const size_t page =
+        std::min<size_t>(static_cast<size_t>(std::max(0, m_achPage)),
+                         totalPages - 1);
+    const float invR = 1.f - m_recordAnim;
+    const float animEase = ReducedMotion ? 1.f : (1.f - invR * invR * invR);
+
+    // Top overall progress meter above main card
+    const float pctFrac =
+        static_cast<float>(unlockedCount) / static_cast<float>(kAchievementCount);
+    const int pctInt = static_cast<int>(std::lround(pctFrac * 100.f));
+    const std::string header =
+        std::to_string(unlockedCount) + " / " +
+        std::to_string(kAchievementCount) + " Unlocked  (" +
+        std::to_string(pctInt) + "%)   ·   Page " +
+        std::to_string(page + 1) + "/" + std::to_string(totalPages);
+    ui.Label(header, at(0.f, 275.f), 13.f * s, Paper, "Title", 380.f * s);
+    const float barW = 360.f * s;
+    const float barH = 9.f * s;
+    const glm::vec2 barPos = at(-180.f, 251.f);
+    ui.renderer.DrawRoundedPanel(glm::round(barPos),
+                                 glm::round(glm::vec2(barW, barH)),
+                                 Alpha(Raised, 0.85f), barH * 0.5f,
+                                 std::max(1.f, s), Alpha(Edge, 0.55f),
+                                 ui.projection);
+    if (pctFrac > 0.005f) {
+      ui.renderer.DrawRoundedPanel(
+          glm::round(barPos),
+          glm::round(glm::vec2(std::max(barH, barW * pctFrac * animEase), barH)),
+          HolidayGold, barH * 0.5f, 0.f, HolidayGold, ui.projection);
     }
+
+    ui.Label("Achievement Gallery", at(-panelW * 0.5f + 22.f, 186.f), 16.f * s,
+             Paper, "Title", 260.f * s, 0.f);
+    ui.Label("Hover a badge to inspect   ·   Left / Right flips page",
+             at(panelW * 0.5f - 22.f, 186.f), 11.f * s, Muted, "Default",
+             280.f * s, 1.f);
+    ui.Rect(at(0.f, 162.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+            Alpha(Edge, 0.45f));
+
+    const size_t beginIdx = page * perPage;
+    const size_t endIdx = std::min(beginIdx + perPage, kAchievementCount);
+    for (size_t i = beginIdx; i < endIdx; ++i) {
+      const size_t slot = i - beginIdx;
+      const auto &cr = geo.achCardRects[slot];
+      const bool done = unlocked[i];
+      const bool hovered = (static_cast<int>(slot) == m_hoveredAchCard);
+      const float delay = static_cast<float>(slot) * 0.03f;
+      const float ct =
+          ReducedMotion ? 1.f : std::clamp((m_recordAnim - delay) / 0.25f, 0.f, 1.f);
+      const float ce = 1.f - (1.f - ct) * (1.f - ct) * (1.f - ct);
+      const glm::vec2 c = cr.first + glm::vec2((1.f - ce) * 14.f * s, 0.f);
+      const glm::vec4 cardAccent = done ? HolidayGold : Edge;
+      const glm::vec4 fill =
+          done ? Alpha(glm::mix(Raised, HolidayGold, 0.14f), hovered ? 0.92f : 0.72f)
+               : Alpha(Raised, hovered ? 0.52f : 0.26f);
+      const glm::vec4 border =
+          hovered ? Tint(cardAccent, 0.3f) : Alpha(cardAccent, done ? 0.6f : 0.35f);
+      ui.renderer.DrawRoundedPanel(
+          glm::round(c - cr.second * 0.5f), glm::round(cr.second), fill,
+          8.f * s, std::max(1.f, (done || hovered ? 1.4f : 0.9f) * s), border,
+          ui.projection, done && !ReducedMotion ? 0.35f : 0.f,
+          std::fmod(ticks * 0.3f, 1.f));
+
+      const float leftX = c.x - cr.second.x * 0.5f + 24.f * s;
+      const glm::vec2 iconBg{leftX, c.y};
+      const glm::vec2 iconSz = glm::vec2(30.f, 30.f) * s;
+      ui.renderer.DrawRoundedPanel(
+          glm::round(iconBg - iconSz * 0.5f), glm::round(iconSz),
+          Alpha(done ? HolidayGold : Ink, done ? 0.22f : 0.55f), 8.f * s, 0.f,
+          Edge, ui.projection);
+      ui.Icon(done ? ICON_FA_TROPHY : ICON_FA_LOCK, iconBg, 15.f * s,
+              done ? HolidayGold : Alpha(Muted, 0.55f));
+
+      const float textLeft = leftX + 24.f * s;
+      const float titleW = cr.second.x - 62.f * s;
+      ui.Label(kAchievementDefs[i].title, {textLeft, c.y + 9.f * s}, 12.f * s,
+               done ? Paper : Muted, "Title", titleW, 0.f);
+      ui.Label(std::string(kAchievementDefs[i].category) +
+                   (done ? "   ·   Unlocked" : "   ·   Locked"),
+               {textLeft, c.y - 10.f * s}, 10.f * s,
+               done ? Lime : Alpha(Muted, 0.72f), "Default", titleW, 0.f);
+    }
+
+    ui.Rect(at(0.f, -123.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+            Alpha(Edge, 0.50f));
+    std::string achFooter =
+        std::to_string(unlockedCount) + " of " +
+        std::to_string(kAchievementCount) +
+        " milestones unlocked across Solo, Skill, Versus & Winter";
+    if (m_hoveredAchCard >= 0 &&
+        beginIdx + static_cast<size_t>(m_hoveredAchCard) < endIdx) {
+      const size_t hi = beginIdx + static_cast<size_t>(m_hoveredAchCard);
+      achFooter = std::string(kAchievementDefs[hi].category) + " Milestone: " +
+                  kAchievementDefs[hi].title +
+                  (unlocked[hi] ? "  [Completed]" : "  [Keep playing to unlock]");
+    }
+    ui.Label(achFooter, at(0.f, -146.f), 11.2f * s, Muted, "Default",
+             (panelW - 28.f) * s);
   }
 }
 
@@ -586,10 +1375,20 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
   auto at = [&](float x, float y) {
     return screen * .5f + glm::vec2(x, y) * s;
   };
-  const Canvas ui{*renderer, *app->GetTextRenderer(),
-                  RenderUtils::CreateUIProjection(screen)};
-  renderer->BeginFrame(ui.projection);
-  ui.Background(screen, true);
+  const Canvas bgUi{*renderer, *app->GetTextRenderer(),
+                    RenderUtils::CreateUIProjection(screen)};
+  renderer->BeginFrame(bgUi.projection);
+  bgUi.Background(screen, true);
+  app->RenderWinterBackdrop(screen);
+  if (m_page == Page::Replace) {
+    app->RenderWinterForeground(bgUi);
+  }
+  const float inv = 1.f - m_pageAnim;
+  const float ease = ReducedMotion ? 1.f : (1.f - inv * inv * inv);
+  const float slideY = ReducedMotion ? 0.f : -(1.f - ease) * 16.f * s;
+  const Canvas ui{
+      *renderer, *app->GetTextRenderer(),
+      glm::translate(bgUi.projection, glm::vec3(0.f, slideY, 0.f))};
   if (m_page == Page::Home) {
     ui.Logo(at(0, 205), 500 * s);
     auto &scores = app->GetHighScoreManager()->GetScores();
@@ -598,8 +1397,8 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
     ui.Label(PaddedNumber(scores.empty() ? 0 : scores.front().score, 6),
              at(50, 87), 16 * s, Paper, "Title", 114 * s);
     for (int sign : {-1, 1}) {
-      ui.Rect(at(sign * 151, 87), {55 * s, 2 * s}, Edge);
-      ui.Rect(at(sign * 123, 87), glm::vec2(5 * s), Pink);
+      ui.Rect(at(static_cast<float>(sign * 151), 87), {55 * s, 2 * s}, Edge);
+      ui.Rect(at(static_cast<float>(sign * 123), 87), glm::vec2(5 * s), Pink);
     }
     if (app->GetInputManager()->UsingGamepad()) {
       ui.Key("D-PAD", at(-115, -303), 68, s);
@@ -629,7 +1428,45 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
   else
     Records(ui, screen, s);
   DrawButtons(ui, m_buttons, m_selected);
+  if (m_page != Page::Replace) {
+    app->RenderWinterForeground(bgUi);
+  }
   renderer->EndFrame();
+}
+
+void MainMenuState::GatherWinterObstacles(Seasonal::WinterWorld &world) const {
+  if (!m_app || m_page == Page::Replace) {
+    return;
+  }
+  const glm::vec2 screen = m_app->GetFramebufferDimensions();
+  const float s = MenuScale(screen);
+  auto at = [&](float x, float y) {
+    return screen * .5f + glm::vec2(x, y) * s;
+  };
+  uint32_t id = 1;
+  float halfW = (m_page == Page::Home) ? 210.0f * s : 265.0f * s;
+  if (m_page == Page::Saved) {
+    world.RegisterObstacle({at(0, 34), glm::vec2(452, 300) * s, true, true,
+                            false, id++});
+  } else if (m_page == Page::Records || m_page == Page::Stats ||
+             m_page == Page::Achievements) {
+    const auto geo = ComputeRecordsGeometry(screen, s);
+    world.RegisterObstacle({geo.cardCenter, geo.cardSize, true, true,
+                            false, id++});
+    if (m_page == Page::Records) {
+      const float barW = std::min(geo.panelW, 640.f);
+      world.RegisterObstacle(
+          {at(0.f, 266.f), glm::vec2(barW, 34.f) * s, true, true, false, id++});
+    }
+    halfW = geo.panelW * 0.52f * s;
+  }
+  for (const auto &b : m_buttons) {
+    world.RegisterObstacle({b.center, b.size, true, true, false, id++});
+  }
+  world.ConfigureSceneDecor(m_page == Page::Home
+                                ? Seasonal::DecorSceneKind::MenuHome
+                                : Seasonal::DecorSceneKind::MenuSub,
+                            screen, halfW);
 }
 
 void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
@@ -659,16 +1496,19 @@ void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
     ui.Label(date + " UTC", at(0, 207), 12 * s, Muted, "Default");
   } else if (m_runs.size() > 1) {
     for (int i = 0; i < int(m_runs.size()); ++i)
-      ui.Rect(at((i - (m_runs.size() - 1) * .5f) * 20, 206),
+      ui.Rect(at((static_cast<float>(i) -
+                  static_cast<float>(m_runs.size() - 1) * .5f) *
+                     20.f,
+                 206),
               glm::vec2(13, 4) * s, i == m_slot ? Lime : Edge);
   }
   ui.Panel(at(0, 34), glm::vec2(452, 300) * s, s);
-  ui.Panel(at(-128, 34), glm::vec2(144, 272) * s, s, Ink, Edge);
+  ui.Panel(at(-128, 34), glm::vec2(144, 272) * s, s, BoardWell, Edge);
   auto cell = [&](int x, int y, glm::vec4 color) {
     if (y >= Grid::BUFFER_ZONE)
-      ui.Rect(
-          at(-128 + (x - 4.5f) * 13, 34 + (9.5f - y + Grid::BUFFER_ZONE) * 13),
-          glm::vec2(11.6f) * s, color);
+      ui.Rect(at(-128.f + (static_cast<float>(x) - 4.5f) * 13.f,
+                 34.f + (9.5f - static_cast<float>(y - Grid::BUFFER_ZONE)) * 13.f),
+              glm::vec2(11.6f) * s, color);
   };
   for (int y = Grid::BUFFER_ZONE; y < Grid::ACTUAL_HEIGHT; ++y) {
     for (int x = 0; x < Grid::WIDTH; ++x) {
@@ -706,7 +1546,8 @@ void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
   ui.Label("Next", at(-23, -79), 12 * s, Pink, "Title", 48 * s, 0);
   for (int i = 0; i < 5; ++i)
     RenderUtils::RenderPiecePreview(&ui.renderer, game.GetNextPiece(i),
-                                    at(50 + 31 * i, -79), 7.4f * s);
+                                    at(static_cast<float>(50 + 31 * i), -79),
+                                    7.4f * s);
   if (m_runs.size() > 1)
     ui.Label("Left / right to switch runs", at(0, -319), 13 * s, Muted,
              "Default", 415 * s);

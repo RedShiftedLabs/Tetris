@@ -1,0 +1,99 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+// Implementation of the GLSL mod() function, which is slightly different than Metal fmod()
+template<typename Tx, typename Ty>
+inline Tx mod(Tx x, Ty y)
+{
+    return x - y * floor(x / y);
+}
+
+struct main0_out
+{
+    float4 FragColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 v_local [[user(locn0)]];
+    float4 v_color [[user(locn1)]];
+    float4 v_seed [[user(locn2)]];
+};
+
+static inline __attribute__((always_inline))
+float sdSegment(thread const float2& p, thread const float2& a, thread const float2& b)
+{
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float h = fast::clamp(dot(pa, ba) / fast::max(dot(ba, ba), 9.9999997473787516355514526367188e-06), 0.0, 1.0);
+    return length(pa - (ba * h));
+}
+
+fragment main0_out main0(main0_in in [[stage_in]])
+{
+    main0_out out = {};
+    float r = length(in.v_local);
+    if (r > 1.14999997615814208984375)
+    {
+        discard_fragment();
+    }
+    float cType = in.v_seed.z;
+    if (cType > 1.5)
+    {
+        float soft = exp(((-r) * r) * 3.400000095367431640625) * (1.0 - smoothstep(0.64999997615814208984375, 1.10000002384185791015625, r));
+        out.FragColor = float4(in.v_color.xyz, in.v_color.w * soft);
+        return out;
+    }
+    float angle = precise::atan2(in.v_local.y, in.v_local.x);
+    float folded = abs(mod(angle + 0.52359879016876220703125, 1.0471975803375244140625) - 0.52359879016876220703125);
+    float2 p = float2(cos(folded), sin(folded)) * r;
+    float2 param = p;
+    float2 param_1 = float2(0.0);
+    float2 param_2 = float2(0.920000016689300537109375, 0.0);
+    float d = sdSegment(param, param_1, param_2);
+    float strokeW = mix(0.04500000178813934326171875, 0.0280000008642673492431640625, fast::clamp(in.v_seed.y * 0.25, 0.0, 1.0));
+    if (cType < 0.5)
+    {
+        int branches = int(fast::clamp(in.v_seed.y, 1.0, 4.0));
+        for (int i = 1; i <= 4; i++)
+        {
+            if (i > branches)
+            {
+                break;
+            }
+            float t = 0.23999999463558197021484375 + (float(i) * 0.16500000655651092529296875);
+            float len = 0.3400000035762786865234375 * (1.08000004291534423828125 - (t * 0.7200000286102294921875));
+            float2 root = float2(t, 0.0);
+            float2 tip = root + float2(len * 0.519999980926513671875, len * 0.85399997234344482421875);
+            float2 param_3 = p;
+            float2 param_4 = root;
+            float2 param_5 = tip;
+            d = fast::min(d, sdSegment(param_3, param_4, param_5));
+        }
+        float hexR = fast::max(p.x, (p.x * 0.5) + (p.y * 0.866025388240814208984375));
+        d = fast::min(d, hexR - 0.17000000178813934326171875);
+    }
+    else
+    {
+        float hexOuter = fast::max(p.x, (p.x * 0.5) + (p.y * 0.866025388240814208984375)) - 0.680000007152557373046875;
+        float hexInner = abs(fast::max(p.x, (p.x * 0.5) + (p.y * 0.866025388240814208984375)) - 0.37999999523162841796875);
+        d = fast::min(d, fast::max(hexOuter, (-hexInner) + 0.02999999932944774627685546875));
+        float2 param_6 = p;
+        float2 param_7 = float2(0.449999988079071044921875, 0.0);
+        float2 param_8 = float2(0.939999997615814208984375, 0.0);
+        d = fast::min(d, sdSegment(param_6, param_7, param_8));
+    }
+    float crystalAlpha = 1.0 - smoothstep(strokeW * 0.550000011920928955078125, strokeW * 1.4500000476837158203125, d);
+    float coreGlow = exp(((-r) * r) * 5.0) * 0.4199999868869781494140625;
+    float edgeHighlight = smoothstep(0.0, 0.039999999105930328369140625, strokeW - d) * 0.1599999964237213134765625;
+    float shimmer = in.v_seed.w;
+    float3 col = mix(in.v_color.xyz, float3(1.0, 0.87999999523162841796875, 0.449999988079071044921875), float3(shimmer * 0.64999997615814208984375)) + float3(edgeHighlight);
+    float alpha = fast::clamp(crystalAlpha + coreGlow, 0.0, 1.0) * (1.0 - smoothstep(0.87999999523162841796875, 1.12000000476837158203125, r));
+    out.FragColor = float4(col, in.v_color.w * alpha);
+    return out;
+}
+

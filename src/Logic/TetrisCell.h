@@ -21,15 +21,17 @@ public:
   explicit TetrisCell(float size = 30.0f);
 
   void DrawAt(Renderer *renderer, int gridX, int gridY, const glm::vec4 &color,
-              const glm::vec4 &tint = glm::vec4(1.0f)) const;
+              const glm::vec4 &tint = glm::vec4(1.0f),
+              float scale = 1.0f) const;
 
   void SetSize(float size);
   void SetGridOffset(float offsetX, float offsetY);
 
-  float GetSize() const;
-  glm::vec2 GetGridOffsets() const;
+  [[nodiscard]] float GetSize() const;
+  [[nodiscard]] glm::vec2 GetGridOffsets() const;
 
   static inline int palette = 0;
+  static inline bool crystalMode = false;
   static glm::vec4 PieceColor(Color color);
   static constexpr glm::vec4 GarbageColor() {
     return {0.42f, 0.43f, 0.53f, 1.0f};

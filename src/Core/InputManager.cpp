@@ -45,12 +45,20 @@ void InputManager::HandleEvent(const SDL_Event &event) {
     }
 
     case SDL_EVENT_MOUSE_BUTTON_UP: {
+      m_mousePos = {event.button.x, event.button.y};
       int button = event.button.button;
       if (button >= 1 && button <= 5) {
+        if (m_mouseButtonsPressed[button - 1]) {
+          m_mouseButtonsJustReleased[button - 1] = true;
+        }
         m_mouseButtonsPressed[button - 1] = false;
       }
       break;
     }
+
+    case SDL_EVENT_MOUSE_WHEEL:
+      m_wheelY += event.wheel.y;
+      break;
 
     case SDL_EVENT_MOUSE_MOTION:
       m_mouseMoved = true;
@@ -107,9 +115,12 @@ void InputManager::HandleEvent(const SDL_Event &event) {
 
 void InputManager::ResetFrameState() {
   m_mouseMoved = false;
+  m_wheelY = 0.0f;
   std::fill(std::begin(m_keysJustPressed), std::end(m_keysJustPressed), false);
   std::fill(std::begin(m_mouseButtonsJustPressed),
             std::end(m_mouseButtonsJustPressed), false);
+  std::fill(std::begin(m_mouseButtonsJustReleased),
+            std::end(m_mouseButtonsJustReleased), false);
   m_lastKey = -1;
   for (auto &p : m_pads) {
     p.last = -1;
@@ -141,6 +152,13 @@ bool InputManager::IsMouseButtonPressed(int button) const {
 bool InputManager::IsMouseButtonJustPressed(int button) const {
   if (button >= 1 && button <= 5) {
     return m_mouseButtonsJustPressed[button - 1];
+  }
+  return false;
+}
+
+bool InputManager::IsMouseButtonJustReleased(int button) const {
+  if (button >= 1 && button <= 5) {
+    return m_mouseButtonsJustReleased[button - 1];
   }
   return false;
 }

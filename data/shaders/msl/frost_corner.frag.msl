@@ -1,0 +1,167 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+// Implementation of the GLSL mod() function, which is slightly different than Metal fmod()
+template<typename Tx, typename Ty>
+inline Tx mod(Tx x, Ty y)
+{
+    return x - y * floor(x / y);
+}
+
+struct FrostParams
+{
+    float4 viewTime;
+    float4 style;
+};
+
+struct main0_out
+{
+    float4 FragColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 v_uv [[user(locn0)]];
+};
+
+static inline __attribute__((always_inline))
+float hash21(thread const float2& p)
+{
+    float3 q = fract(p.xyx * float3(0.103100001811981201171875, 0.10300000011920928955078125, 0.097300000488758087158203125));
+    q += float3(dot(q, q.yzx + float3(33.3300018310546875)));
+    return fract((q.x + q.y) * q.z);
+}
+
+static inline __attribute__((always_inline))
+float smoothNoise(thread const float2& p)
+{
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u2 = (f * f) * (float2(3.0) - (f * 2.0));
+    float2 param = i;
+    float a = hash21(param);
+    float2 param_1 = i + float2(1.0, 0.0);
+    float b = hash21(param_1);
+    float2 param_2 = i + float2(0.0, 1.0);
+    float c = hash21(param_2);
+    float2 param_3 = i + float2(1.0);
+    float d = hash21(param_3);
+    return mix(mix(a, b, u2.x), mix(c, d, u2.x), u2.y);
+}
+
+static inline __attribute__((always_inline))
+float fbmSmooth(thread float2& p)
+{
+    float v = 0.0;
+    float amp = 0.5;
+    float2x2 rot = float2x2(float2(0.800000011920928955078125, -0.60000002384185791015625), float2(0.60000002384185791015625, 0.800000011920928955078125));
+    for (int k = 0; k < 4; k++)
+    {
+        float2 param = p;
+        v += (amp * smoothNoise(param));
+        p = ((rot * p) * 2.03999996185302734375) + float2(13.69999980926513671875, 9.19999980926513671875);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+static inline __attribute__((always_inline))
+float bayer4x4(thread const float2& px)
+{
+    int2 c = int2(mod(px, float2(4.0)));
+    int b0 = ((c.x & 1) * 2) + (c.y & 1);
+    int b1 = (((c.x >> 1) & 1) * 2) + ((c.y >> 1) & 1);
+    int _196;
+    if (b0 == 0)
+    {
+        _196 = 0;
+    }
+    else
+    {
+        int _202;
+        if (b0 == 1)
+        {
+            _202 = 3;
+        }
+        else
+        {
+            _202 = (b0 == 2) ? 2 : 1;
+        }
+        _196 = _202;
+    }
+    int hi = _196;
+    int _215;
+    if (b1 == 0)
+    {
+        _215 = 0;
+    }
+    else
+    {
+        int _221;
+        if (b1 == 1)
+        {
+            _221 = 3;
+        }
+        else
+        {
+            _221 = (b1 == 2) ? 2 : 1;
+        }
+        _215 = _221;
+    }
+    int lo = _215;
+    return float((hi << 2) | lo) / 16.0;
+}
+
+fragment main0_out main0(main0_in in [[stage_in]], constant FrostParams& u [[buffer(0)]], float4 gl_FragCoord [[position]])
+{
+    main0_out out = {};
+    float intensity = fast::clamp(u.style.x, 0.0, 1.2000000476837158203125);
+    if (intensity <= 0.004999999888241291046142578125)
+    {
+        discard_fragment();
+    }
+    float w = fast::max(1.0, u.viewTime.x);
+    float h = fast::max(1.0, u.viewTime.y);
+    float aspect = w / h;
+    float2 edge = fast::min(in.v_uv, float2(1.0) - in.v_uv);
+    float minEdge = fast::min(edge.x * aspect, edge.y);
+    float cornerDist = length(float2(edge.x * aspect, edge.y));
+    if ((minEdge > 0.064999997615814208984375) && (cornerDist > 0.189999997615814208984375))
+    {
+        discard_fragment();
+    }
+    float t = u.viewTime.z;
+    float lightBlend = fast::clamp(u.viewTime.w, 0.0, 1.0);
+    float2 flowP = float2(in.v_uv.x * aspect, in.v_uv.y) * 9.5;
+    float2 param = flowP;
+    float _323 = fbmSmooth(param);
+    float n1 = _323;
+    float2 param_1 = (flowP * 2.2999999523162841796875) + float2(n1 * 1.39999997615814208984375, (-n1) * 1.2000000476837158203125);
+    float _337 = fbmSmooth(param_1);
+    float n2 = _337;
+    float wisp = powr(fast::clamp(1.0 - abs((n2 * 2.0) - 1.0), 0.0, 1.0), 3.0);
+    float rimBand = exp((-minEdge) * 62.0);
+    float cornerGlow = exp((-cornerDist) * 19.0) * (0.449999988079071044921875 + (0.550000011920928955078125 * n1));
+    float crystalFiligree = wisp * ((0.550000011920928955078125 * exp((-cornerDist) * 12.0)) + (0.449999988079071044921875 * exp((-minEdge) * 38.0)));
+    float rawA = (((rimBand * 0.2199999988079071044921875) + (cornerGlow * 0.180000007152557373046875)) + (crystalFiligree * 0.2599999904632568359375)) * intensity;
+    float2 param_2 = floor(gl_FragCoord.xy * 0.5);
+    float dither = (bayer4x4(param_2) - 0.5) * 0.039999999105930328369140625;
+    float a = fast::clamp(rawA + dither, 0.0, 0.3400000035762786865234375);
+    if (a <= 0.0040000001899898052215576171875)
+    {
+        discard_fragment();
+    }
+    float sparkle = (sin((((t * 1.10000002384185791015625) + (flowP.x * 2.2000000476837158203125)) + (flowP.y * 1.89999997615814208984375)) + (n1 * 4.0)) * 0.5) + 0.5;
+    float3 iceCyan = mix(float3(0.560000002384185791015625, 0.839999973773956298828125, 1.0), float3(0.949999988079071044921875, 0.9900000095367431640625, 1.0), float3(fast::clamp((crystalFiligree * 1.2000000476837158203125) + (sparkle * 0.25), 0.0, 1.0)));
+    float3 lightFrost = float3(0.8190000057220458984375, 0.895500004291534423828125, 0.97899997234344482421875);
+    float3 col = mix(iceCyan, lightFrost, float3(lightBlend));
+    float bottomGlow = ((1.0 - smoothstep(0.0, 0.180000007152557373046875, in.v_uv.y)) * (1.0 - lightBlend)) * u.style.y;
+    col = mix(col, float3(1.0, 0.839999973773956298828125, 0.560000002384185791015625), float3(bottomGlow * 0.1599999964237213134765625));
+    out.FragColor = float4(col, a);
+    return out;
+}
+

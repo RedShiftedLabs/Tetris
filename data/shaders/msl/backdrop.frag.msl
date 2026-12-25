@@ -66,6 +66,7 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
     main0_out out = {};
     float2 size = u.viewTime.xy;
     float time = u.viewTime.z;
+    float lightBlend = fast::clamp(u.viewTime.w, 0.0, 1.0);
     bool menu = u.modeParams.x > 0.5;
     float intensity = u.modeParams.y;
     float danger = u.modeParams.z;
@@ -74,7 +75,18 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
     float2 pixel = floor(uv * size);
     float unit = fast::max(0.699999988079071044921875, fast::min(size.x, size.y) / 800.0);
     float wing = smoothstep(0.07999999821186065673828125, 0.4799999892711639404296875, abs(uv.x - 0.5));
-    float3 sky = select(float3(0.0280000008642673492431640625, 0.0240000002086162567138671875, 0.07400000095367431640625), float3(0.0419999994337558746337890625, 0.017999999225139617919921875, 0.05200000107288360595703125), bool3(kingArena));
+    float3 darkSky = select(float3(0.0280000008642673492431640625, 0.0240000002086162567138671875, 0.07400000095367431640625), float3(0.0419999994337558746337890625, 0.017999999225139617919921875, 0.05200000107288360595703125), bool3(kingArena));
+    float3 _186;
+    if (kingArena)
+    {
+        _186 = float3(0.882000029087066650390625, 0.87349998950958251953125, 0.9110000133514404296875);
+    }
+    else
+    {
+        _186 = mix(float3(0.800000011920928955078125, 0.87999999523162841796875, 0.980000019073486328125), float3(0.930000007152557373046875, 0.959999978542327880859375, 1.0), float3(fast::clamp(uv.y, 0.0, 1.0)));
+    }
+    float3 lightSky = _186;
+    float3 sky = mix(darkSky, lightSky, float3(lightBlend));
     float3 accentA = u.blue.xyz;
     float3 accentB = u.violet.xyz;
     if (!menu)
@@ -90,22 +102,24 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
     float2 param = (uv - float2(0.3499999940395355224609375, 0.64999997615814208984375)) * float2(2.7999999523162841796875, 2.5);
     float2 param_1 = (uv - float2(0.75, 0.560000002384185791015625)) * float2(3.0, 2.7000000476837158203125);
     float3 aura = (accentA * lightFalloff(param)) + (accentB * lightFalloff(param_1));
-    float _257;
+    float auraSign = mix(1.0, -0.3499999940395355224609375, lightBlend);
+    float _294;
     if (menu)
     {
-        _257 = 0.1599999964237213134765625;
+        _294 = 0.1599999964237213134765625;
     }
     else
     {
-        _257 = 0.07500000298023223876953125 + (0.04500000178813934326171875 * intensity);
+        _294 = 0.07500000298023223876953125 + (0.04500000178813934326171875 * intensity);
     }
-    sky += (aura * _257);
+    sky += ((aura * _294) * auraSign);
     if (!menu)
     {
         float waveA = sin(((uv.x * 5.19999980926513671875) + (time * 0.319999992847442626953125)) + cos((uv.y * 3.099999904632568359375) - (time * 0.180000007152557373046875)));
         float waveB = cos(((uv.x * 7.80000019073486328125) - (time * 0.23999999463558197021484375)) + sin((uv.y * 4.400000095367431640625) + (time * 0.14000000059604644775390625)));
         float aurora = (smoothstep(0.0, 1.0, (0.5 + (0.300000011920928955078125 * waveA)) + (0.20000000298023223876953125 * waveB)) * smoothstep(0.23999999463558197021484375, 0.920000016689300537109375, uv.y)) * wing;
-        sky += ((mix(accentA, accentB, float3(0.5 + (0.5 * waveA))) * aurora) * (kingArena ? 0.0949999988079071044921875 : 0.064999997615814208984375));
+        float3 auroraTint = mix(mix(accentA, accentB, float3(0.5 + (0.5 * waveA))), float3(0.449999988079071044921875, 0.7200000286102294921875, 0.980000019073486328125), float3(lightBlend * 0.5));
+        sky += (((auroraTint * aurora) * (kingArena ? 0.0949999988079071044921875 : 0.064999997615814208984375)) * mix(1.0, 0.550000011920928955078125, lightBlend));
         if (uv.y < 0.36000001430511474609375)
         {
             float dy = fast::max(0.01400000043213367462158203125, 0.36000001430511474609375 - uv.y);
@@ -119,12 +133,12 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
             float gridMask = fast::max(lineX, lineZ);
             float distFade = smoothstep(0.0, 0.1599999964237213134765625, dy) * smoothstep(22.0, 1.39999997615814208984375, z);
             float3 floorHue = mix(accentA, accentB, float3(fast::clamp((z * 0.07999999821186065673828125) + (danger * 0.5), 0.0, 1.0)));
-            sky += (((floorHue * gridMask) * distFade) * (kingArena ? 0.1599999964237213134765625 : 0.10999999940395355224609375));
-            sky += ((mix(accentA, accentB, float3(0.3499999940395355224609375)) * exp((-dy) * 15.0)) * (kingArena ? 0.119999997317790985107421875 : 0.07500000298023223876953125));
+            sky = mix(sky + (((floorHue * gridMask) * distFade) * (kingArena ? 0.1599999964237213134765625 : 0.10999999940395355224609375)), mix(sky, float3(0.540000021457672119140625, 0.680000007152557373046875, 0.87999999523162841796875), float3((gridMask * distFade) * 0.2199999988079071044921875)), float3(lightBlend));
+            sky += (((mix(accentA, accentB, float3(0.3499999940395355224609375)) * exp((-dy) * 15.0)) * (kingArena ? 0.119999997317790985107421875 : 0.07500000298023223876953125)) * mix(1.0, 0.449999988079071044921875, lightBlend));
         }
         else
         {
-            sky += ((mix(accentA, accentB, float3(0.5)) * exp((-(uv.y - 0.36000001430511474609375)) * 14.0)) * (kingArena ? 0.100000001490116119384765625 : 0.054999999701976776123046875));
+            sky += (((mix(accentA, accentB, float3(0.5)) * exp((-(uv.y - 0.36000001430511474609375)) * 14.0)) * (kingArena ? 0.100000001490116119384765625 : 0.054999999701976776123046875)) * mix(1.0, 0.449999988079071044921875, lightBlend));
         }
         if (danger > 0.0500000007450580596923828125)
         {
@@ -136,45 +150,45 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
     float2 id = floor(field);
     int2 cellId = int2(id);
     int2 tableDims = int2(starTable.get_width(), starTable.get_height());
-    bool _546 = cellId.x >= 0;
-    bool _552;
-    if (_546)
+    bool _616 = cellId.x >= 0;
+    bool _622;
+    if (_616)
     {
-        _552 = cellId.y >= 0;
+        _622 = cellId.y >= 0;
     }
     else
     {
-        _552 = _546;
+        _622 = _616;
     }
-    bool _560;
-    if (_552)
+    bool _630;
+    if (_622)
     {
-        _560 = cellId.x < tableDims.x;
-    }
-    else
-    {
-        _560 = _552;
-    }
-    bool _568;
-    if (_560)
-    {
-        _568 = cellId.y < tableDims.y;
+        _630 = cellId.x < tableDims.x;
     }
     else
     {
-        _568 = _560;
+        _630 = _622;
     }
-    float4 _569;
-    if (_568)
+    bool _638;
+    if (_630)
     {
-        _569 = starTable.read(uint2(cellId), 0);
+        _638 = cellId.y < tableDims.y;
+    }
+    else
+    {
+        _638 = _630;
+    }
+    float4 _639;
+    if (_638)
+    {
+        _639 = starTable.read(uint2(cellId), 0);
     }
     else
     {
         float2 param_2 = id;
-        _569 = starData(param_2);
+        _639 = starData(param_2);
     }
-    float4 star = _569;
+    float4 star = _639;
     float2 delta = abs(fract(field) - star.yz) * 46.0;
     bool sparkle = star.x > 0.953999996185302734375;
     if ((fast::max(delta.x, delta.y) < 1.5) || sparkle)
@@ -188,27 +202,28 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
             shine += ((1.0 - smoothstep(0.300000011920928955078125, 1.10000002384185791015625, fast::min(d.x, d.y))) * (1.0 - smoothstep(2.0, 5.0, radius)));
             shine += (0.2800000011920928955078125 * exp((-0.0500000007450580596923828125) * dot(d, d)));
         }
-        float3 _653;
+        float3 _723;
         if (kingArena)
         {
-            _653 = mix(float3(1.0, 0.800000011920928955078125, 0.2800000011920928955078125), float3(1.0, 0.319999992847442626953125, 0.449999988079071044921875), float3(star.w));
+            _723 = mix(float3(1.0, 0.800000011920928955078125, 0.2800000011920928955078125), float3(1.0, 0.319999992847442626953125, 0.449999988079071044921875), float3(star.w));
         }
         else
         {
-            _653 = mix(float3(0.5099999904632568359375, 0.589999973773956298828125, 1.0), float3(1.0, 0.62999999523162841796875, 0.9700000286102294921875), float3(star.w));
+            _723 = mix(float3(0.5099999904632568359375, 0.589999973773956298828125, 1.0), float3(1.0, 0.62999999523162841796875, 0.9700000286102294921875), float3(star.w));
         }
-        float3 tint = _653;
+        float3 tint = _723;
+        tint = mix(tint, float3(0.920000016689300537109375, 0.9700000286102294921875, 1.0), float3(lightBlend * 0.75));
         float pulse = 0.300000011920928955078125 + (0.25 * sin((star.x * 100.0) + (time * 1.5)));
-        float _697;
+        float _771;
         if (menu)
         {
-            _697 = 1.0;
+            _771 = 1.0;
         }
         else
         {
-            _697 = kingArena ? 0.579999983310699462890625 : 0.4199999868869781494140625;
+            _771 = kingArena ? 0.579999983310699462890625 : 0.4199999868869781494140625;
         }
-        sky += (((tint * fast::min(1.0, shine)) * (pulse + (sparkle ? 0.5 : 0.0))) * _697);
+        sky += ((((tint * fast::min(1.0, shine)) * (pulse + (sparkle ? 0.5 : 0.0))) * _771) * mix(1.0, 0.3499999940395355224609375, lightBlend));
     }
     if (((!menu) && kingArena) && (time > 0.0))
     {
@@ -218,33 +233,33 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
         float2 ed = abs(fract(emberUv) - starCenter(param_4)) * 34.0;
         float2 param_5 = eid + float2(73.0);
         float eSeed = hash(param_5);
-        bool _759 = eSeed > 0.7799999713897705078125;
-        bool _769;
-        if (_759)
+        bool _836 = eSeed > 0.7799999713897705078125;
+        bool _846;
+        if (_836)
         {
-            _769 = fast::max(ed.x, ed.y) < 2.400000095367431640625;
+            _846 = fast::max(ed.x, ed.y) < 2.400000095367431640625;
         }
         else
         {
-            _769 = _759;
+            _846 = _836;
         }
-        if (_769)
+        if (_846)
         {
             float glow = exp((-0.3499999940395355224609375) * dot(ed, ed));
             sky += (((mix(accentA, accentB, float3(fract(eSeed * 13.0))) * glow) * wing) * 0.37999999523162841796875);
         }
     }
     float block = floor(26.0 * unit);
-    bool _808;
+    bool _884;
     if (menu)
     {
-        _808 = pixel.y < (7.0 * block);
+        _884 = pixel.y < (7.0 * block);
     }
     else
     {
-        _808 = menu;
+        _884 = menu;
     }
-    if (_808)
+    if (_884)
     {
         float2 cell_1 = floor(pixel / float2(block));
         float side = powr(abs((uv.x * 2.0) - 1.0), 2.0);
@@ -256,7 +271,8 @@ fragment main0_out main0(main0_in in [[stage_in]], constant BackdropParams& u [[
             float2 param_7 = cell_1 + float2(13.0);
             float3 hue = mix(u.blue.xyz, u.violet.xyz, float3(hash(param_7)));
             float2 param_8 = cell_1;
-            sky += ((hue * (0.100000001490116119384765625 + (0.1599999964237213134765625 * hash(param_8)))) * (1.0 - smoothstep(0.0, 8.0, cell_1.y)));
+            float3 blockAdd = (hue * (0.100000001490116119384765625 + (0.1599999964237213134765625 * hash(param_8)))) * (1.0 - smoothstep(0.0, 8.0, cell_1.y));
+            sky = mix(sky + blockAdd, mix(sky, (hue * 0.7200000286102294921875) + float3(0.449999988079071044921875), float3(0.1599999964237213134765625 * (1.0 - smoothstep(0.0, 8.0, cell_1.y)))), float3(lightBlend));
         }
     }
     out.color = float4(sky, 1.0);

@@ -23,7 +23,8 @@ void GameStateManager::PopState() {
     m_states.pop();
     if (!m_states.empty()) {
       const auto size = m_app->GetFramebufferDimensions();
-      m_states.top()->OnResize(size.x, size.y);
+      m_states.top()->OnResize(static_cast<int>(size.x),
+                               static_cast<int>(size.y));
     }
   }
 }

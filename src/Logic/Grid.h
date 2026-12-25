@@ -35,8 +35,8 @@ public:
   Grid &operator=(Grid &&) noexcept;
 
   void clear();
-  bool isEmpty(int x, int y) const;
-  int getCell(int x, int y) const;
+  [[nodiscard]] bool isEmpty(int x, int y) const;
+  [[nodiscard]] int getCell(int x, int y) const;
   void setCell(int x, int y, int value);
 
   PlaceResult clearCompleteLines();
@@ -50,8 +50,8 @@ public:
                                                                1.0f)) const;
 
 private:
-  std::array<std::array<int, WIDTH>, ACTUAL_HEIGHT> m_grid;
-  Renderer *m_renderer;
-  uint32_t m_staticGridId;
+  std::array<std::array<int, WIDTH>, ACTUAL_HEIGHT> m_grid{};
+  Renderer *m_renderer = nullptr;
+  uint32_t m_staticGridId = 0;
   bool m_hasStaticGrid;
 };

@@ -13,20 +13,23 @@ void TetrisCell::SetGridOffset(float offsetX, float offsetY) {
 float TetrisCell::GetSize() const { return m_cellSize; }
 
 glm::vec2 TetrisCell::GetGridOffsets() const {
-  return glm::vec2(m_gridOffsetX, m_gridOffsetY);
+  return {m_gridOffsetX, m_gridOffsetY};
 }
 
 void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
-                        const glm::vec4 &color, const glm::vec4 &tint) const {
+                        const glm::vec4 &color, const glm::vec4 &tint,
+                        float scale) const {
   if (renderer == nullptr) {
     return;
   }
 
-  float pixelX = m_gridOffsetX + (gridX * m_cellSize) + (m_cellSize * 0.5f);
-  float pixelY = m_gridOffsetY + (gridY * m_cellSize) + (m_cellSize * 0.5f);
-  float drawSize = m_cellSize * 0.9f;
+  float pixelX =
+      m_gridOffsetX + (static_cast<float>(gridX) * m_cellSize) + (m_cellSize * 0.5f);
+  float pixelY =
+      m_gridOffsetY + (static_cast<float>(gridY) * m_cellSize) + (m_cellSize * 0.5f);
+  float drawSize = m_cellSize * 0.9f * scale;
 
-  glm::mat4 model = glm::mat4(1.0f);
+  auto model = glm::mat4(1.0f);
   model = glm::translate(model, glm::vec3(pixelX, pixelY, 0.0f));
   model = glm::scale(model, glm::vec3(drawSize, drawSize, 1.0f));
 
@@ -36,6 +39,15 @@ void TetrisCell::DrawAt(Renderer *renderer, int gridX, int gridY,
     renderer->DrawQuad(model, color * tint);
   } else {
     renderer->DrawTexturedQuad(model, tint, textureID);
+  }
+
+  // Subtle crystalline facet shimmer when Winter Crystal Pieces is active (preserves hue & ghost contrast)
+  if (crystalMode && tint.a >= 0.70f) {
+    auto rim = glm::translate(
+        glm::mat4(1.0f), {pixelX - drawSize * 0.14f, pixelY - drawSize * 0.14f, 0.0f});
+    rim = glm::rotate(rim, 0.785398f, {0.0f, 0.0f, 1.0f});
+    rim = glm::scale(rim, {drawSize * 0.36f, drawSize * 0.11f, 1.0f});
+    renderer->DrawQuad(rim, {0.92f, 0.97f, 1.0f, 0.24f * tint.a});
   }
 }
 glm::vec4 TetrisCell::PieceColor(Color color) {

@@ -10,6 +10,11 @@ public:
     return dist(GetEngine());
   }
 
+  static int Int(int min, int max) {
+    std::uniform_int_distribution<int> dist(min, max);
+    return dist(GetEngine());
+  }
+
 private:
   static std::mt19937 &GetEngine() {
     static thread_local std::random_device rd;

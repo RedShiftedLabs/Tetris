@@ -1,0 +1,129 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+// Implementation of the GLSL mod() function, which is slightly different than Metal fmod()
+template<typename Tx, typename Ty>
+inline Tx mod(Tx x, Ty y)
+{
+    return x - y * floor(x / y);
+}
+
+struct AtlasEnvParams
+{
+    float4 env;
+};
+
+struct main0_out
+{
+    float4 FragColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 v_uv [[user(locn0)]];
+    float4 v_color [[user(locn1)]];
+    float v_mode [[user(locn2)]];
+    float2 v_worldPos [[user(locn3)]];
+};
+
+static inline __attribute__((always_inline))
+float bayer4x4(thread const float2& texel)
+{
+    int2 c = int2(mod(texel, float2(4.0)));
+    int b0 = ((c.x & 1) * 2) + (c.y & 1);
+    int b1 = (((c.x >> 1) & 1) * 2) + ((c.y >> 1) & 1);
+    int _53;
+    if (b0 == 0)
+    {
+        _53 = 0;
+    }
+    else
+    {
+        int _59;
+        if (b0 == 1)
+        {
+            _59 = 3;
+        }
+        else
+        {
+            _59 = (b0 == 2) ? 2 : 1;
+        }
+        _53 = _59;
+    }
+    int hi = _53;
+    int _72;
+    if (b1 == 0)
+    {
+        _72 = 0;
+    }
+    else
+    {
+        int _78;
+        if (b1 == 1)
+        {
+            _78 = 3;
+        }
+        else
+        {
+            _78 = (b1 == 2) ? 2 : 1;
+        }
+        _72 = _78;
+    }
+    int lo = _72;
+    return float((hi << 2) | lo) / 16.0;
+}
+
+fragment main0_out main0(main0_in in [[stage_in]], constant AtlasEnvParams& u [[buffer(0)]], texture2d_array<float> uWinterAtlas [[texture(0)]], sampler uWinterAtlasSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    float3 _111 = float3(in.v_uv, 0.0);
+    float4 tex = uWinterAtlas.sample(uWinterAtlasSmplr, _111.xy, uint(rint(_111.z)));
+    if (tex.w < 0.100000001490116119384765625)
+    {
+        discard_fragment();
+    }
+    if (in.v_mode < (-0.5))
+    {
+        out.FragColor = float4(in.v_color.xyz, tex.w * in.v_color.w);
+        return out;
+    }
+    float3 _151 = float3(in.v_uv, 1.0);
+    float4 attr = uWinterAtlas.sample(uWinterAtlasSmplr, _151.xy, uint(rint(_151.z)));
+    float2 atlasSz = fast::max(u.env.xy, float2(1.0));
+    float2 texel = floor(in.v_uv * atlasSz);
+    float timeSec = u.env.z;
+    float lightBlend = fast::clamp(u.env.w, 0.0, 1.0);
+    float2 param = texel;
+    float dither = bayer4x4(param) - 0.5;
+    float3 shadowTint = mix(float3(0.100000001490116119384765625, 0.14000000059604644775390625, 0.3400000035762786865234375), float3(0.37999999523162841796875, 0.519999980926513671875, 0.800000011920928955078125), float3(lightBlend));
+    float3 rimTint = mix(float3(1.0, 0.939999997615814208984375, 0.819999992847442626953125), float3(1.0), float3(lightBlend));
+    float shadeVal = attr.z;
+    float toneVal = attr.y;
+    float litStep = step(0.4199999868869781494140625, shadeVal + (dither * 0.14000000059604644775390625));
+    float rimStep = step(0.7799999713897705078125, toneVal + (dither * 0.100000001490116119384765625));
+    float3 rgb = tex.xyz;
+    if (attr.w > 0.100000001490116119384765625)
+    {
+        rgb = mix(mix(rgb, shadowTint, float3(0.17000000178813934326171875)), rgb, float3(litStep));
+        rgb = mix(rgb, rimTint, float3((rimStep * 0.10999999940395355224609375) * (1.0 - attr.x)));
+        float glintWave = sin(((timeSec * 1.4500000476837158203125) - (in.v_worldPos.x * 0.01200000010430812835693359375)) + (in.v_worldPos.y * 0.01600000075995922088623046875));
+        float glint = (smoothstep(0.89999997615814208984375, 0.9900000095367431640625, glintWave) * step(0.839999973773956298828125, toneVal)) * (1.0 - attr.x);
+        rgb += (mix(float3(0.180000007152557373046875, 0.23999999463558197021484375, 0.319999992847442626953125), float3(0.119999997317790985107421875, 0.1599999964237213134765625, 0.2199999988079071044921875), float3(lightBlend)) * glint);
+    }
+    if (attr.x > 0.0500000007450580596923828125)
+    {
+        float worldPhase = (in.v_worldPos.x * 0.0309999994933605194091796875) + (in.v_worldPos.y * 0.02300000004470348358154296875);
+        float texPhase = (texel.x * 0.790000021457672119140625) + (texel.y * 0.569999992847442626953125);
+        float twinkle = 0.819999992847442626953125 + (0.180000007152557373046875 * sin(((timeSec * 4.0) + worldPhase) + texPhase));
+        float hdrLift = 1.2799999713897705078125 + (fast::clamp(in.v_mode, 0.0, 2.5) * 0.4199999868869781494140625);
+        float3 emissive = tex.xyz * (hdrLift * twinkle);
+        rgb = mix(rgb, emissive, float3(fast::clamp(attr.x, 0.0, 1.0)));
+    }
+    out.FragColor = float4(rgb * in.v_color.xyz, tex.w * in.v_color.w);
+    return out;
+}
+

@@ -111,6 +111,7 @@ void Race::Tick(const RaceFrame &first, const RaceFrame &second) {
         }
       }
       m_lastResults[i].garbageCanceled = canceled;
+      m_garbageCanceled[i] += canceled;
       m_lastResults[i].attackSent = attack;
       if (attack > 0) {
         const int hole = static_cast<int>(m_garbageRng() % Grid::WIDTH);

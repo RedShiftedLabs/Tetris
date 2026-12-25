@@ -20,6 +20,11 @@ public:
   void FocusLost() override;
   void TextInput(const char *) override;
   bool Back() override;
+  [[nodiscard]] WinterScreenPolicy WinterPolicy() const override {
+    const bool modal = (m_page != Page::Playing);
+    return {!modal, false, m_page == Page::Playing};
+  }
+  void GatherWinterObstacles(Seasonal::WinterWorld &) const override;
 
 private:
   GameMode m_mode;
@@ -77,6 +82,13 @@ private:
   std::array<float, 2> m_gaugeArrivalPulse{};
   std::array<float, 2> m_rimPulse{};
   std::array<glm::vec4, 2> m_rimColor{Theme::Lime, Theme::Pink};
+  std::array<int, 2> m_lastPieces{};
+  std::array<int, 2> m_lastHeld{-1, -1};
+  std::array<bool, 2> m_lastCanHold{true, true};
+  std::array<float, 2> m_nextPulse{};
+  std::array<float, 2> m_holdPulse{};
+  float m_countdownBeat = 0.0f;
+  float m_overlayAnim = 1.0f;
   float m_arenaIntensity = 0.15f;
   float m_arenaDanger = 0.0f;
 

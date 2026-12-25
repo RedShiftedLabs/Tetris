@@ -26,7 +26,7 @@ Board SnapshotGrid(const Grid &grid) {
 int CountHoles(const Board &board) {
   int holes = 0;
   for (int x = 0; x < Grid::WIDTH; ++x) {
-    const uint16_t bit = static_cast<uint16_t>(1u << x);
+    const auto bit = static_cast<uint16_t>(1u << x);
     bool seen = false;
     for (int y = 0; y < Grid::ACTUAL_HEIGHT; ++y) {
       if (board[y] & bit) {
@@ -40,15 +40,12 @@ int CountHoles(const Board &board) {
 }
 
 bool FitsOn(const Board &board, const Tetromino &piece) {
-  for (const auto &blk : piece.GetBlocks()) {
+  return std::ranges::all_of(piece.GetBlocks(), [&](const Position &blk) {
     const int x = piece.GetX() + blk.x;
     const int y = piece.GetY() + blk.y;
-    if (x < 0 || x >= Grid::WIDTH || y < 0 || y >= Grid::ACTUAL_HEIGHT ||
-        (board[y] & static_cast<uint16_t>(1u << x)) != 0) {
-      return false;
-    }
-  }
-  return true;
+    return x >= 0 && x < Grid::WIDTH && y >= 0 && y < Grid::ACTUAL_HEIGHT &&
+           (board[y] & static_cast<uint16_t>(1u << x)) == 0;
+  });
 }
 
 Tetromino SpawnForType(TetrominoType type) {
@@ -56,7 +53,8 @@ Tetromino SpawnForType(TetrominoType type) {
   for (auto block : Tetromino::GetShapeData(type, 0)) {
     top = std::min(top, static_cast<int>(block.y));
   }
-  return Tetromino(type, Grid::WIDTH / 2 - 1, Grid::BUFFER_ZONE - top);
+  return {type, static_cast<int8_t>(Grid::WIDTH / 2 - 1),
+          static_cast<int8_t>(Grid::BUFFER_ZONE - top)};
 }
 
 bool RotateWithKicks(const Board &board, Tetromino &piece, bool cw) {
@@ -165,7 +163,7 @@ void AnalyzeAndScore(const Board &board, int holesBefore, int linesCleared,
   int colTransitions = 0;
 
   for (int x = 0; x < Grid::WIDTH; ++x) {
-    const uint16_t bit = static_cast<uint16_t>(1u << x);
+    const auto bit = static_cast<uint16_t>(1u << x);
     bool foundTop = false;
     int colHoles = 0;
     bool prevFilled = true;
@@ -253,7 +251,7 @@ void AnalyzeAndScore(const Board &board, int holesBefore, int linesCleared,
     const int neighbor = (wellCol == 0) ? heights[1] : heights[Grid::WIDTH - 2];
     const int wellDepth = std::max(0, neighbor - heights[wellCol]);
     const int idealCap = (diff == BotDifficulty::King) ? 7 : 6;
-    wellBonus += std::min(wellDepth, idealCap) *
+    wellBonus += static_cast<float>(std::min(wellDepth, idealCap)) *
                  (diff == BotDifficulty::King ? 2.4f : 1.4f);
     if (heights[wellCol] == 0) {
       wellBonus += (diff == BotDifficulty::King ? 5.5f : 3.0f);
@@ -287,9 +285,10 @@ void AnalyzeAndScore(const Board &board, int holesBefore, int linesCleared,
       clearScore +=
           (urgent || pendingGarbage > 0 || holesUncovered > 0) ? 16.f : -6.5f;
     }
-    clearScore += attack * 15.f + holesUncovered * 24.f;
+    clearScore += static_cast<float>(attack) * 15.f +
+                  static_cast<float>(holesUncovered) * 24.f;
     if (goalLinesLeft > 0 && goalLinesLeft <= 6 && linesCleared > 0) {
-      clearScore += linesCleared * 28.f;
+      clearScore += static_cast<float>(linesCleared) * 28.f;
       if (linesCleared >= goalLinesLeft) {
         clearScore += 600.f;
       }
@@ -340,10 +339,13 @@ void AnalyzeAndScore(const Board &board, int holesBefore, int linesCleared,
     transWeight = 0.95f;
   }
 
-  boardEvalOut = wellBonus - aggHeight * heightWeight - holes * holeWeight -
-                 blockades * blockadeWeight - bumpiness * bumpWeight -
-                 (rowTransitions + colTransitions) * transWeight -
-                 nonWellCliffs * 14.0f - dangerPenalty;
+  boardEvalOut = wellBonus - static_cast<float>(aggHeight) * heightWeight -
+                 static_cast<float>(holes) * holeWeight -
+                 static_cast<float>(blockades) * blockadeWeight -
+                 static_cast<float>(bumpiness) * bumpWeight -
+                 static_cast<float>(rowTransitions + colTransitions) *
+                     transWeight -
+                 static_cast<float>(nonWellCliffs) * 14.0f - dangerPenalty;
   attackRewardOut = clearScore;
 }
 
@@ -376,7 +378,7 @@ std::vector<Placement> GeneratePlacements(const Board &board, int holesBefore,
     if (!ok) {
       continue;
     }
-    const int rotatedX = rotated.GetX();
+    const int rotatedX = static_cast<int8_t>(rotated.GetX()) + 0;
 
     for (int dir : {-1, 1}) {
       const int startShift = (dir == -1) ? 0 : 1;
@@ -384,7 +386,7 @@ std::vector<Placement> GeneratePlacements(const Board &board, int holesBefore,
         Tetromino candidate = rotated;
         bool validShift = true;
         for (int s = 0; s < step; ++s) {
-          candidate.Move(dir, 0);
+          candidate.Move(static_cast<int8_t>(dir), 0);
           if (!FitsOn(board, candidate)) {
             validShift = false;
             break;
@@ -393,7 +395,7 @@ std::vector<Placement> GeneratePlacements(const Board &board, int holesBefore,
         if (!validShift) {
           break;
         }
-        const int targetX = candidate.GetX();
+        const int targetX = static_cast<int8_t>(candidate.GetX()) + 0;
         while (FitsOn(board, candidate)) {
           candidate.Move(0, 1);
         }
@@ -642,12 +644,12 @@ void BotPlayer::BuildPlan(const TetrisGame &game, int pendingGarbage) {
   m_thinkTimer = ThinkDelay();
   m_stepTimer = 0.f;
   m_stuckTicks = 0;
-  m_lastX = game.Current().GetX();
+  m_lastX = static_cast<int8_t>(game.Current().GetX()) + 0;
   m_lastRot = game.Current().GetRotation();
 
   const Tetromino spawn = SpawnForType(curType);
-  const int spawnX = spawn.GetX();
-  const int spawnY = spawn.GetY();
+  const int spawnX = static_cast<int8_t>(spawn.GetX()) + 0;
+  const int spawnY = static_cast<int8_t>(spawn.GetY()) + 0;
 
   if (m_difficulty == BotDifficulty::Novice ||
       m_difficulty == BotDifficulty::Easy) {
@@ -861,7 +863,7 @@ RaceFrame BotPlayer::Think(const TetrisGame &game, int pendingGarbage, float dt)
     }
   } else {
     m_stuckTicks = 0;
-    m_lastX = cur.GetX();
+    m_lastX = static_cast<int8_t>(cur.GetX()) + 0;
     m_lastRot = cur.GetRotation();
   }
   return frame;

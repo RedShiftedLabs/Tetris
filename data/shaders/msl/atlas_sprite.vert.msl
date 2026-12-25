@@ -1,0 +1,39 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct AtlasParams
+{
+    float4x4 uViewProj;
+    float4 uTint;
+};
+
+struct main0_out
+{
+    float2 v_uv [[user(locn0)]];
+    float4 v_color [[user(locn1)]];
+    float v_mode [[user(locn2)]];
+    float2 v_worldPos [[user(locn3)]];
+    float4 gl_Position [[position]];
+};
+
+struct main0_in
+{
+    float2 aPos [[attribute(0)]];
+    float2 aUv [[attribute(1)]];
+    float4 aColor [[attribute(2)]];
+    float aLayer [[attribute(3)]];
+};
+
+vertex main0_out main0(main0_in in [[stage_in]], constant AtlasParams& u [[buffer(0)]])
+{
+    main0_out out = {};
+    out.gl_Position = u.uViewProj * float4(in.aPos, 0.0, 1.0);
+    out.v_uv = in.aUv;
+    out.v_color = in.aColor * u.uTint;
+    out.v_mode = in.aLayer;
+    out.v_worldPos = in.aPos;
+    return out;
+}
+

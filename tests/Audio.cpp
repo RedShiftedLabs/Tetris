@@ -167,8 +167,8 @@ namespace {
     Check(AudioManager::TrackForMode(GameMode::Daily) == Music_ID::DailyBGM,
           "Daily mode music mapping");
     Check(AudioManager::TrackForMode(GameMode::Local) == Music_ID::VersusBGM &&
-              AudioManager::TrackForMode(GameMode::Bot) == Music_ID::VersusBGM &&
-              AudioManager::TrackForMode(GameMode::Online) == Music_ID::VersusBGM,
+          AudioManager::TrackForMode(GameMode::Bot) == Music_ID::VersusBGM &&
+          AudioManager::TrackForMode(GameMode::Online) == Music_ID::VersusBGM,
           "Versus mode music mapping");
     Check(AudioManager::TrackForMode(GameMode::Sprint) == Music_ID::ArcadeBGM,
           "Sprint mode music mapping");
@@ -177,15 +177,45 @@ namespace {
 
     audio.SetSfxVolume(1);
     audio.SetMusicVolume(1);
-    for (auto track :
-         {Music_ID::MenuBGM, Music_ID::GameBGM, Music_ID::ArcadeBGM,
-          Music_ID::ZenBGM, Music_ID::DailyBGM, Music_ID::VersusBGM,
-          Music_ID::KingBGM}) {
+    for (auto track : {
+           Music_ID::MenuBGM, Music_ID::GameBGM, Music_ID::ArcadeBGM,
+           Music_ID::ZenBGM, Music_ID::DailyBGM, Music_ID::VersusBGM,
+           Music_ID::KingBGM, Music_ID::WinterMenuBGM,
+           Music_ID::WinterArcadeBGM, Music_ID::WinterZenBGM,
+           Music_ID::WinterKingBGM
+         }) {
       audio.Play(track);
       Check(audio.IsMusicPlaying(), "Music track failed to start");
       const float peak = Peak(audio, 350);
       Check(peak > .01f && peak < 1.f, "Music track produced invalid peak");
     }
+
+    // Seasonal track routing + Hybrid sleigh stem + spatial SFX panning
+    Check(AudioManager::TrackForMode(GameMode::Zen, true, MusicMode::Seasonal) ==
+          Music_ID::WinterZenBGM,
+          "Winter Zen mode mapping");
+    Check(AudioManager::TrackForMode(GameMode::Marathon, true,
+                                     MusicMode::Original) == Music_ID::GameBGM,
+          "Original music mode override");
+    audio.SetSeasonalContext(true, MusicMode::Hybrid);
+    audio.Play(Music_ID::ArcadeBGM);
+    Check(Peak(audio, 300) > .01f, "Hybrid BGM + sleigh stem silent");
+
+    // Verify stereo spatial panning weights left vs right channel
+    {
+      audio.SetMusicVolume(0);
+      audio.SetEnvSfxVolume(1);
+      audio.PlaySpatial(SFX_ID::SnowCrunch, 0.05f, 1.0f, 1.0f);
+      std::array<float, 2 * 48 * 100> buf{};
+      Check(audio.Mix(buf.data(), buf.size() / 2), "Spatial mix failed");
+      float sumL = 0.0f, sumR = 0.0f;
+      for (size_t i = 0; i + 1 < buf.size(); i += 2) {
+        sumL += std::abs(buf[i]);
+        sumR += std::abs(buf[i + 1]);
+      }
+      Check(sumL > sumR * 1.4f, "Left pan expected louder on L channel");
+    }
+    audio.SetMusicVolume(1);
     audio.SetMusicIntensity(1.10f);
     Check(std::abs(audio.GetMusicPitch() - 1.10f) < .001f,
           "Music pitch intensity not applied");

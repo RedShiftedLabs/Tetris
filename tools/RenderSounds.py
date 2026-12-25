@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SFX_OUT = ROOT / "data/Audios/SFX/chimes"
 UI_OUT = ROOT / "data/Audios/SFX/ui"
 GAME_OUT = ROOT / "data/Audios/SFX/game"
+WINTER_SFX_OUT = ROOT / "data/Audios/SFX/winter"
 BGM_OUT = ROOT / "data/Audios/BGM"
 
 
@@ -1231,35 +1232,339 @@ def render_king_bgm() -> None:
     save_stereo(BGM_OUT / "kingBGM.wav", left, right, target_peak=0.88, drive=1.28)
 
 
+# ---------------------------------------------------------------------------
+# Phase 4: Seasonal & Spatial Winter Audio
+# ---------------------------------------------------------------------------
+
+def _synth_sleigh_bell_hit(rng: Random, bright: float = 1.0) -> list[float]:
+    dur = 0.14
+    n = round(dur * RATE)
+    noise = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    shimmer = svf_bandpass(noise, 7400.0 * bright, 1.6)
+    out = [0.0] * n
+    freqs = (3120.0, 4680.0, 6240.0, 8110.0)
+    for i in range(n):
+        t = i / RATE
+        ring = sum(sin(tau * f * t) for f in freqs) * 0.20
+        env = min(1.0, t / 0.002) * exp(-24.0 * t)
+        out[i] = env * (0.65 * shimmer[i] + 0.35 * ring)
+    return out
+
+
+def render_winter_sfx() -> None:
+    WINTER_SFX_OUT.mkdir(parents=True, exist_ok=True)
+    rng = Random(20261225)
+
+    # 1. snow_crunch.wav: granular crisp crystalline boot/scoop crunch
+    dur = 0.18
+    n = round(dur * RATE)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    band = svf_bandpass(raw, 2200.0, 1.1)
+    crunch_l, crunch_r = [0.0] * n, [0.0] * n
+    for i in range(n):
+        t = i / RATE
+        pulses = 0.55 + 0.45 * sin(tau * 46.0 * t)
+        env = min(1.0, t / 0.004) * exp(-13.0 * t)
+        crunch_l[i] = env * pulses * band[i]
+        crunch_r[i] = env * pulses * band[(i + 17) % n]
+    save_stereo(WINTER_SFX_OUT / "snow_crunch.wav", crunch_l, crunch_r, target_peak=0.78, fade_tail=True)
+
+    # 2. snow_scatter.wav: powdery airy dispersion
+    n = round(0.28 * RATE)
+    ns = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    hi = svf_bandpass(ns, 4200.0, 0.9)
+    sl = [min(1.0, i / 180.0) * exp(-9.5 * (i / RATE)) * hi[i] for i in range(n)]
+    sr = [min(1.0, i / 180.0) * exp(-9.5 * (i / RATE)) * hi[(i + 31) % n] for i in range(n)]
+    save_stereo(WINTER_SFX_OUT / "snow_scatter.wav", sl, sr, target_peak=0.78, fade_tail=True)
+
+    # 3. snowball_throw.wav: crisp aerodynamic whoosh
+    sweep = synth_air_sweep(0.20, 420.0, 1450.0)
+    wl, wr = list(sweep), list(sweep)
+    add_stereo(wl, wr, synth_bell_pluck(880.0, 0.09, bright=0.7), 0, pan=0.0, gain=0.18)
+    save_stereo(WINTER_SFX_OUT / "snowball_throw.wav", wl, wr, target_peak=0.76, fade_tail=True)
+
+    # 4. snowball_shatter.wav: impact thump + icy spray
+    n = round(0.32 * RATE)
+    sl, sr = [0.0] * n, [0.0] * n
+    add_stereo(sl, sr, synth_kick(0.11), 0, pan=0.0, gain=0.45)
+    spray = svf_bandpass([rng.uniform(-1.0, 1.0) for _ in range(n)], 4800.0, 1.1)
+    for i in range(n):
+        t = i / RATE
+        e = min(1.0, t / 0.002) * exp(-10.0 * t)
+        sl[i] += e * spray[i] * 0.65
+        sr[i] += e * spray[(i + 23) % n] * 0.65
+    for idx, note in enumerate((91, 95, 98)):
+        add_stereo(sl, sr, synth_bell_pluck(midi_freq(note), 0.14, 1.3), round(idx * 0.025 * RATE),
+                   pan=-0.35 + 0.35 * idx, gain=0.22)
+    save_stereo(WINTER_SFX_OUT / "snowball_shatter.wav", sl, sr, target_peak=0.82, fade_tail=True)
+
+    # 5. ice_crack.wav: sparkling faceted crystal crack
+    n = round(0.28 * RATE)
+    il, ir = [0.0] * n, [0.0] * n
+    snap = svf_bandpass([rng.uniform(-1.0, 1.0) for _ in range(round(0.12 * RATE))], 6200.0, 2.2)
+    for i in range(len(snap)):
+        t = i / RATE
+        e = exp(-34.0 * t)
+        il[i] += snap[i] * e * 0.7
+        ir[i] += snap[(i + 11) % len(snap)] * e * 0.7
+    for idx, freq in enumerate((2640.0, 3951.0, 5274.0)):
+        add_stereo(il, ir, synth_bell_pluck(freq, 0.18, 1.4, warmth=0.08), round(idx * 0.018 * RATE),
+                   pan=-0.4 + 0.4 * idx, gain=0.45)
+    save_stereo(WINTER_SFX_OUT / "ice_crack.wav", il, ir, target_peak=0.82, fade_tail=True)
+
+    # 6. plow_engine.wav: seamless 2.0s warm miniature truck motor purr
+    dur_e = 2.0
+    ne = round(dur_e * RATE)
+    f_eng = loop_freq(33, dur_e)
+    pl_raw = [0.0] * ne
+    for i in range(ne):
+        t = i / RATE
+        chug = 0.78 + 0.22 * sin(tau * (8.0 * t))
+        tone = sin(tau * f_eng * t) + 0.48 * sin(2.0 * tau * f_eng * t) + 0.22 * sin(3.0 * tau * f_eng * t)
+        pl_raw[i] = tone * chug
+    filtered_e = svf_lowpass(pl_raw, lambda _: 240.0, 0.9)
+    save_stereo(WINTER_SFX_OUT / "plow_engine.wav", filtered_e, list(filtered_e), target_peak=0.72)
+
+    # 7. plow_horn.wav: cheerful toy truck double beep
+    dur_h = 0.38
+    nh = round(dur_h * RATE)
+    hl, hr = [0.0] * nh, [0.0] * nh
+    for t_off, t_len in ((0.0, 0.12), (0.16, 0.19)):
+        for f_hz in (midi_freq(65), midi_freq(69)):
+            note_v = synth_lead_note(f_hz, t_len, vibrato=False)
+            add_stereo(hl, hr, note_v, round(t_off * RATE), pan=0.0, gain=0.48)
+    save_stereo(WINTER_SFX_OUT / "plow_horn.wav", hl, hr, target_peak=0.82, fade_tail=True)
+
+    # 8. festive_chime.wav: twinkling celesta shimmer
+    n = round(0.58 * RATE)
+    fl, fr = [0.0] * n, [0.0] * n
+    for idx, note in enumerate((84, 88, 91, 96, 100)):
+        add_stereo(fl, fr, synth_bell_pluck(midi_freq(note), 0.36, 1.35, 0.15),
+                   round(idx * 0.048 * RATE), pan=-0.55 + 0.275 * idx, gain=0.55)
+    stereo_reverb(fl, fr, wet=0.22, wrap=False)
+    save_stereo(WINTER_SFX_OUT / "festive_chime.wav", fl, fr, target_peak=0.82, fade_tail=True)
+
+    # 9. ornament_clink.wav: hollow glass tree ornament ting
+    n = round(0.24 * RATE)
+    ol, or_ = [0.0] * n, [0.0] * n
+    add_stereo(ol, or_, synth_bell_pluck(midi_freq(96), 0.19, 1.5, 0.05), 0, pan=-0.15, gain=0.6)
+    add_stereo(ol, or_, synth_bell_pluck(midi_freq(103), 0.16, 1.4, 0.05), round(0.014 * RATE), pan=0.15, gain=0.45)
+    save_stereo(WINTER_SFX_OUT / "ornament_clink.wav", ol, or_, target_peak=0.78, fade_tail=True)
+
+    # 10. gift_pop.wav: cork-lid pop + ascending gift shimmer
+    n = round(0.38 * RATE)
+    gl, gr = [0.0] * n, [0.0] * n
+    add_stereo(gl, gr, synth_glide(0.09, 260.0, 920.0), 0, pan=0.0, gain=0.65)
+    for idx, note in enumerate((79, 84, 91)):
+        add_stereo(gl, gr, synth_bell_pluck(midi_freq(note), 0.22, 1.25),
+                   round((0.05 + idx * 0.045) * RATE), pan=-0.3 + 0.3 * idx, gain=0.48)
+    save_stereo(WINTER_SFX_OUT / "gift_pop.wav", gl, gr, target_peak=0.82, fade_tail=True)
+
+    # 11. winter_fanfare.wav: warm holiday celebration flourish
+    n = round(0.95 * RATE)
+    wl, wr = [0.0] * n, [0.0] * n
+    for idx, (note, dur_n) in enumerate(((74, 0.18), (78, 0.18), (81, 0.20), (86, 0.56))):
+        add_stereo(wl, wr, synth_bell_pluck(midi_freq(note), dur_n, 1.35, 0.22),
+                   round(idx * 0.11 * RATE), pan=-0.45 + 0.30 * idx, gain=0.48)
+        add_stereo(wl, wr, synth_rhodes(midi_freq(note - 12), dur_n + 0.15),
+                   round(idx * 0.11 * RATE), pan=0.25 - 0.15 * idx, gain=0.35)
+    add_stereo(wl, wr, _synth_sleigh_bell_hit(rng), round(0.33 * RATE), pan=0.0, gain=0.45)
+    stereo_reverb(wl, wr, wet=0.25, wrap=False)
+    save_stereo(WINTER_SFX_OUT / "winter_fanfare.wav", wl, wr, target_peak=0.84, fade_tail=True)
+
+    # 12. distant_bells.wav: stereo panned soft distant sleigh bells
+    n = round(0.62 * RATE)
+    dl, dr = [0.0] * n, [0.0] * n
+    for k in range(5):
+        add_stereo(dl, dr, _synth_sleigh_bell_hit(rng, bright=0.9 + 0.05 * k),
+                   round(k * 0.09 * RATE), pan=-0.5 + 0.25 * k, gain=0.52)
+    stereo_reverb(dl, dr, wet=0.32, wrap=False)
+    save_stereo(WINTER_SFX_OUT / "distant_bells.wav", dl, dr, target_peak=0.76, fade_tail=True)
+
+    # 13. winter_ambience.wav: seamless 6.0s gentle winter breeze loop
+    dur_a = 6.0
+    na = round(dur_a * RATE)
+    n_l = [rng.uniform(-1.0, 1.0) for _ in range(na)]
+    n_r = [rng.uniform(-1.0, 1.0) for _ in range(na)]
+    # Make filter seamless via double pass
+    w_l = svf_bandpass(n_l * 2, 520.0, 1.25)[na:]
+    w_r = svf_bandpass(n_r * 2, 560.0, 1.25)[na:]
+    for i in range(na):
+        lfo = 0.62 + 0.38 * sin(tau * i / na)
+        lfo_r = 0.62 + 0.38 * sin(tau * i / na + 0.9)
+        w_l[i] *= lfo * 0.45
+        w_r[i] *= lfo_r * 0.45
+    save_stereo(WINTER_SFX_OUT / "winter_ambience.wav", w_l, w_r, target_peak=0.55)
+
+
+def render_winter_bgm() -> None:
+    rng = Random(20261205)
+
+    # 1. winterMenuBGM.wav (8 bars @ 108 BPM G Major warm glockenspiel + hearth pad)
+    bpm = 108.0
+    beat = 60.0 / bpm
+    bars = 8
+    dur = bars * 4.0 * beat
+    n = round(dur * RATE)
+    chords = [[67, 71, 74, 78], [64, 67, 71, 74], [60, 64, 67, 72], [62, 66, 69, 74],
+              [67, 71, 74, 79], [64, 67, 71, 76], [60, 64, 67, 71], [62, 66, 69, 72]]
+    left, right = synth_stereo_pad_layer(chords, dur, 560.0, 320.0, saw_mix=0.25)
+    bass_roots = [43, 40, 36, 38, 43, 40, 36, 38]
+    sleigh = _synth_sleigh_bell_hit(rng, 0.85)
+    mel = [79, 83, 81, 79, 76, 79, 74, 76, 79, 81, 83, 86, 84, 83, 81, 78]
+    for bar in range(bars):
+        b0 = bar * 4.0
+        bv = synth_bass_note(midi_freq(bass_roots[bar]), beat * 1.9, punch=0.45)
+        add_stereo(left, right, bv, round(b0 * beat * RATE), pan=0.0, gain=0.22, wrap=True)
+        add_stereo(left, right, bv, round((b0 + 2.0) * beat * RATE), pan=0.0, gain=0.18, wrap=True)
+        for sub in range(4):
+            gain_s = 0.08 if (sub % 2) else 0.13
+            add_stereo(left, right, sleigh, round((b0 + sub) * beat * RATE),
+                       pan=-0.25 + 0.5 * (sub % 2), gain=gain_s, wrap=True)
+        for step_i in range(2):
+            idx = (bar * 2 + step_i) % len(mel)
+            v = synth_bell_pluck(midi_freq(mel[idx]), beat * 1.4, bright=1.05, warmth=0.2)
+            add_stereo(left, right, v, round((b0 + step_i * 2.0) * beat * RATE),
+                       pan=-0.22 if step_i == 0 else 0.22, gain=0.34, wrap=True)
+            rh = synth_rhodes(midi_freq(chords[bar][1]), beat * 1.2)
+            add_stereo(left, right, rh, round((b0 + step_i * 2.0 + 0.5) * beat * RATE),
+                       pan=0.18 if step_i == 0 else -0.18, gain=0.18, wrap=True)
+    ping_pong_delay(left, right, beat * 0.75, 0.25, 0.18, wrap=True)
+    stereo_reverb(left, right, wet=0.24, wrap=True)
+    save_stereo(BGM_OUT / "winterMenuBGM.wav", left, right, target_peak=0.84)
+
+    # 2. winterArcadeBGM.wav (8 bars @ 136 BPM crisp sleigh pulse + bright fest synthwave)
+    bpm = 136.0
+    beat = 60.0 / bpm
+    dur = bars * 4.0 * beat
+    chords_a = [[64, 67, 71, 74], [60, 64, 67, 72], [67, 71, 74, 79], [62, 66, 69, 74]] * 2
+    left, right = synth_stereo_pad_layer(chords_a, dur, 920.0, 620.0, saw_mix=0.45)
+    kick = synth_kick(0.20)
+    snare = synth_snare(rng, 0.16)
+    hat = synth_hat(rng, False)
+    roots_a = [40, 36, 43, 38] * 2
+    for bar in range(bars):
+        b0 = bar * 4.0
+        for q in range(4):
+            bt = b0 + q
+            add_stereo(left, right, kick, round(bt * beat * RATE), pan=0.0, gain=0.48, wrap=True)
+            if q % 2 == 1:
+                add_stereo(left, right, snare, round(bt * beat * RATE), pan=0.04, gain=0.35, wrap=True)
+            add_stereo(left, right, hat, round((bt + 0.5) * beat * RATE), pan=0.28, gain=0.16, wrap=True)
+            add_stereo(left, right, sleigh, round((bt + 0.5) * beat * RATE), pan=-0.30, gain=0.14, wrap=True)
+            b_note = synth_bass_note(midi_freq(roots_a[bar]), beat * 0.45, punch=1.0)
+            add_stereo(left, right, b_note, round((bt + 0.5) * beat * RATE), pan=0.0, gain=0.28, wrap=True)
+        for e_i in range(4):
+            note = chords_a[bar][e_i % 4] + 12
+            v = synth_bell_pluck(midi_freq(note), beat * 0.5, bright=1.3)
+            add_stereo(left, right, v, round((b0 + e_i * 0.75) * beat * RATE),
+                       pan=-0.35 + 0.22 * e_i, gain=0.28, wrap=True)
+    ping_pong_delay(left, right, beat * 0.5, 0.24, 0.16, wrap=True)
+    stereo_reverb(left, right, wet=0.16, wrap=True)
+    save_stereo(BGM_OUT / "winterArcadeBGM.wav", left, right, target_peak=0.86)
+
+    # 3. winterZenBGM.wav (8 bars @ 78 BPM serene ambient snow chime pads)
+    bpm = 78.0
+    beat = 60.0 / bpm
+    dur = bars * 4.0 * beat
+    chords_z = [[62, 66, 69, 73], [59, 62, 66, 69], [55, 59, 62, 66], [57, 61, 64, 69]] * 2
+    left, right = synth_stereo_pad_layer(chords_z, dur, 480.0, 220.0, saw_mix=0.18)
+    zen_notes = [74, 78, 81, 86, 85, 81, 78, 76]
+    for bar in range(bars):
+        b0 = bar * 4.0
+        for step_i in range(2):
+            nt = zen_notes[(bar * 2 + step_i) % len(zen_notes)]
+            v = synth_bell_pluck(midi_freq(nt), beat * 2.2, bright=0.85, warmth=0.35)
+            add_stereo(left, right, v, round((b0 + step_i * 2.0) * beat * RATE),
+                       pan=-0.42 if (step_i == 0) else 0.42, gain=0.32, wrap=True)
+    ping_pong_delay(left, right, beat * 1.0, 0.30, 0.24, wrap=True)
+    stereo_reverb(left, right, wet=0.30, wrap=True)
+    save_stereo(BGM_OUT / "winterZenBGM.wav", left, right, target_peak=0.82)
+
+    # 4. winterKingBGM.wav (8 bars @ 144 BPM orchestral winter sovereign boss drama)
+    bpm = 144.0
+    beat = 60.0 / bpm
+    dur = bars * 4.0 * beat
+    chords_k = [[62, 65, 69], [60, 63, 67], [58, 62, 65], [57, 61, 64]] * 2
+    left, right = synth_stereo_pad_layer(chords_k, dur, 840.0, 640.0, saw_mix=0.58)
+    roots_k = [38, 36, 34, 33] * 2
+    lead_k = [74, 77, 81, 80, 79, 77, 76, 73]
+    for bar in range(bars):
+        b0 = bar * 4.0
+        for q in range(4):
+            bt = b0 + q
+            add_stereo(left, right, kick, round(bt * beat * RATE), pan=0.0, gain=0.52, wrap=True)
+            if q % 2 == 1:
+                add_stereo(left, right, snare, round(bt * beat * RATE), pan=0.0, gain=0.40, wrap=True)
+            bb = synth_bass_note(midi_freq(roots_k[bar]), beat * 0.45, punch=1.35)
+            add_stereo(left, right, bb, round(bt * beat * RATE), pan=0.0, gain=0.30, wrap=True)
+            add_stereo(left, right, bb, round((bt + 0.5) * beat * RATE), pan=0.0, gain=0.22, wrap=True)
+        for st in range(2):
+            v = synth_boss_lead(midi_freq(lead_k[(bar * 2 + st) % len(lead_k)]), beat * 1.4)
+            add_stereo(left, right, v, round((b0 + st * 2.0) * beat * RATE),
+                       pan=-0.16 if st == 0 else 0.16, gain=0.28, wrap=True)
+            bell = synth_bell_pluck(midi_freq(lead_k[(bar * 2 + st) % len(lead_k)] + 12), beat * 0.8, 1.4)
+            add_stereo(left, right, bell, round((b0 + st * 2.0) * beat * RATE),
+                       pan=0.25 if st == 0 else -0.25, gain=0.24, wrap=True)
+    ping_pong_delay(left, right, beat * 0.5, 0.25, 0.16, wrap=True)
+    stereo_reverb(left, right, wet=0.16, wrap=True)
+    save_stereo(BGM_OUT / "winterKingBGM.wav", left, right, target_peak=0.87, drive=1.24)
+
+    # 5. winterSleighStem.wav (Hybrid overlay stem: gentle sparkling sleigh bells & celesta)
+    bpm = 124.0
+    beat = 60.0 / bpm
+    dur = bars * 4.0 * beat
+    n_s = round(dur * RATE)
+    sl, sr = [0.0] * n_s, [0.0] * n_s
+    stem_notes = [79, 83, 86, 91, 88, 86, 83, 79]
+    for bar in range(bars):
+        b0 = bar * 4.0
+        for q in range(4):
+            add_stereo(sl, sr, sleigh, round((b0 + q + 0.5) * beat * RATE),
+                       pan=-0.35 if (q % 2 == 0) else 0.35, gain=0.28, wrap=True)
+        nt = stem_notes[bar % len(stem_notes)]
+        add_stereo(sl, sr, synth_bell_pluck(midi_freq(nt), beat * 1.1, bright=1.25),
+                   round(b0 * beat * RATE), pan=0.20 if (bar % 2 == 0) else -0.20, gain=0.36, wrap=True)
+    stereo_reverb(sl, sr, wet=0.24, wrap=True)
+    save_stereo(BGM_OUT / "winterSleighStem.wav", sl, sr, target_peak=0.78)
+
+
 if __name__ == "__main__":
+    import sys
     SFX_OUT.mkdir(parents=True, exist_ok=True)
     UI_OUT.mkdir(parents=True, exist_ok=True)
     GAME_OUT.mkdir(parents=True, exist_ok=True)
+    WINTER_SFX_OUT.mkdir(parents=True, exist_ok=True)
     BGM_OUT.mkdir(parents=True, exist_ok=True)
 
-    render_step()
-    render_danger()
-    render_time_warn()
-    render_ui_sfx()
-    render_gameplay_sfx()
-    render_chime("denied", [52, 48], 0.068, 0.11, bright=0.55, spread=0.25, delay_wet=0.0)
-    for rows in range(1, 5):
-        render_chime(
-            f"clear{rows}",
-            [72, 76, 79, 84, 88][: rows + 1],
-            0.047,
-            0.25,
-            bright=1.0 + 0.12 * rows,
-            spread=0.65,
-            delay_wet=0.18,
-        )
-    render_chime("spin", [81, 76, 72, 84, 88], 0.042, 0.24, bright=1.25, spread=0.7, delay_wet=0.20)
-    render_chime("perfect", [72, 76, 79, 83, 84, 88, 91, 96], 0.054, 0.42, bright=1.30, spread=0.8, delay_wet=0.24)
-    render_chime("finish", [67, 72, 76, 79, 76, 84], 0.082, 0.46, bright=1.20, spread=0.6, delay_wet=0.22)
-    render_chime("draw", [72, 67, 72], 0.11, 0.36, bright=0.85, spread=0.35, delay_wet=0.18)
+    winter_only = "--winter-only" in sys.argv
+    if not winter_only:
+        render_step()
+        render_danger()
+        render_time_warn()
+        render_ui_sfx()
+        render_gameplay_sfx()
+        render_chime("denied", [52, 48], 0.068, 0.11, bright=0.55, spread=0.25, delay_wet=0.0)
+        for rows in range(1, 5):
+            render_chime(
+                f"clear{rows}",
+                [72, 76, 79, 84, 88][: rows + 1],
+                0.047,
+                0.25,
+                bright=1.0 + 0.12 * rows,
+                spread=0.65,
+                delay_wet=0.18,
+            )
+        render_chime("spin", [81, 76, 72, 84, 88], 0.042, 0.24, bright=1.25, spread=0.7, delay_wet=0.20)
+        render_chime("perfect", [72, 76, 79, 83, 84, 88, 91, 96], 0.054, 0.42, bright=1.30, spread=0.8, delay_wet=0.24)
+        render_chime("finish", [67, 72, 76, 79, 76, 84], 0.082, 0.46, bright=1.20, spread=0.6, delay_wet=0.22)
+        render_chime("draw", [72, 67, 72], 0.11, 0.36, bright=0.85, spread=0.35, delay_wet=0.18)
 
-    render_menu_bgm()
-    render_zen_bgm()
-    render_daily_bgm()
-    render_versus_bgm()
-    render_king_bgm()
+        render_menu_bgm()
+        render_zen_bgm()
+        render_daily_bgm()
+        render_versus_bgm()
+        render_king_bgm()
+
+    render_winter_sfx()
+    render_winter_bgm()

@@ -159,7 +159,8 @@ PlaceResult PlayerInput::Apply(TetrisGame &game, Controls input, float dt,
   } else {
     const float baseSec = (fallSec > 0.f) ? fallSec : 1.0f;
     const int softRateMs = std::clamp(
-        static_cast<int>(std::lround((baseSec * 1000.f) / sdf)), 1, 200);
+        static_cast<int>(std::lround((baseSec * 1000.f) / static_cast<float>(sdf))),
+        1, 200);
     const int down = m_vertical.Steps(active(Action::Soft),
                                       input.Pressed(Action::Soft), dt, 0,
                                       softRateMs);

@@ -67,7 +67,7 @@ void RenderPiecePreview(Renderer *renderer, const Tetromino &piece,
             ((static_cast<float>(localPos.y) - bounds.minY + 0.5f) *
              blockSize)};
 
-    glm::mat4 model = glm::mat4(1.0f);
+    auto model = glm::mat4(1.0f);
     model = glm::translate(model, glm::vec3(blockCenter, 0.0f));
     // Match the top-left highlight used by the game's Y-down projection.
     model = glm::scale(model, glm::vec3(drawSize, -drawSize, 1.0f));
