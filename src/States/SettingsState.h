@@ -1,14 +1,24 @@
 #pragma once
 
 #include "GameState.h"
+#include "OnlineTypes.h"
 #include "UI/Button.h"
 #include "UI/SettingsWidgets.h"
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
 class SettingsState : public GameState {
 public:
+  explicit SettingsState(
+      SettingsUI::Category initialCategory = SettingsUI::Category::Gameplay);
+  ~SettingsState() override;
+
+  [[nodiscard]] static std::unique_ptr<SettingsState> OpenAccount() {
+    return std::make_unique<SettingsState>(SettingsUI::Category::Account);
+  }
+
   void OnEnter(Application *) override;
   void OnExit() override;
   void HandleInput(Application *) override;
@@ -45,6 +55,24 @@ private:
   std::vector<Button> m_tabButtons;
   std::vector<Button> m_footerButtons;
 
+  std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+  std::vector<Online::DeviceInfo> m_devices;
+  int m_selectedDeviceIdx = 0;
+  bool m_devicesLoading = false;
+  bool m_accountBusy = false;
+  bool m_useDeviceFlow = false;
+  bool m_accountNeedsRebuild = false;
+  std::string m_accountFeedback;
+
+  Online::OnlineStatus m_observedOnlineStatus = Online::OnlineStatus::Offline;
+  bool m_observedAuth = false;
+  bool m_observedPendingOAuth = false;
+  bool m_observedPendingDeviceFlow = false;
+  std::string m_observedPendingCode;
+  std::string m_observedUserId;
+  bool m_observedIsGuest = true;
+  std::string m_observedErrorMsg;
+
   // Computed layout metrics (in UI Y-up framebuffer pixels)
   bool m_wide = true;
   float m_scale = 1.0f;
@@ -57,6 +85,9 @@ private:
 
   void RebuildItems();
   void RebuildChrome();
+  void RebuildAccountPreservingSelection();
+  void RefreshAccountDevices();
+  bool SyncObservedOnlineState();
   void AdjustCurrentRow(int dir);
   void ActivateCurrentRow();
   void ResetCurrentCategory();

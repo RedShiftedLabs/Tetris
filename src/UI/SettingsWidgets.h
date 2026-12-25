@@ -16,8 +16,9 @@ enum class Category : int {
   Audio = 3,
   Controls = 4,
   Performance = 5,
-  SavesReset = 6,
-  Count = 7,
+  Account = 6,
+  SavesReset = 7,
+  Count = 8,
 };
 
 enum class ItemKind {
@@ -42,6 +43,7 @@ struct Item {
   std::function<float()> meterFraction;
   std::function<void(int dir)> adjust;
   std::function<void()> activate;
+  std::function<glm::vec4()> valueColor = {};
 };
 
 struct RowHit {

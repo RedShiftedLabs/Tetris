@@ -32,12 +32,12 @@ void DrawSettingRow(const Theme::Canvas &ui, const Item &item,
   const float halfW = size.x * 0.5f;
   const float leftX = center.x - halfW + 16.f * scale;
   const float rightX = center.x + halfW - 16.f * scale;
-  const float labelW = size.x * 0.46f;
+  const bool isReadout = (item.kind == ItemKind::InfoReadout);
+  const float labelW = size.x * (isReadout ? 0.36f : 0.46f);
   const glm::vec4 textCol = Alpha(Paper, alpha);
 
   ui.Label(item.label, {leftX, center.y}, 13.f * scale,
-           item.kind == ItemKind::InfoReadout ? Alpha(Muted, alpha) : textCol,
-           "Default", labelW, 0.0f);
+           isReadout ? Alpha(Muted, alpha) : textCol, "Default", labelW, 0.0f);
 
   if (item.kind == ItemKind::KeyBind) {
     const int action = item.keyActionIndex;
@@ -102,14 +102,16 @@ void DrawSettingRow(const Theme::Canvas &ui, const Item &item,
   if (item.valueText) {
     const std::string val =
         confirmArmed ? "Confirm? (Click / Enter)" : item.valueText();
-    const glm::vec4 valCol = confirmArmed
-                                 ? Cherry
-                                 : Alpha(selected ? accent : Muted, alpha);
+    const glm::vec4 baseValCol =
+        item.valueColor ? item.valueColor() : (selected ? accent : Muted);
+    const glm::vec4 valCol =
+        confirmArmed ? Cherry : Alpha(baseValCol, alpha);
+    const float valueMaxW = size.x * (isReadout ? 0.56f : 0.48f);
     ui.Label(val, {rightX, center.y}, 13.f * scale, valCol,
              item.kind == ItemKind::Action || item.kind == ItemKind::ActionConfirm
                  ? "Title"
                  : "Default",
-             size.x * 0.48f, 1.0f);
+             valueMaxW, 1.0f);
   }
 }
 

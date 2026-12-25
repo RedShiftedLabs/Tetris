@@ -40,6 +40,7 @@ private:
   int m_selectedRecordRow = 0;
   int m_hoveredRecordRow = -1;
   int m_hoveredAchCard = -1;
+  bool m_onlinePillHovered = false;
   int m_achPage = 0;
   RunConfig m_soloConfig;
   std::string m_seedInput;

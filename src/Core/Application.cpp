@@ -6,6 +6,7 @@
 #include "HighScoreManager.h"
 #include "Icons.h"
 #include "MainMenuState.h"
+#include "OnlineClient.h"
 #include "Paths.h"
 #include "Random.h"
 #include "RenderUtils.h"
@@ -104,6 +105,7 @@ bool Application::Initialize() {
     profile.Load(saves);
     ResetLiveAchievements();
     runs = RunStore(saves);
+    m_onlineClient = std::make_unique<Online::OnlineClient>();
     m_seasonalDate = Seasonal::SeasonalClock::ResolveLocalDate();
     m_targetDisplayHz = m_renderer ? m_renderer->DetectedDisplayHz() : 60.0f;
     m_perfGovernor.Reset(TargetFrameHz());
@@ -434,6 +436,10 @@ void Application::PumpEventsAndUpdate() {
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
     HandleSDLEvent(event);
+  }
+
+  if (m_onlineClient) {
+    m_onlineClient->DrainCallbacks();
   }
 
   UpdateTiming();
@@ -997,6 +1003,10 @@ void Application::Shutdown() {
     m_winterWorld.reset();
   }
   m_gameStateManager.reset();
+  if (m_onlineClient) {
+    m_onlineClient->Shutdown();
+    m_onlineClient.reset();
+  }
   for (auto &scores : m_scores)
     if (scores) {
       scores->Save();

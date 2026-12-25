@@ -85,3 +85,9 @@ Desktop.ini
 *.log
 /data/highscores.txt
 /saves/
+
+# Backend (Cloudflare Worker)
+backend/node_modules/
+backend/.wrangler/
+backend/.dev.vars
+backend/dist/

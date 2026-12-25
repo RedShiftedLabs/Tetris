@@ -1,0 +1,76 @@
+name = "tetris-online-backend"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+
+[vars]
+ENVIRONMENT = "development"
+MOCK_OAUTH_ENABLED = "true"
+ALLOWED_ORIGINS = "http://127.0.0.1,http://[::1]"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tetris-online-local"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "SAVES_BUCKET"
+bucket_name = "tetris-saves-local"
+
+[durable_objects]
+bindings = [
+  { name = "ROOM_DO", class_name = "RoomDO" },
+  { name = "MATCHMAKER_DO", class_name = "MatchmakerDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RoomDO", "MatchmakerDO"]
+
+[env.staging]
+name = "tetris-online-backend-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+MOCK_OAUTH_ENABLED = "false"
+ALLOWED_ORIGINS = "https://staging.tetris.example"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "tetris-online-staging"
+database_id = "REPLACE_ON_DEPLOY"
+migrations_dir = "migrations"
+
+[[env.staging.r2_buckets]]
+binding = "SAVES_BUCKET"
+bucket_name = "tetris-saves-staging"
+
+[env.staging.durable_objects]
+bindings = [
+  { name = "ROOM_DO", class_name = "RoomDO" },
+  { name = "MATCHMAKER_DO", class_name = "MatchmakerDO" }
+]
+
+[env.production]
+name = "tetris-online-backend-production"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+MOCK_OAUTH_ENABLED = "false"
+ALLOWED_ORIGINS = "https://tetris.example"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "tetris-online-production"
+database_id = "REPLACE_ON_DEPLOY"
+migrations_dir = "migrations"
+
+[[env.production.r2_buckets]]
+binding = "SAVES_BUCKET"
+bucket_name = "tetris-saves-production"
+
+[env.production.durable_objects]
+bindings = [
+  { name = "ROOM_DO", class_name = "RoomDO" },
+  { name = "MATCHMAKER_DO", class_name = "MatchmakerDO" }
+]

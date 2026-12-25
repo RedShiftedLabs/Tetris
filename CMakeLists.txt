@@ -5,6 +5,14 @@ include(cmake/Dependencies.cmake)
 include(cmake/GameAssets.cmake)
 find_package(Threads REQUIRED)
 
+if(APPLE)
+    set(TETRIS_CREDENTIAL_STORE_SRC src/platform/CredentialStore_mac.cpp)
+elseif(WIN32)
+    set(TETRIS_CREDENTIAL_STORE_SRC src/platform/CredentialStore_win.cpp)
+else()
+    set(TETRIS_CREDENTIAL_STORE_SRC src/platform/CredentialStore_linux.cpp)
+endif()
+
 add_library(tetris_core STATIC
     src/Core/Application.cpp
     src/Core/BinarySave.cpp
@@ -16,6 +24,13 @@ add_library(tetris_core STATIC
     src/Core/RaceLink.cpp
     src/Core/Replay.cpp
     src/Core/RunStore.cpp
+    src/platform/BrowserOpen.cpp
+    src/platform/LoopbackHttpServer.cpp
+    src/platform/PlatformCrypto.cpp
+    ${TETRIS_CREDENTIAL_STORE_SRC}
+    src/online/HttpClient.cpp
+    src/online/AuthService.cpp
+    src/online/OnlineClient.cpp
     src/Audio/AudioManager.cpp
     src/Audio/miniaudio.c
     src/Graphics/ParticleSystem.cpp
@@ -64,9 +79,15 @@ set_target_properties(Tetris PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 target_include_directories(tetris_core PUBLIC
-    src src/Core src/Audio src/Graphics src/Logic src/States src/UI
+    src src/Core src/Audio src/Graphics src/Logic src/States src/UI src/platform src/online
 )
 target_include_directories(tetris_core SYSTEM PUBLIC deps)
+
+option(TETRIS_ALLOW_LOCALHOST_OAUTH
+    "Allow http://127.0.0.1 and http://[::1] external OAuth URLs for local dev/test" OFF)
+if(TETRIS_ALLOW_LOCALHOST_OAUTH)
+    target_compile_definitions(tetris_core PUBLIC TETRIS_ALLOW_LOCALHOST_OAUTH=1)
+endif()
 
 # Recompile GPU shaders automatically when shader sources change and tools exist.
 find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -100,6 +121,7 @@ endif()
 # Native GPU rendering (Metal / Vulkan / D3D12) through SDL3's SDL_GPU API.
 target_link_libraries(tetris_core PUBLIC
     SDL3::SDL3 Freetype::Freetype Threads::Threads ${CMAKE_DL_LIBS}
+    CURL::libcurl nlohmann_json::nlohmann_json tetris_platform_deps
     tetris_strict_warnings
 )
 
@@ -245,6 +267,21 @@ if(BUILD_TESTING)
     add_executable(seasonal_qa_tests tests/SeasonalQA.cpp)
     target_link_libraries(seasonal_qa_tests PRIVATE tetris_core)
     add_test(NAME seasonal_qa COMMAND seasonal_qa_tests)
+
+    add_executable(online_crypto_tests tests/OnlineCrypto.cpp)
+    target_link_libraries(online_crypto_tests PRIVATE tetris_core)
+    add_test(NAME online_crypto COMMAND online_crypto_tests)
+    set_tests_properties(online_crypto PROPERTIES TIMEOUT 15)
+
+    add_executable(credential_store_tests tests/CredentialStore.cpp)
+    target_link_libraries(credential_store_tests PRIVATE tetris_core)
+    add_test(NAME credential_store COMMAND credential_store_tests)
+    set_tests_properties(credential_store PROPERTIES TIMEOUT 15)
+
+    add_executable(online_auth_tests tests/OnlineAuth.cpp)
+    target_link_libraries(online_auth_tests PRIVATE tetris_core)
+    add_test(NAME online_auth COMMAND online_auth_tests)
+    set_tests_properties(online_auth PROPERTIES TIMEOUT 30)
 
     # Run outside bin/ so a working-directory dependency fails the test.
     add_test(NAME startup COMMAND Tetris --smoke-test)

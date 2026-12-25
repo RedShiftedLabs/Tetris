@@ -5,6 +5,7 @@
 #include "HighScoreManager.h"
 #include "Icons.h"
 #include "Keys.h"
+#include "OnlineClient.h"
 #include "Paths.h"
 #include "RenderUtils.h"
 #include "Seasonal/WinterWorld.h"
@@ -122,6 +123,91 @@ constexpr std::array descriptions{
     "Host or join over LAN discovery or IPv4:port",
     "Return to the main menu"};
 constexpr std::array kSprintTargets{20, 40, 100};
+
+struct OnlinePillView {
+  std::string label;
+  const char *icon = ICON_FA_USER;
+  glm::vec4 accent = Theme::Edge;
+  bool active = false;
+};
+
+OnlinePillView BuildOnlinePillView(const Application *app) {
+  OnlinePillView view;
+  const Online::OnlineClient *online = app ? app->Online() : nullptr;
+  if (!online || !online->IsConfigured()) {
+    view.label = "Offline";
+    view.icon = ICON_FA_USER;
+    view.accent = Theme::Edge;
+    view.active = false;
+    return view;
+  }
+
+  const auto status = online->Status();
+  if (status == Online::OnlineStatus::Connecting) {
+    view.label = "Connecting...";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::Blue;
+    view.active = true;
+    return view;
+  }
+  if (status == Online::OnlineStatus::Syncing) {
+    view.label = "Syncing...";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::Blue;
+    view.active = true;
+    return view;
+  }
+  if (status == Online::OnlineStatus::QuotaShed) {
+    view.label = "Quota limit";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::HolidayGold;
+    view.active = true;
+    return view;
+  }
+  if (status == Online::OnlineStatus::Error) {
+    view.label = "Online error";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::Cherry;
+    view.active = true;
+    return view;
+  }
+  if (online->IsAuthenticated()) {
+    const auto user = online->CurrentUser();
+    view.label = user ? ("@" + user->handle) : std::string("Online");
+    view.icon = ICON_FA_USER;
+    view.accent = Theme::Lime;
+    view.active = true;
+    return view;
+  }
+
+  view.label = "Offline · Sign in";
+  view.icon = ICON_FA_USER;
+  view.accent = Theme::Blue;
+  view.active = false;
+  return view;
+}
+
+std::pair<glm::vec2, glm::vec2>
+ComputeOnlineStatusPillRect(const Application *app, glm::vec2 screen,
+                            float s) {
+  const auto view = BuildOnlinePillView(app);
+  const float textH = 12.f * s;
+  float textPx = 68.f * s;
+  if (app && app->GetTextRenderer()) {
+    const float capH =
+        std::max(1.f, app->GetTextRenderer()->MeasureText("Default", "H", 1.f).y);
+    const float fontScale = textH / capH;
+    textPx =
+        app->GetTextRenderer()->MeasureText("Default", view.label, fontScale).x;
+  }
+  const float pillW = std::clamp(textPx + 48.f * s, 118.f * s, 218.f * s);
+  const float pillH = 30.f * s;
+  const float marginX = 20.f * s;
+  const float marginY = 18.f * s;
+  const glm::vec2 center{screen.x - marginX - pillW * 0.5f,
+                         screen.y - marginY - pillH * 0.5f};
+  return {center, glm::vec2(pillW, pillH)};
+}
 } // namespace
 
 void MainMenuState::OnEnter(Application *app) {
@@ -161,6 +247,7 @@ void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
   m_selectedRecordRow = 0;
   m_hoveredRecordRow = -1;
   m_hoveredAchCard = -1;
+  m_onlinePillHovered = false;
   if (m_editingSeed || m_editingRecordName) {
     m_editingSeed = false;
     m_editingRecordName = false;
@@ -449,6 +536,23 @@ void MainMenuState::HandleInput(Application *app) {
     if (!Back())
       app->ToggleExitPrompt();
     return;
+  }
+  if (m_page == Page::Home) {
+    const glm::vec2 win = app->GetWindowDimensions();
+    const glm::vec2 fb = app->GetFramebufferDimensions();
+    const float s = MenuScale(fb);
+    const glm::vec2 mouse = input->GetMousePositionInFramebuffer(win, fb);
+    const auto pillRect = ComputeOnlineStatusPillRect(app, fb, s);
+    if (input->MouseMoved() ||
+        input->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
+      m_onlinePillHovered = HitRect(mouse, pillRect.first, pillRect.second);
+    }
+    if (input->IsMouseButtonJustPressed(MouseButtons::LEFT) &&
+        HitRect(mouse, pillRect.first, pillRect.second)) {
+      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      app->GetStateManager()->PushState(SettingsState::OpenAccount());
+      return;
+    }
   }
   if (m_page == Page::Records || m_page == Page::Achievements) {
     const glm::vec2 win = app->GetWindowDimensions();
@@ -1390,6 +1494,35 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
       *renderer, *app->GetTextRenderer(),
       glm::translate(bgUi.projection, glm::vec3(0.f, slideY, 0.f))};
   if (m_page == Page::Home) {
+    {
+      const auto pillView = BuildOnlinePillView(app);
+      const auto pillRect = ComputeOnlineStatusPillRect(app, screen, s);
+      const glm::vec2 pos = glm::round(pillRect.first - pillRect.second * 0.5f);
+      const glm::vec2 sz = glm::round(pillRect.second);
+      const glm::vec4 fill =
+          m_onlinePillHovered
+              ? Alpha(glm::mix(Raised, pillView.accent, 0.22f), 0.94f)
+              : Alpha(Surface, 0.84f);
+      const glm::vec4 border =
+          m_onlinePillHovered
+              ? Tint(pillView.accent, 0.32f)
+              : Alpha(pillView.accent, pillView.active ? 0.86f : 0.62f);
+      ui.renderer.DrawRoundedPanel(
+          pos, sz, fill, sz.y * 0.5f,
+          std::max(1.f, (m_onlinePillHovered ? 1.6f : 1.2f) * s), border,
+          ui.projection);
+      const float iconX = pos.x + 17.f * s;
+      const glm::vec4 iconCol =
+          pillView.active ? pillView.accent
+                          : (m_onlinePillHovered ? Paper : Muted);
+      ui.Icon(pillView.icon, {iconX, pillRect.first.y}, 13.f * s, iconCol);
+      const float textLeft = pos.x + 31.f * s;
+      const float textMaxW = std::max(40.f * s, sz.x - 42.f * s);
+      const glm::vec4 textCol =
+          (m_onlinePillHovered || pillView.active) ? Paper : Muted;
+      ui.Label(pillView.label, {textLeft, pillRect.first.y}, 12.f * s, textCol,
+               "Default", textMaxW, 0.0f);
+    }
     ui.Logo(at(0, 205), 500 * s);
     auto &scores = app->GetHighScoreManager()->GetScores();
     ui.Icon(ICON_FA_TROPHY, at(-95, 87), 20 * s, Pink);
@@ -1445,7 +1578,11 @@ void MainMenuState::GatherWinterObstacles(Seasonal::WinterWorld &world) const {
   };
   uint32_t id = 1;
   float halfW = (m_page == Page::Home) ? 210.0f * s : 265.0f * s;
-  if (m_page == Page::Saved) {
+  if (m_page == Page::Home) {
+    const auto pillRect = ComputeOnlineStatusPillRect(m_app, screen, s);
+    world.RegisterObstacle(
+        {pillRect.first, pillRect.second, true, true, false, id++});
+  } else if (m_page == Page::Saved) {
     world.RegisterObstacle({at(0, 34), glm::vec2(452, 300) * s, true, true,
                             false, id++});
   } else if (m_page == Page::Records || m_page == Page::Stats ||
