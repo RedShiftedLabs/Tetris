@@ -1,4 +1,5 @@
 import { handleAuthRoute } from "./auth/routes";
+import { timingSafeEqual } from "./crypto";
 import {
   handleLeaderboardRoute,
   invalidateLeaderboardCache,
@@ -8,13 +9,17 @@ import { RoomDO } from "./mp/RoomDO";
 import { handleMultiplayerRoute } from "./mp/routes";
 import {
   checkSlidingRateLimit,
+  FREE_TIER_CAPS,
   getClientIp,
   getEstimatedDailyQuota,
+  getUtcDayKey,
   isOverQuotaThreshold,
+  QUOTA_SHED_RATIO,
   recordQuotaUsage,
   scheduleQuotaFlush,
   secondsUntilUtcMidnight,
 } from "./rateLimit";
+import { handleSocialRoute } from "./social/routes";
 import { handleSyncRoute } from "./sync/routes";
 import { Env, HttpError } from "./types";
 
@@ -64,6 +69,10 @@ function applySecurityAndCorsHeaders(
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  if (env.ENVIRONMENT === "production" || env.ENVIRONMENT === "staging") {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
 
   const origin = request.headers.get("origin");
   if (origin && isOriginAllowed(origin, env)) {
@@ -95,7 +104,8 @@ function isQuotaSheddableRoute(pathname: string): boolean {
     pathname.startsWith("/leaderboards") ||
     pathname.startsWith("/replays") ||
     pathname.startsWith("/daily") ||
-    pathname.startsWith("/mp")
+    pathname.startsWith("/mp") ||
+    pathname.startsWith("/friends")
   );
 }
 
@@ -198,6 +208,47 @@ export default {
         );
       }
 
+      // GET /ops/quota — Free-tier quota monitoring snapshot
+      if (url.pathname === "/ops/quota" && method === "GET") {
+        const isLocalDev =
+          env.ENVIRONMENT === "development" || env.ENVIRONMENT === "test";
+        if (!isLocalDev) {
+          const authHeader = request.headers.get("authorization") ?? "";
+          const expected = env.OPS_ADMIN_TOKEN ? `Bearer ${env.OPS_ADMIN_TOKEN}` : "";
+          const enc = new TextEncoder();
+          if (
+            !expected ||
+            !timingSafeEqual(enc.encode(authHeader), enc.encode(expected))
+          ) {
+            throw new HttpError(401, "unauthorized", "Ops token required");
+          }
+        }
+        const totals = await getEstimatedDailyQuota(env);
+        const ratios: Record<string, number> = {
+          worker_requests: totals.worker_requests / FREE_TIER_CAPS.worker_requests,
+          d1_reads_est: totals.d1_reads_est / FREE_TIER_CAPS.d1_reads_est,
+          d1_writes_est: totals.d1_writes_est / FREE_TIER_CAPS.d1_writes_est,
+          r2_class_a: totals.r2_class_a / FREE_TIER_CAPS.r2_class_a,
+          r2_class_b: totals.r2_class_b / FREE_TIER_CAPS.r2_class_b,
+          do_requests_est: totals.do_requests_est / FREE_TIER_CAPS.do_requests_est,
+        };
+        const maxRatio = Math.max(...Object.values(ratios));
+        return applySecurityAndCorsHeaders(
+          jsonResponse({
+            day_key: getUtcDayKey(),
+            counters: totals,
+            caps: FREE_TIER_CAPS,
+            ratios,
+            max_ratio: maxRatio,
+            shed_threshold: QUOTA_SHED_RATIO,
+            shedding_active: isOverQuotaThreshold(totals),
+            seconds_until_reset: secondsUntilUtcMidnight(),
+          }),
+          request,
+          env
+        );
+      }
+
       if (url.pathname.startsWith("/auth/")) {
         const authRes = await handleAuthRoute(request, env, url);
         if (authRes) {
@@ -228,6 +279,13 @@ export default {
         const lbRes = await handleLeaderboardRoute(request, env, url);
         if (lbRes) {
           return applySecurityAndCorsHeaders(lbRes, request, env);
+        }
+      }
+
+      if (url.pathname === "/friends" || url.pathname.startsWith("/friends/")) {
+        const socialRes = await handleSocialRoute(request, env, url);
+        if (socialRes) {
+          return applySecurityAndCorsHeaders(socialRes, request, env);
         }
       }
 

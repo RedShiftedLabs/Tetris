@@ -12,7 +12,7 @@ This document tracks implementation and verification status across Phases 1–5 
 | **Phase 2** | Versioned binary cloud `.tsav` sync, conflict resolution & winter world persistence | **Complete (Stage 1 Verified)** | `test/sync.spec.ts` + `test/auth.spec.ts` Vitest Miniflare specs pass; `online_sync` + regression CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` E2E pass; Gate 2 cold-start audit + repair verified |
 | **Phase 3** | Verified global leaderboards, Daily Challenges, downloadable replays & ghost races | **Complete (Stage 1 Verified)** | `tsc --noEmit` (0 errors); 54/54 Vitest Miniflare specs pass (incl. `leaderboards.spec.ts` 10/10 & `replayVerifier.spec.ts` 18/18); 18/18 CTest targets pass; `online_leaderboards` 3x repeat pass; live `wrangler dev` E2E pass |
 | **Phase 4** | Online room-code multiplayer, matchmaking, WSS Durable Objects & spectator mode | **Complete (Stage 1 Verified)** | `tsc --noEmit` (0 errors); 58/58 Vitest specs pass (`multiplayer.spec.ts` 4/4 via SQLite DOs); 19/19 CTest targets pass (0 warnings under `tetris_strict_warnings`); `online_multiplayer` 3x repeat pass; live 3-client C++ WSS `wrangler dev` E2E pass |
-| **Phase 5** | Friends, social features, security hardening, profiling & production readiness | **Pending** | — |
+| **Phase 5** | Friends, social features, security hardening, profiling & production readiness | **Complete (Stage 1 Verified)** | `tsc --noEmit` (0 errors); 61/61 Vitest specs pass (incl. `social.spec.ts` 3/3 & real `friendships` LB integration); 20/20 CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` social + 3-client WSS E2E + `/ops/quota` pass; offline outage smoke test pass; runbook & final report complete |
 
 ---
 
@@ -140,6 +140,32 @@ This document tracks implementation and verification status across Phases 1–5 
   - `Page::RelayWaiting` shows room code + `Copy Room Code`, matchmaking elapsed timer/cancel, host rules toggle, ready state sync, and spectator count.
   - In-game relay HUD shows `ROOM XXXXXX · XX ms` / `[SPEC]`, peer disconnect (30s grace) / desync alerts, periodic `StateHash` (60 ticks) & bounded metadata `Snapshot` (30 ticks), spectator dual-stream playback, server-validated `ResultClaim` / `match_end` note on finish, and mutual WSS `Rematch`.
 - **Verification**: Full build (0 warnings), `19/19` CTest targets (incl. `startup` and `bundle_startup`), and `./build/bin/Tetris --benchmark` exited `0` (`Gameplay_BloomFull avg=4.683ms / 213.5 fps`, `WinterBlizzard_5Snowmen_Plow avg=13.088ms / 76.4 fps`, `PeakRSS=156.22 MiB`).
+
+---
+
+## Phase 5 Milestones (`M5.1` – `M5.3`)
+
+### M5.1 — Backend Social (`friendships`), Security Hardening & `/ops/quota` (`Complete`)
+- **Files**: `backend/migrations/0005_social.sql`, `backend/src/social/routes.ts`, `backend/src/types.ts`, `backend/src/index.ts`, `backend/test/social.spec.ts`, `backend/test/leaderboards.spec.ts`.
+- **Capabilities**:
+  - Canonical `friendships` table (`CHECK(user_id < friend_id)`, `ON DELETE CASCADE`) integrated directly with Phase 3 `GET /leaderboards?scope=friends`.
+  - Authenticated `/friends/*` routes: list, handle prefix search (honoring `privacy_flags & 1` and blocks), send request (with reciprocal auto-accept, 200-friend / 50-pending caps), accept/reject, remove, block/unblock (attacker-only unblock), and `503 quota_shed` circuit breaker.
+  - Hardened API headers (`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `Strict-Transport-Security` in staging/production) and `GET /ops/quota` (dev/test open; staging/production gated by constant-time `OPS_ADMIN_TOKEN`).
+- **Verification**: `npm --prefix backend run typecheck` (`0` errors) and `npm --prefix backend test` (**61/61** passed across 6 files).
+
+### M5.2 — C++ `FriendsService` & Native Friends UI (`Complete`)
+- **Files**: `src/online/{FriendsService.h,FriendsService.cpp,OnlineClient.h,OnlineClient.cpp}`, `src/States/{SettingsState.h,SettingsState.cpp}`, `CMakeLists.txt`, `tests/OnlineSocial.cpp`.
+- **Capabilities**:
+  - `FriendsService` integrated into `OnlineClient::Friends()` with single-flight `401` refresh retry (`RefreshNow`) and full offline validation.
+  - `SettingsState` `Category::Account` adds `Friends` readout, inline `Add friend (@handle)` text input, `Incoming request` stepper with `Accept` / `Decline`, and `Selected friend` stepper with `Remove friend` (`ActionConfirm`) and `Block player` (`ActionConfirm`), preserving Dark Cosmic, Frost Light, System, and Winter themes.
+- **Verification**: `cmake --build build --parallel` (0 warnings under `tetris_strict_warnings`), `ctest --test-dir build --output-on-failure` (**20/20** passed in 23.59s), live `wrangler dev` social E2E (`LIVE_SOCIAL_E2E_OK`), live 3-client C++ WSS E2E (`LIVE_RELAY_MULTI_CLIENT_OK`), and offline backend-outage smoke test (`OFFLINE_SMOKE_OK`).
+
+### M5.3 — CI Backend Job, Deployment Runbook & Final Verification Report (`Complete`)
+- **Files**: `.github/workflows/build.yml`, `docs/DEPLOYMENT_RUNBOOK.md`, `docs/ONLINE_VERIFICATION_REPORT.md`, `docs/ONLINE_PROGRESS.md`.
+- **Capabilities**:
+  - Added `backend` job to `.github/workflows/build.yml` (`npm ci`, `typecheck`, `npm test`).
+  - Documented Stage 2/3 staging & production deployment, D1 backups/migrations, rollback procedures, OAuth setup, and ₹0/month free-tier guardrails in `docs/DEPLOYMENT_RUNBOOK.md`.
+  - Generated final strict verification matrix, benchmark results (`Gameplay_BloomFull avg=8.373ms / 119.4 fps`, `WinterBlizzard_5Snowmen_Plow avg=8.657ms / 115.5 fps`, `PeakRSS=165.64 MiB`), and security audit in `docs/ONLINE_VERIFICATION_REPORT.md`.
 
 ---
 

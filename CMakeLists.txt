@@ -36,6 +36,7 @@ add_library(tetris_core STATIC
     src/online/ReplayService.cpp
     src/online/WsClient.cpp
     src/online/MultiplayerService.cpp
+    src/online/FriendsService.cpp
     src/online/OnlineClient.cpp
     src/Audio/AudioManager.cpp
     src/Audio/miniaudio.c
@@ -303,6 +304,11 @@ if(BUILD_TESTING)
     target_link_libraries(online_multiplayer_tests PRIVATE tetris_core)
     add_test(NAME online_multiplayer COMMAND online_multiplayer_tests)
     set_tests_properties(online_multiplayer PROPERTIES TIMEOUT 45)
+
+    add_executable(online_social_tests tests/OnlineSocial.cpp)
+    target_link_libraries(online_social_tests PRIVATE tetris_core)
+    add_test(NAME online_social COMMAND online_social_tests)
+    set_tests_properties(online_social PROPERTIES TIMEOUT 30)
 
     # Run outside bin/ so a working-directory dependency fails the test.
     add_test(NAME startup COMMAND Tetris --smoke-test)

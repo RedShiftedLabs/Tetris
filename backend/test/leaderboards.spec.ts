@@ -655,11 +655,18 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
       expect(fallbackJson.my_rank).toBe(1);
 
       // When friendships table exists: includes accepted friends only
-      await env.DB.prepare("CREATE TABLE IF NOT EXISTS friendships (user_id TEXT NOT NULL, friend_id TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (user_id, friend_id))").run();
+      const [ab1, ab2] = alice.user.id < bob.user.id
+        ? [alice.user.id, bob.user.id]
+        : [bob.user.id, alice.user.id];
+      const [ac1, ac2] = alice.user.id < carol.user.id
+        ? [alice.user.id, carol.user.id]
+        : [carol.user.id, alice.user.id];
+      const nowTs = Date.now();
       await env.DB.prepare(
-        `INSERT INTO friendships (user_id, friend_id, status) VALUES (?, ?, 'accepted'), (?, ?, 'pending')`
+        `INSERT INTO friendships (user_id, friend_id, status, requester_id, created_at, updated_at)
+         VALUES (?, ?, 'accepted', ?, ?, ?), (?, ?, 'pending', ?, ?, ?)`
       )
-        .bind(alice.user.id, bob.user.id, alice.user.id, carol.user.id)
+        .bind(ab1, ab2, alice.user.id, nowTs, nowTs, ac1, ac2, alice.user.id, nowTs, nowTs)
         .run();
 
       const friendsRes = await SELF.fetch(

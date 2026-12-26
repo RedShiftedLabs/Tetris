@@ -2,6 +2,7 @@
 
 #include "AuthService.h"
 #include "CredentialStore.h"
+#include "FriendsService.h"
 #include "HttpClient.h"
 #include "LeaderboardService.h"
 #include "MultiplayerService.h"
@@ -62,6 +63,8 @@ public:
   [[nodiscard]] const ReplayService &Replays() const noexcept;
   [[nodiscard]] MultiplayerService &Multiplayer() noexcept;
   [[nodiscard]] const MultiplayerService &Multiplayer() const noexcept;
+  [[nodiscard]] FriendsService &Friends() noexcept;
+  [[nodiscard]] const FriendsService &Friends() const noexcept;
   [[nodiscard]] HttpClient &Http() noexcept;
   [[nodiscard]] Platform::ICredentialStore &Credentials() noexcept;
 
@@ -84,6 +87,7 @@ private:
   std::unique_ptr<LeaderboardService> m_leaderboardService;
   std::unique_ptr<ReplayService> m_replayService;
   std::unique_ptr<MultiplayerService> m_multiplayerService;
+  std::unique_ptr<FriendsService> m_friendsService;
 
   std::string m_lastAuthUserId;
   OnlineStatus m_status = OnlineStatus::Offline;

@@ -142,12 +142,17 @@ void SettingsState::OnEnter(Application *app) {
   if (m_category == Category::Account && m_app && m_app->Online() &&
       m_app->Online()->IsConfigured() && m_app->Online()->IsAuthenticated()) {
     RefreshAccountDevices();
+    RefreshFriends();
   }
 }
 
 void SettingsState::OnExit() {
   if (m_alive) {
     *m_alive = false;
+  }
+  if (m_editingFriendHandle) {
+    m_editingFriendHandle = false;
+    SDL_StopTextInput(m_app->GetWindow());
   }
   if (m_editingTag) {
     m_app->profile.settings.playerName =
@@ -173,6 +178,11 @@ void SettingsState::OnResize(int, int) {
 
 bool SettingsState::Back() {
   m_app->GetAudioManager()->Play(SFX_ID::MenuBack);
+  if (m_editingFriendHandle) {
+    m_editingFriendHandle = false;
+    SDL_StopTextInput(m_app->GetWindow());
+    return true;
+  }
   if (m_editingTag) {
     m_editingTag = false;
     SDL_StopTextInput(m_app->GetWindow());
@@ -193,6 +203,10 @@ void SettingsState::SwitchCategory(SettingsUI::Category next) {
   if (next == m_category) {
     return;
   }
+  if (m_editingFriendHandle) {
+    m_editingFriendHandle = false;
+    SDL_StopTextInput(m_app->GetWindow());
+  }
   if (m_editingTag) {
     m_app->profile.settings.playerName =
         HighScoreManager::SanitizeTag(m_tagDraft);
@@ -209,6 +223,9 @@ void SettingsState::SwitchCategory(SettingsUI::Category next) {
       m_app->Online()->IsConfigured() && m_app->Online()->IsAuthenticated() &&
       m_devices.empty() && !m_devicesLoading) {
     RefreshAccountDevices();
+    if (!m_friendsLoading) {
+      RefreshFriends();
+    }
   }
   const int cat = static_cast<int>(m_category);
   if (!m_items.empty()) {
@@ -1671,6 +1688,273 @@ void SettingsState::RebuildItems() {
 
       if (configured) {
         m_items.push_back(
+            {"Friends",
+             "Friends appear on Records > Friends leaderboards.",
+             ItemKind::InfoReadout,
+             -1,
+             false,
+             [this] { return !m_friendsLoading; },
+             [this] {
+               if (m_friendsLoading) {
+                 return std::string("Loading...");
+               }
+               return std::to_string(m_friendsSnap.friends.size()) +
+                      " friends · " +
+                      std::to_string(m_friendsSnap.incoming.size()) + " req";
+             },
+             nullptr,
+             nullptr,
+             [this] { RefreshFriends(); }});
+
+        m_items.push_back(
+            {"Add friend (@handle)",
+             "Type a player handle and press Enter to send a friend request.",
+             ItemKind::Action,
+             -1,
+             false,
+             [this] { return !m_accountBusy; },
+             [this] {
+               if (m_editingFriendHandle) {
+                 return m_friendHandleDraft.empty()
+                            ? std::string("Type handle...")
+                            : ("@" + m_friendHandleDraft + "_");
+               }
+               return m_friendHandleDraft.empty()
+                          ? std::string("Enter handle")
+                          : ("@" + m_friendHandleDraft);
+             },
+             nullptr,
+             nullptr,
+             [this, online] {
+               if (!online || m_accountBusy) return;
+               if (!m_editingFriendHandle) {
+                 m_editingFriendHandle = true;
+                 SDL_StartTextInput(m_app->GetWindow());
+                 m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+                 return;
+               }
+               m_editingFriendHandle = false;
+               SDL_StopTextInput(m_app->GetWindow());
+               if (m_friendHandleDraft.size() < 2) {
+                 m_accountFeedback = "Enter at least 2 handle characters";
+                 m_app->GetAudioManager()->Play(SFX_ID::Error);
+                 return;
+               }
+               m_accountBusy = true;
+               m_accountFeedback = "Sending friend request...";
+               online->Friends().SendRequest(
+                   m_friendHandleDraft,
+                   [this, alive = m_alive](bool ok, std::string st,
+                                           Online::OnlineNotice notice) {
+                     if (!*alive) return;
+                     m_accountBusy = false;
+                     if (ok) {
+                       m_friendHandleDraft.clear();
+                       m_accountFeedback = (st == "accepted")
+                                               ? "Friend request accepted!"
+                                               : "Friend request sent";
+                       RefreshFriends();
+                       m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                     } else {
+                       m_accountFeedback = notice.message.empty()
+                                               ? "Friend request failed"
+                                               : notice.message;
+                       m_app->GetAudioManager()->Play(SFX_ID::Error);
+                     }
+                     m_accountNeedsRebuild = true;
+                   });
+             }});
+
+        if (!m_friendsSnap.incoming.empty()) {
+          m_items.push_back(
+              {"Incoming request",
+               "Use Left/Right to cycle pending requests; Enter accepts.",
+               ItemKind::Stepper,
+               -1,
+               false,
+               [this] { return !m_accountBusy; },
+               [this] {
+                 if (m_friendsSnap.incoming.empty()) return std::string("None");
+                 const int idx = std::clamp(
+                     m_selectedIncomingIdx, 0,
+                     static_cast<int>(m_friendsSnap.incoming.size()) - 1);
+                 return "@" + m_friendsSnap.incoming[static_cast<size_t>(idx)].handle +
+                        " (Accept)";
+               },
+               nullptr,
+               [this](int dir) {
+                 if (m_friendsSnap.incoming.empty()) return;
+                 m_selectedIncomingIdx = CycleEnum(
+                     m_selectedIncomingIdx,
+                     static_cast<int>(m_friendsSnap.incoming.size()), dir);
+               },
+               [this, online] {
+                 if (!online || m_accountBusy || m_friendsSnap.incoming.empty()) return;
+                 const int idx = std::clamp(
+                     m_selectedIncomingIdx, 0,
+                     static_cast<int>(m_friendsSnap.incoming.size()) - 1);
+                 const auto req = m_friendsSnap.incoming[static_cast<size_t>(idx)];
+                 m_accountBusy = true;
+                 online->Friends().AcceptRequest(
+                     req.userId,
+                     [this, alive = m_alive, req](bool ok, std::string,
+                                                  Online::OnlineNotice notice) {
+                       if (!*alive) return;
+                       m_accountBusy = false;
+                       if (ok) {
+                         m_accountFeedback = "Accepted @" + req.handle;
+                         RefreshFriends();
+                         m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                       } else {
+                         m_accountFeedback = notice.message.empty()
+                                                 ? "Could not accept request"
+                                                 : notice.message;
+                         m_app->GetAudioManager()->Play(SFX_ID::Error);
+                       }
+                       m_accountNeedsRebuild = true;
+                     });
+               }});
+
+          m_items.push_back(
+              {"Decline request",
+               "Decline the currently selected incoming friend request.",
+               ItemKind::Action,
+               -1,
+               false,
+               [this] { return !m_accountBusy && !m_friendsSnap.incoming.empty(); },
+               [] { return std::string("Decline"); },
+               nullptr,
+               nullptr,
+               [this, online] {
+                 if (!online || m_accountBusy || m_friendsSnap.incoming.empty()) return;
+                 const int idx = std::clamp(
+                     m_selectedIncomingIdx, 0,
+                     static_cast<int>(m_friendsSnap.incoming.size()) - 1);
+                 const auto req = m_friendsSnap.incoming[static_cast<size_t>(idx)];
+                 m_accountBusy = true;
+                 online->Friends().RejectRequest(
+                     req.userId,
+                     [this, alive = m_alive, req](bool ok, std::string,
+                                                  Online::OnlineNotice) {
+                       if (!*alive) return;
+                       m_accountBusy = false;
+                       if (ok) {
+                         m_accountFeedback = "Declined @" + req.handle;
+                         RefreshFriends();
+                       }
+                       m_accountNeedsRebuild = true;
+                     });
+               }});
+        }
+
+        if (!m_friendsSnap.friends.empty()) {
+          m_items.push_back(
+              {"Selected friend",
+               "Use Left/Right to choose a friend to remove or block.",
+               ItemKind::Stepper,
+               -1,
+               false,
+               [] { return true; },
+               [this] {
+                 if (m_friendsSnap.friends.empty()) return std::string("None");
+                 const int idx = std::clamp(
+                     m_selectedFriendIdx, 0,
+                     static_cast<int>(m_friendsSnap.friends.size()) - 1);
+                 return "@" + m_friendsSnap.friends[static_cast<size_t>(idx)].handle;
+               },
+               nullptr,
+               [this](int dir) {
+                 if (m_friendsSnap.friends.empty()) return;
+                 m_selectedFriendIdx = CycleEnum(
+                     m_selectedFriendIdx,
+                     static_cast<int>(m_friendsSnap.friends.size()), dir);
+               },
+               [this] {
+                 if (m_friendsSnap.friends.empty()) return;
+                 m_selectedFriendIdx = CycleEnum(
+                     m_selectedFriendIdx,
+                     static_cast<int>(m_friendsSnap.friends.size()), 1);
+               }});
+
+          m_items.push_back(
+              {"Remove friend",
+               "Remove the selected friend from your friends list.",
+               ItemKind::ActionConfirm,
+               -1,
+               false,
+               [this] { return !m_accountBusy && !m_friendsSnap.friends.empty(); },
+               [] { return std::string("Remove"); },
+               nullptr,
+               nullptr,
+               [this, online] {
+                 if (!online || m_accountBusy || m_friendsSnap.friends.empty()) return;
+                 if (m_armedConfirmKey != "remove_friend") {
+                   m_armedConfirmKey = "remove_friend";
+                   m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+                   return;
+                 }
+                 m_armedConfirmKey.clear();
+                 const int idx = std::clamp(
+                     m_selectedFriendIdx, 0,
+                     static_cast<int>(m_friendsSnap.friends.size()) - 1);
+                 const auto target = m_friendsSnap.friends[static_cast<size_t>(idx)];
+                 m_accountBusy = true;
+                 online->Friends().RemoveFriend(
+                     target.userId,
+                     [this, alive = m_alive, target](bool ok, std::string,
+                                                     Online::OnlineNotice) {
+                       if (!*alive) return;
+                       m_accountBusy = false;
+                       if (ok) {
+                         m_accountFeedback = "Removed @" + target.handle;
+                         RefreshFriends();
+                       }
+                       m_accountNeedsRebuild = true;
+                     });
+               }});
+
+          m_items.push_back(
+              {"Block player",
+               "Block the selected friend and hide them from searches/requests.",
+               ItemKind::ActionConfirm,
+               -1,
+               false,
+               [this] { return !m_accountBusy && !m_friendsSnap.friends.empty(); },
+               [] { return std::string("Block"); },
+               nullptr,
+               nullptr,
+               [this, online] {
+                 if (!online || m_accountBusy || m_friendsSnap.friends.empty()) return;
+                 if (m_armedConfirmKey != "block_friend") {
+                   m_armedConfirmKey = "block_friend";
+                   m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+                   return;
+                 }
+                 m_armedConfirmKey.clear();
+                 const int idx = std::clamp(
+                     m_selectedFriendIdx, 0,
+                     static_cast<int>(m_friendsSnap.friends.size()) - 1);
+                 const auto target = m_friendsSnap.friends[static_cast<size_t>(idx)];
+                 m_accountBusy = true;
+                 online->Friends().BlockUser(
+                     target.userId,
+                     [this, alive = m_alive, target](bool ok, std::string,
+                                                     Online::OnlineNotice) {
+                       if (!*alive) return;
+                       m_accountBusy = false;
+                       if (ok) {
+                         m_accountFeedback = "Blocked @" + target.handle;
+                         RefreshFriends();
+                       }
+                       m_accountNeedsRebuild = true;
+                     });
+               },
+               [] { return Theme::Cherry; }});
+        }
+      }
+
+      if (configured) {
+        m_items.push_back(
             {"Delete account",
              "Permanently delete your online account and cloud data (local saves stay intact).",
              ItemKind::ActionConfirm,
@@ -1951,6 +2235,16 @@ void SettingsState::ActivateCurrentRow() {
 }
 
 void SettingsState::TextInput(const char *text) {
+  if (m_editingFriendHandle) {
+    for (; *text && m_friendHandleDraft.size() < 32; ++text) {
+      const unsigned char uc = static_cast<unsigned char>(*text);
+      if ((uc >= 'A' && uc <= 'Z') || (uc >= 'a' && uc <= 'z') ||
+          (uc >= '0' && uc <= '9') || uc == '_' || uc == '-') {
+        m_friendHandleDraft.push_back(static_cast<char>(uc));
+      }
+    }
+    return;
+  }
   if (!m_editingTag) {
     return;
   }
@@ -1966,6 +2260,17 @@ void SettingsState::TextInput(const char *text) {
 void SettingsState::HandleInput(Application *app) {
   auto *input = app->GetInputManager();
   const int cat = static_cast<int>(m_category);
+
+  if (m_editingFriendHandle) {
+    if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) &&
+        !m_friendHandleDraft.empty()) {
+      m_friendHandleDraft.pop_back();
+    }
+    if (input->IsKeyJustPressed(SDL_SCANCODE_RETURN)) {
+      ActivateCurrentRow();
+    }
+    return;
+  }
 
   if (m_editingTag) {
     if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) &&
@@ -2357,6 +2662,40 @@ void SettingsState::RefreshAccountDevices() {
           m_accountFeedback =
               notice.message.empty() ? "Failed to refresh devices"
                                      : notice.message;
+        }
+        m_accountNeedsRebuild = true;
+      });
+}
+
+void SettingsState::RefreshFriends() {
+  Online::OnlineClient *online = m_app ? m_app->Online() : nullptr;
+  if (!online || !online->IsConfigured() || !online->IsAuthenticated() ||
+      m_friendsLoading) {
+    return;
+  }
+  m_friendsLoading = true;
+  m_accountNeedsRebuild = true;
+  online->Friends().ListFriends(
+      [this, alive = m_alive](bool ok, Online::FriendsSnapshot snap,
+                              Online::OnlineNotice notice) {
+        if (!*alive) {
+          return;
+        }
+        m_friendsLoading = false;
+        if (ok) {
+          m_friendsSnap = std::move(snap);
+          m_selectedFriendIdx = m_friendsSnap.friends.empty()
+                                    ? 0
+                                    : std::clamp(m_selectedFriendIdx, 0,
+                                                 static_cast<int>(m_friendsSnap.friends.size()) - 1);
+          m_selectedIncomingIdx = m_friendsSnap.incoming.empty()
+                                      ? 0
+                                      : std::clamp(m_selectedIncomingIdx, 0,
+                                                   static_cast<int>(m_friendsSnap.incoming.size()) - 1);
+        } else {
+          m_accountFeedback = notice.message.empty()
+                                  ? "Failed to refresh friends"
+                                  : notice.message;
         }
         m_accountNeedsRebuild = true;
       });

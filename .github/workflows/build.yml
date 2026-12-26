@@ -38,3 +38,22 @@ jobs:
           SDL_VIDEO_DRIVER: x11
       - name: Stage executable and game data
         run: cmake --install build --config Release --prefix dist
+
+  backend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Run Worker, D1, R2, and Durable Object tests
+        run: npm test

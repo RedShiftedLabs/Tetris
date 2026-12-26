@@ -11,6 +11,7 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
 
   JWT_SIGNING_KEY?: string;
+  OPS_ADMIN_TOKEN?: string;
 
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;

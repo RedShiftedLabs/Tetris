@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FriendsService.h"
 #include "GameState.h"
 #include "OnlineTypes.h"
 #include "UI/Button.h"
@@ -28,7 +29,7 @@ public:
   void OnResize(int, int) override;
   bool Back() override;
   [[nodiscard]] WinterScreenPolicy WinterPolicy() const override {
-    const bool editing = m_editingTag || m_capture;
+    const bool editing = m_editingTag || m_editingFriendHandle || m_capture;
     return {!editing, !editing, false};
   }
   void GatherWinterObstacles(Seasonal::WinterWorld &) const override;
@@ -48,7 +49,9 @@ private:
   int m_controlsPlayer = 0; // 0 or 1 inside Controls category
   bool m_capture = false;
   bool m_editingTag = false;
+  bool m_editingFriendHandle = false;
   std::string m_tagDraft;
+  std::string m_friendHandleDraft;
   std::string m_armedConfirmKey;
 
   std::vector<SettingsUI::Item> m_items;
@@ -59,6 +62,10 @@ private:
   std::vector<Online::DeviceInfo> m_devices;
   int m_selectedDeviceIdx = 0;
   bool m_devicesLoading = false;
+  Online::FriendsSnapshot m_friendsSnap;
+  int m_selectedFriendIdx = 0;
+  int m_selectedIncomingIdx = 0;
+  bool m_friendsLoading = false;
   bool m_accountBusy = false;
   bool m_useDeviceFlow = false;
   bool m_accountNeedsRebuild = false;
@@ -94,6 +101,7 @@ private:
   void RebuildChrome();
   void RebuildAccountPreservingSelection();
   void RefreshAccountDevices();
+  void RefreshFriends();
   bool SyncObservedOnlineState();
   void AdjustCurrentRow(int dir);
   void ActivateCurrentRow();

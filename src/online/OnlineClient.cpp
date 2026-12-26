@@ -44,6 +44,8 @@ OnlineClient::OnlineClient(
                                                     resolvedSaveDir);
   m_multiplayerService = std::make_unique<MultiplayerService>(
       *m_httpClient, *m_authService, m_config);
+  m_friendsService = std::make_unique<FriendsService>(
+      *m_httpClient, *m_authService, m_config);
 
   m_authService->SetStatusObserver(
       [this](OnlineStatus status, std::optional<OnlineNotice> notice) {
@@ -121,6 +123,9 @@ void OnlineClient::Shutdown() {
     return;
   }
   m_shutDown = true;
+  if (m_friendsService) {
+    m_friendsService->Shutdown();
+  }
   if (m_multiplayerService) {
     m_multiplayerService->Shutdown();
   }
@@ -224,6 +229,12 @@ MultiplayerService &OnlineClient::Multiplayer() noexcept {
 
 const MultiplayerService &OnlineClient::Multiplayer() const noexcept {
   return *m_multiplayerService;
+}
+
+FriendsService &OnlineClient::Friends() noexcept { return *m_friendsService; }
+
+const FriendsService &OnlineClient::Friends() const noexcept {
+  return *m_friendsService;
 }
 
 HttpClient &OnlineClient::Http() noexcept { return *m_httpClient; }
