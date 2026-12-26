@@ -11,11 +11,13 @@
 #include <unistd.h>
 #endif
 #include "RaceLink.h"
+#include "online/WsClient.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 
 namespace {
 #ifdef _WIN32
@@ -200,16 +202,139 @@ struct RaceLink::LanImpl {
   }
 };
 
+struct RaceLink::RelayImpl {
+  std::unique_ptr<Online::WsClient> ws;
+  std::string roomCode;
+  std::string error;
+  int seat = 0;
+  bool isSpectator = false;
+  uint32_t txTick = 0;
+  int rttMs = -1;
+  uint16_t closeCode = 0;
+  Clock::time_point lastPing{};
+  std::deque<std::string> controlRx;
+  std::deque<Online::Mp::PeerInputMsg> inputRx;
+  std::deque<Online::Mp::SnapshotMsg> snapRx;
+
+  void Drain() {
+    if (!ws) {
+      return;
+    }
+    Online::WsMessage msg;
+    while (ws->PopMessage(msg)) {
+      if (!msg.isBinary) {
+        if (controlRx.size() >= 128) {
+          controlRx.pop_front();
+        }
+        controlRx.push_back(std::move(msg.text));
+      } else if (!msg.binary.empty()) {
+        const auto type = static_cast<Online::Mp::MsgType>(msg.binary[0]);
+        if (type == Online::Mp::MsgType::PeerInput) {
+          if (auto pi = Online::Mp::DecodePeerInput(msg.binary)) {
+            if (inputRx.size() >= 256) {
+              inputRx.pop_front();
+            }
+            inputRx.push_back(*pi);
+          }
+        } else if (type == Online::Mp::MsgType::Snapshot) {
+          if (auto snap = Online::Mp::DecodeSnapshot(msg.binary)) {
+            if (snapRx.size() >= 64) {
+              snapRx.pop_front();
+            }
+            snapRx.push_back(std::move(*snap));
+          }
+        } else if (type == Online::Mp::MsgType::Pong) {
+          if (auto pong = Online::Mp::DecodePingPong(msg.binary)) {
+            const uint64_t nowMs = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    Clock::now().time_since_epoch())
+                    .count());
+            if (nowMs >= pong->clientTimeMs) {
+              rttMs = static_cast<int>(std::min<uint64_t>(
+                  nowMs - pong->clientTimeMs, 9999));
+            }
+          }
+        }
+      }
+    }
+    const auto st = ws->State();
+    if (st == Online::WsState::Error) {
+      error = ws->LastError().empty() ? "Relay connection error" : ws->LastError();
+      closeCode = ws->CloseCode();
+    } else if (st == Online::WsState::Closed && error.empty()) {
+      closeCode = ws->CloseCode();
+      error = closeCode == 1000 ? "Disconnected from room"
+                                : "Relay connection closed";
+    }
+  }
+};
+
 RaceLink::RaceLink()
   : m(std::make_unique<Impl>()), d(std::make_unique<LanImpl>()) {}
 RaceLink::~RaceLink() = default;
 bool RaceLink::Connected() const {
+  if (r && r->ws) {
+    return r->ws->IsOpen();
+  }
   return m->state == Impl::State::Ready;
 }
+bool RaceLink::IsRelay() const {
+  return r != nullptr;
+}
+bool RaceLink::RelayConnecting() const {
+  return r && r->ws && r->ws->State() == Online::WsState::Connecting;
+}
 const std::string &RaceLink::Error() const {
+  if (r) {
+    return r->error;
+  }
   return m->error;
 }
+uint16_t RaceLink::CloseCode() const {
+  return r ? r->closeCode : 0;
+}
+int RaceLink::Seat() const {
+  return r ? r->seat : 0;
+}
+bool RaceLink::IsSpectator() const {
+  return r && r->isSpectator;
+}
+const std::string &RaceLink::RoomCode() const {
+  static const std::string kEmpty;
+  return r ? r->roomCode : kEmpty;
+}
+int RaceLink::RttMs() const {
+  return r ? r->rttMs : -1;
+}
+bool RaceLink::ConnectRelay(const std::string &wsUrl, std::string roomCode,
+                            int seat, bool isSpectator,
+                            bool allowInsecureLoopbackWs) {
+  m = std::make_unique<Impl>();
+  d->Reset();
+  r = std::make_unique<RelayImpl>();
+  r->roomCode = std::move(roomCode);
+  r->seat = seat;
+  r->isSpectator = isSpectator;
+  Online::WsClient::Options opts;
+  opts.allowInsecureLoopbackWs = allowInsecureLoopbackWs;
+  r->ws = std::make_unique<Online::WsClient>(opts);
+  if (!r->ws->Connect(wsUrl)) {
+    r->error = r->ws->LastError();
+    return false;
+  }
+  r->lastPing = Clock::now();
+  return true;
+}
+void RaceLink::DisconnectRelay() {
+  if (r && r->ws) {
+    r->ws->Disconnect();
+  }
+  r.reset();
+}
 uint16_t RaceLink::LocalPort() const {
+  if (r) {
+    return 0;
+  }
   sockaddr_in addr{};
   Length len = sizeof(addr);
   if (getsockname(m->fd, reinterpret_cast<sockaddr *>(&addr), &len) != 0) {
@@ -218,6 +343,7 @@ uint16_t RaceLink::LocalPort() const {
   return ntohs(addr.sin_port);
 }
 bool RaceLink::Host(uint16_t port, bool loopback) {
+  r.reset();
   m = std::make_unique<Impl>();
   if (!m->Open()) {
     return false;
@@ -238,6 +364,7 @@ bool RaceLink::Host(uint16_t port, bool loopback) {
   return true;
 }
 bool RaceLink::Join(const std::string &ipv4, uint16_t port) {
+  r.reset();
   m = std::make_unique<Impl>();
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
@@ -259,6 +386,15 @@ bool RaceLink::Join(const std::string &ipv4, uint16_t port) {
 }
 
 void RaceLink::Poll() {
+  if (r) {
+    r->Drain();
+    if (r->ws && r->ws->IsOpen() &&
+        Clock::now() - r->lastPing >= std::chrono::seconds(2)) {
+      SendPing();
+      r->lastPing = Clock::now();
+    }
+    return;
+  }
   using State = Impl::State;
   if (m->state == State::Idle) {
     return;
@@ -317,6 +453,9 @@ void RaceLink::Poll() {
 // One fixed-size big-endian input frame per simulation tick, in TCP order.
 // No raw structs, platform-specific enum layouts or remote board data.
 bool RaceLink::Send(const RaceFrame &frame, uint32_t seed) {
+  if (r) {
+    return SendRelayInput(r->txTick++, frame);
+  }
   if (!Connected() || m->sent != m->tx.size()) {
     return false;
   }
@@ -343,6 +482,15 @@ bool RaceLink::Send(const RaceFrame &frame, uint32_t seed) {
   return Connected();
 }
 bool RaceLink::Receive(RaceFrame &frame, uint32_t &seed) {
+  if (r) {
+    Online::Mp::PeerInputMsg pi;
+    if (!ReceiveRelayInput(pi)) {
+      return false;
+    }
+    frame = pi.frame;
+    seed = 0;
+    return true;
+  }
   if (!Connected()) {
     return false;
   }
@@ -377,6 +525,71 @@ bool RaceLink::Receive(RaceFrame &frame, uint32_t &seed) {
     static_cast<VersusRules>((data[3] >> 1) & 1)
   };
   return true;
+}
+
+bool RaceLink::SendRelayInput(uint32_t tick, const RaceFrame &frame) {
+  if (!r || !r->ws || !r->ws->IsOpen() || r->isSpectator) {
+    return false;
+  }
+  return r->ws->SendBinary(Online::Mp::EncodeInputFrame(tick, frame));
+}
+bool RaceLink::ReceiveRelayInput(Online::Mp::PeerInputMsg &out) {
+  if (!r || r->inputRx.empty()) {
+    return false;
+  }
+  out = r->inputRx.front();
+  r->inputRx.pop_front();
+  return true;
+}
+bool RaceLink::SendRelayControl(const std::string &jsonText) {
+  if (!r || !r->ws || !r->ws->IsOpen()) {
+    return false;
+  }
+  return r->ws->SendText(jsonText);
+}
+bool RaceLink::ReceiveRelayControl(std::string &out) {
+  if (!r || r->controlRx.empty()) {
+    return false;
+  }
+  out = std::move(r->controlRx.front());
+  r->controlRx.pop_front();
+  return true;
+}
+bool RaceLink::SendStateHash(uint32_t tick, uint64_t hash) {
+  if (!r || !r->ws || !r->ws->IsOpen() || r->isSpectator) {
+    return false;
+  }
+  return r->ws->SendBinary(Online::Mp::EncodeStateHash(tick, hash));
+}
+bool RaceLink::SendSnapshot(const Online::Mp::SnapshotMsg &snap) {
+  if (!r || !r->ws || !r->ws->IsOpen() || r->isSpectator) {
+    return false;
+  }
+  return r->ws->SendBinary(Online::Mp::EncodeSnapshot(snap));
+}
+bool RaceLink::ReceiveRelaySnapshot(Online::Mp::SnapshotMsg &out) {
+  if (!r || r->snapRx.empty()) {
+    return false;
+  }
+  out = std::move(r->snapRx.front());
+  r->snapRx.pop_front();
+  return true;
+}
+bool RaceLink::SendResultClaim(const Online::Mp::ResultClaimMsg &claim) {
+  if (!r || !r->ws || !r->ws->IsOpen() || r->isSpectator) {
+    return false;
+  }
+  return r->ws->SendBinary(Online::Mp::EncodeResultClaim(claim));
+}
+bool RaceLink::SendPing() {
+  if (!r || !r->ws || !r->ws->IsOpen()) {
+    return false;
+  }
+  const uint64_t nowMs = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          Clock::now().time_since_epoch())
+          .count());
+  return r->ws->SendBinary(Online::Mp::EncodePing(nowMs));
 }
 
 bool RaceLink::ParseEndpoint(const std::string &text, uint16_t defaultPort,

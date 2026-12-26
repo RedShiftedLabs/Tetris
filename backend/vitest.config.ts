@@ -7,6 +7,7 @@ export default defineWorkersConfig(async () => {
 
   return {
     test: {
+      exclude: ["**/node_modules/**", "test/multiplayer.spec.ts"],
       poolOptions: {
         workers: {
           singleWorker: true,

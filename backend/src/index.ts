@@ -1,9 +1,11 @@
-import { DurableObject } from "cloudflare:workers";
 import { handleAuthRoute } from "./auth/routes";
 import {
   handleLeaderboardRoute,
   invalidateLeaderboardCache,
 } from "./leaderboards/routes";
+import { MatchmakerDO } from "./mp/MatchmakerDO";
+import { RoomDO } from "./mp/RoomDO";
+import { handleMultiplayerRoute } from "./mp/routes";
 import {
   checkSlidingRateLimit,
   getClientIp,
@@ -19,23 +21,7 @@ import { Env, HttpError } from "./types";
 const MAX_DEFAULT_CONTENT_LENGTH = 64 * 1024; // 64 KB for standard JSON routes
 const MAX_SUBMIT_REPLAY_CONTENT_LENGTH = 256 * 1024; // 256 KB for /leaderboards/submit
 
-export class RoomDO extends DurableObject<Env> {
-  override async fetch(): Promise<Response> {
-    return new Response(
-      JSON.stringify({ error: "not_implemented", message: "RoomDO will be implemented in Phase 4" }),
-      { status: 501, headers: { "Content-Type": "application/json" } }
-    );
-  }
-}
-
-export class MatchmakerDO extends DurableObject<Env> {
-  override async fetch(): Promise<Response> {
-    return new Response(
-      JSON.stringify({ error: "not_implemented", message: "MatchmakerDO will be implemented in Phase 4" }),
-      { status: 501, headers: { "Content-Type": "application/json" } }
-    );
-  }
-}
+export { MatchmakerDO, RoomDO };
 
 function isOriginAllowed(origin: string, env: Env): boolean {
   let parsed: URL;
@@ -242,6 +228,17 @@ export default {
         const lbRes = await handleLeaderboardRoute(request, env, url);
         if (lbRes) {
           return applySecurityAndCorsHeaders(lbRes, request, env);
+        }
+      }
+
+      if (url.pathname.startsWith("/mp/")) {
+        const mpRes = await handleMultiplayerRoute(request, env, url);
+        if (mpRes) {
+          // Do not wrap WebSocket 101 responses (Response constructor rejects status 101)
+          if (mpRes.status === 101) {
+            return mpRes;
+          }
+          return applySecurityAndCorsHeaders(mpRes, request, env);
         }
       }
 

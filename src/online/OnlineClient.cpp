@@ -42,6 +42,8 @@ OnlineClient::OnlineClient(
       *m_httpClient, *m_authService, m_config);
   m_replayService = std::make_unique<ReplayService>(*m_httpClient, m_config,
                                                     resolvedSaveDir);
+  m_multiplayerService = std::make_unique<MultiplayerService>(
+      *m_httpClient, *m_authService, m_config);
 
   m_authService->SetStatusObserver(
       [this](OnlineStatus status, std::optional<OnlineNotice> notice) {
@@ -119,6 +121,9 @@ void OnlineClient::Shutdown() {
     return;
   }
   m_shutDown = true;
+  if (m_multiplayerService) {
+    m_multiplayerService->Shutdown();
+  }
   if (m_replayService) {
     m_replayService->Shutdown();
   }
@@ -211,6 +216,14 @@ ReplayService &OnlineClient::Replays() noexcept { return *m_replayService; }
 
 const ReplayService &OnlineClient::Replays() const noexcept {
   return *m_replayService;
+}
+
+MultiplayerService &OnlineClient::Multiplayer() noexcept {
+  return *m_multiplayerService;
+}
+
+const MultiplayerService &OnlineClient::Multiplayer() const noexcept {
+  return *m_multiplayerService;
 }
 
 HttpClient &OnlineClient::Http() noexcept { return *m_httpClient; }

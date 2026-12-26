@@ -5,10 +5,13 @@
 #include "Random.h"
 #include "RenderUtils.h"
 #include "Seasonal/WinterWorld.h"
+#include "online/OnlineClient.h"
+#include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <nlohmann/json.hpp>
 #include <random>
 #include <sstream>
 
@@ -40,11 +43,13 @@ namespace {
 
 void VersusState::OnEnter(Application *app) {
   m_app = app;
+  m_alive = std::make_shared<bool>(true);
   m_seriesWins = {};
   m_seriesDraws = 0;
   m_rematchReady = {};
   m_port = RaceLink::Port;
   m_rules = VersusRules::Battle;
+  ResetRelayState(true);
   if (m_mode == GameMode::Online) {
     m_lanScanner = std::make_unique<RaceLink>();
     Show(Page::Lobby);
@@ -54,9 +59,14 @@ void VersusState::OnEnter(Application *app) {
 }
 
 void VersusState::OnExit() {
-  if (m_page == Page::Address) {
+  if (m_alive) {
+    *m_alive = false;
+  }
+  if (m_page == Page::Address || m_page == Page::RoomCode) {
     SDL_StopTextInput(m_app->GetWindow());
   }
+  CancelMatchmaking();
+  ResetRelayState(true);
   if (m_link) {
     m_link->StopLan();
   }
@@ -82,18 +92,21 @@ void VersusState::Show(Page page) {
     audio->Play(SFX_ID::MenuSelect);
   }
 
-  if (m_page == Page::Address && page != Page::Address) {
+  if ((m_page == Page::Address || m_page == Page::RoomCode) &&
+      (page != Page::Address && page != Page::RoomCode)) {
     SDL_StopTextInput(m_app->GetWindow());
   }
   m_page = page;
   if (page != Page::Playing) {
     m_overlayAnim = Theme::ReducedMotion ? 1.f : 0.f;
   }
-  if (page == Page::Address) {
+  if (page == Page::Address || page == Page::RoomCode) {
     SDL_StartTextInput(m_app->GetWindow());
   }
 
   if (page == Page::Setup || page == Page::Lobby || page == Page::Error) {
+    CancelMatchmaking();
+    ResetRelayState(true);
     if (m_link) {
       m_link->StopLan();
     }
@@ -168,6 +181,260 @@ void VersusState::Connect(bool host, const std::string &ipOverride,
     return;
   }
   Show(Page::Waiting);
+}
+
+void VersusState::ResetRelayState(bool disconnect) {
+  if (disconnect && m_link && m_link->IsRelay()) {
+    if (m_link->Connected()) {
+      m_link->SendRelayControl(R"({"type":"leave"})");
+    }
+    m_link->DisconnectRelay();
+  }
+  m_roomCode.clear();
+  m_opponentHandle.clear();
+  m_matchResultNote.clear();
+  m_relayReady = false;
+  m_peerReady = false;
+  m_peerConnected = false;
+  m_peerDisconnectedInGame = false;
+  m_desyncDetected = false;
+  m_resultClaimSent = false;
+  m_relayMatchValidated = false;
+  m_relayMatchStarted = false;
+  m_spectatorCount = 0;
+  m_relayTick = 0;
+  m_specInputs0.clear();
+  m_specInputs1.clear();
+}
+
+void VersusState::CreateRelayRoom() {
+  if (!m_app || !m_app->Online() || !m_app->Online()->IsAuthenticated()) {
+    m_relayStatus = "Sign in via Settings > Account for online rooms";
+    m_app->GetAudioManager()->Play(SFX_ID::Error);
+    Layout();
+    return;
+  }
+  m_relayStatus = "Creating room...";
+  Show(Page::RelayWaiting);
+  const auto alive = m_alive;
+  m_app->Online()->Multiplayer().CreateRoom(
+      m_rules, [this, alive](bool ok,
+                             std::optional<Online::RoomJoinResponse> res,
+                             Online::OnlineNotice notice) {
+        if (!alive || !*alive) return;
+        if (!ok || !res) {
+          m_message = notice.message.empty() ? "Could not create online room"
+                                             : notice.message;
+          Show(Page::Error);
+          return;
+        }
+        EnterRelayRoom(*res);
+      });
+}
+
+void VersusState::JoinRelayRoom(const std::string &code, bool spectator) {
+  if (!m_app || !m_app->Online() || !m_app->Online()->IsAuthenticated()) {
+    m_relayStatus = "Sign in via Settings > Account for online rooms";
+    m_app->GetAudioManager()->Play(SFX_ID::Error);
+    Show(Page::Lobby);
+    return;
+  }
+  const std::string norm = Online::MultiplayerService::NormalizeRoomCode(code);
+  if (!Online::MultiplayerService::IsValidRoomCode(norm)) {
+    m_relayStatus = "Enter a valid 6-character room code";
+    m_app->GetAudioManager()->Play(SFX_ID::Error);
+    return;
+  }
+  m_relayStatus = spectator ? "Joining as spectator..." : "Joining room...";
+  Show(Page::RelayWaiting);
+  const auto alive = m_alive;
+  m_app->Online()->Multiplayer().JoinRoom(
+      norm, spectator,
+      [this, alive](bool ok, std::optional<Online::RoomJoinResponse> res,
+                    Online::OnlineNotice notice) {
+        if (!alive || !*alive) return;
+        if (!ok || !res) {
+          m_message = notice.message.empty() ? "Could not join online room"
+                                             : notice.message;
+          Show(Page::Error);
+          return;
+        }
+        EnterRelayRoom(*res);
+      });
+}
+
+void VersusState::StartMatchmaking() {
+  if (!m_app || !m_app->Online() || !m_app->Online()->IsAuthenticated()) {
+    m_relayStatus = "Sign in via Settings > Account for matchmaking";
+    m_app->GetAudioManager()->Play(SFX_ID::Error);
+    Layout();
+    return;
+  }
+  m_matchmaking = true;
+  m_matchmakeTicketId.clear();
+  m_matchmakePollTimer = 1.0f;
+  m_matchmakeElapsed = 0.0f;
+  m_relayStatus = "Searching for opponent...";
+  Show(Page::RelayWaiting);
+  const auto alive = m_alive;
+  m_app->Online()->Multiplayer().JoinMatchmaking(
+      m_rules, [this, alive](bool ok,
+                             std::optional<Online::MatchmakeResponse> res,
+                             Online::OnlineNotice notice) {
+        if (!alive || !*alive || !m_matchmaking) return;
+        if (!ok || !res) {
+          m_matchmaking = false;
+          m_message = notice.message.empty() ? "Matchmaking unavailable"
+                                             : notice.message;
+          Show(Page::Error);
+          return;
+        }
+        if (res->matched) {
+          m_matchmaking = false;
+          Online::RoomJoinResponse jr;
+          jr.roomCode = res->roomCode;
+          jr.seat = res->seat;
+          jr.isSpectator = false;
+          jr.rules = res->rules;
+          jr.wsTicket = res->wsTicket;
+          jr.wsUrl = res->wsUrl;
+          jr.expiresAtMs = res->expiresAtMs;
+          EnterRelayRoom(jr);
+        } else {
+          m_matchmakeTicketId = res->ticketId;
+          m_matchmakePollTimer = static_cast<float>(res->pollAfterMs) / 1000.f;
+        }
+      });
+}
+
+void VersusState::CancelMatchmaking() {
+  if (m_matchmaking && !m_matchmakeTicketId.empty() && m_app && m_app->Online()) {
+    m_app->Online()->Multiplayer().CancelMatchmaking(m_matchmakeTicketId, {});
+  }
+  m_matchmaking = false;
+  m_matchmakeTicketId.clear();
+  m_matchmakePollTimer = 0.f;
+  m_matchmakeElapsed = 0.f;
+}
+
+void VersusState::EnterRelayRoom(const Online::RoomJoinResponse &joined) {
+  ResetRelayState(true);
+  m_rules = joined.rules;
+  m_roomCode = joined.roomCode;
+  m_local = joined.isSpectator ? 0 : static_cast<int>(joined.seat);
+  m_link = std::make_unique<RaceLink>();
+  const bool allowLoopback =
+      m_app && m_app->Online() &&
+      m_app->Online()->Config().allowInsecureLoopbackHttp;
+  if (!m_link->ConnectRelay(joined.wsUrl, joined.roomCode,
+                            static_cast<int>(joined.seat), joined.isSpectator,
+                            allowLoopback)) {
+    m_message = m_link->Error().empty() ? "Failed to open relay WebSocket"
+                                        : m_link->Error();
+    Show(Page::Error);
+    return;
+  }
+  m_relayStatus = joined.isSpectator ? "Connected as spectator"
+                                     : "Connecting to room...";
+  Show(Page::RelayWaiting);
+}
+
+void VersusState::ProcessRelayControl() {
+  if (!m_link || !m_link->IsRelay()) {
+    return;
+  }
+  std::string raw;
+  while (m_link->ReceiveRelayControl(raw)) {
+    const auto j = nlohmann::json::parse(raw, nullptr, false);
+    if (!j.is_object()) {
+      continue;
+    }
+    const std::string type = j.value("type", "");
+    if (j.contains("spectator_count") && j["spectator_count"].is_number_integer()) {
+      m_spectatorCount = j["spectator_count"].get<int>();
+    }
+    if (j.contains("players") && j["players"].is_array()) {
+      m_peerConnected = false;
+      m_peerReady = false;
+      for (const auto &p : j["players"]) {
+        if (!p.is_object()) continue;
+        const int seat = p.value("seat", -1);
+        if (seat == m_local && !m_link->IsSpectator()) {
+          m_relayReady = p.value("ready", m_relayReady);
+        } else {
+          m_peerConnected = p.value("connected", false);
+          m_peerReady = p.value("ready", false);
+          m_opponentHandle = p.value("handle", m_opponentHandle);
+          if (m_page == Page::Finished && p.contains("rematch_ready")) {
+            m_rematchReady[1 - m_local] = p.value("rematch_ready", false);
+          }
+        }
+      }
+    }
+
+    if (type == "welcome") {
+      m_rules = j.value("rules", 0) == 1 ? VersusRules::Race : VersusRules::Battle;
+      m_relayStatus = m_link->IsSpectator()
+                          ? "Spectating room " + m_roomCode
+                          : "In room " + m_roomCode;
+      Layout();
+    } else if (type == "rules_updated") {
+      m_rules = j.value("rules", 0) == 1 ? VersusRules::Race : VersusRules::Battle;
+      m_relayReady = false;
+      m_peerReady = false;
+      Layout();
+    } else if (type == "ready_state" || type == "rematch_state") {
+      Layout();
+    } else if (type == "peer_status") {
+      const std::string status = j.value("status", "");
+      if (j.value("role", "") == "player") {
+        if (status == "disconnected") {
+          m_peerDisconnectedInGame = (m_page == Page::Playing || m_page == Page::Paused);
+          m_relayStatus = "Opponent disconnected (30s grace)";
+        } else if (status == "reconnected" || status == "connected") {
+          m_peerDisconnectedInGame = false;
+          m_relayStatus = "Opponent connected";
+        } else if (status == "left") {
+          m_peerConnected = false;
+          m_relayStatus = "Opponent left room";
+        }
+      }
+      Layout();
+    } else if (type == "start") {
+      const uint32_t seed = static_cast<uint32_t>(j.value("seed", uint64_t{1}));
+      m_rules = j.value("rules", 0) == 1 ? VersusRules::Race : VersusRules::Battle;
+      m_relayMatchStarted = true;
+      m_resultClaimSent = false;
+      m_relayMatchValidated = false;
+      m_desyncDetected = false;
+      m_matchResultNote.clear();
+      m_relayTick = 0;
+      m_sent.clear();
+      m_specInputs0.clear();
+      m_specInputs1.clear();
+      Start(seed);
+    } else if (type == "desync") {
+      m_desyncDetected = true;
+    } else if (type == "match_end") {
+      m_relayMatchValidated = j.value("validated", false);
+      const std::string reason = j.value("end_reason", "");
+      if (reason == "forfeit_disconnect") {
+        m_matchResultNote = "Result: Forfeit (disconnect)";
+      } else if (reason == "forfeit_leave") {
+        m_matchResultNote = "Result: Forfeit (opponent left)";
+      } else if (m_relayMatchValidated) {
+        m_matchResultNote = "Server validated";
+      } else {
+        m_matchResultNote = "Disputed / unvalidated";
+      }
+      if (m_race && !m_race->Finished()) {
+        Show(Page::Finished);
+      }
+      Layout();
+    } else if (type == "error") {
+      m_relayStatus = j.value("message", "Relay error");
+    }
+  }
 }
 
 void VersusState::Start(uint32_t seed) {
@@ -251,33 +518,113 @@ void VersusState::Layout() {
       break;
     }
     case Page::Lobby: {
+      auto halfBtn = [&](const char *name, float x, float y, auto fn,
+                         glm::vec4 color, const char *icon = "") {
+        m_buttons.emplace_back(name, screen * .5f + glm::vec2(x, y) * s,
+                               glm::vec2(184.f, 44.f) * s, fn, color, icon);
+      };
+      auto thirdBtn = [&](const char *name, float x, float y, auto fn,
+                          glm::vec4 color, const char *icon = "") {
+        m_buttons.emplace_back(name, screen * .5f + glm::vec2(x, y) * s,
+                               glm::vec2(122.f, 40.f) * s, fn, color, icon);
+      };
       const std::string rulesLabel = std::string("Rules: ") + RulesName(m_rules);
-      const std::string portLabel = "Port: " + std::to_string(m_port);
-      button(rulesLabel.c_str(), 108, [this] { CycleRules(); }, Theme::Pink, "",
-             356.f, 44.f);
-      button(portLabel.c_str(), 54, [this] { CyclePort(1); }, Theme::Blue, "",
-             356.f, 44.f);
-      button("Host match", -4, [this] { Connect(true); }, Theme::Lime,
-             ICON_FA_WIFI, 356.f, 46.f);
-      button("Join by IP", -58, [this] { Show(Page::Address); }, Theme::Pink, "",
-             356.f, 46.f);
+      const std::string portLabel = "Port " + std::to_string(m_port);
+      button(rulesLabel.c_str(), 126, [this] { CycleRules(); }, Theme::Pink, "",
+             380.f, 42.f);
+      halfBtn("Quick Match", -98.f, 70.f, [this] { StartMatchmaking(); },
+              Theme::Lime, ICON_FA_SEARCH);
+      halfBtn("Create Room", 98.f, 70.f, [this] { CreateRelayRoom(); },
+              Theme::Pink, ICON_FA_PLUS);
+      button("Join by Room Code", 16, [this] { Show(Page::RoomCode); },
+             Theme::Blue, ICON_FA_LOCK, 380.f, 42.f);
+      thirdBtn(portLabel.c_str(), -129.f, -54.f, [this] { CyclePort(1); },
+               Theme::Blue);
+      thirdBtn("Host TCP", 0.f, -54.f, [this] { Connect(true); }, Theme::Lime,
+               ICON_FA_WIFI);
+      thirdBtn("Join IP", 129.f, -54.f, [this] { Show(Page::Address); },
+               Theme::Pink);
       const size_t lanCount = std::min<size_t>(m_lanRooms.size(), 2);
       for (size_t i = 0; i < lanCount; ++i) {
         const auto room = m_lanRooms[i];
         const std::string label =
-          "LAN: " + room.ip + ":" + std::to_string(room.port) + " (" +
-          (room.rules == VersusRules::Battle ? "Battle" : "Race") + ")";
+            "LAN: " + room.ip + ":" + std::to_string(room.port) + " (" +
+            (room.rules == VersusRules::Battle ? "Battle" : "Race") + ")";
         button(
-          label.c_str(), -122 - 48.f * float(i),
-        [this, room] {
-          m_rules = room.rules;
-          Connect(false, room.ip, room.port);
-        },
-        Theme::Lime, ICON_FA_SIGNAL, 420.f, 40.f);
+            label.c_str(), -108.f - 44.f * float(i),
+            [this, room] {
+              m_rules = room.rules;
+              Connect(false, room.ip, room.port);
+            },
+            Theme::Lime, ICON_FA_SIGNAL, 420.f, 38.f);
       }
-      const float backY = lanCount == 0 ? -144.f : (-136.f - 48.f * float(lanCount));
+      const float backY =
+          lanCount == 0 ? -136.f : (-114.f - 44.f * float(lanCount));
       button("Main menu", backY, [this] { Menu(); }, Theme::Cherry, "", 250.f,
-             46.f);
+             44.f);
+      break;
+    }
+    case Page::RoomCode: {
+      button(m_joinSpectator ? "Role: Spectator" : "Role: Player", -24,
+             [this] {
+               m_joinSpectator = !m_joinSpectator;
+               m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+               Layout();
+             },
+             Theme::Blue, "", 330.f, 44.f);
+      button("Join Room", -80,
+             [this] { JoinRelayRoom(m_roomCodeInput, m_joinSpectator); },
+             Theme::Lime, ICON_FA_PLAY, 330.f, 46.f);
+      button("Back", -136, [this] { Show(Page::Lobby); }, Theme::Cherry, "",
+             240.f, 44.f);
+      break;
+    }
+    case Page::RelayWaiting: {
+      if (m_matchmaking) {
+        button("Cancel Search", -96,
+               [this] {
+                 CancelMatchmaking();
+                 Show(Page::Lobby);
+               },
+               Theme::Cherry, "", 280.f, 46.f);
+      } else {
+        if (!m_roomCode.empty()) {
+          button("Copy Room Code", 4,
+                 [this] {
+                   SDL_SetClipboardText(m_roomCode.c_str());
+                   m_relayStatus = "Copied code " + m_roomCode;
+                   m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+                 },
+                 Theme::Blue, ICON_FA_FILE, 280.f, 40.f);
+        }
+        if (m_link && m_link->IsRelay() && !m_link->IsSpectator()) {
+          if (m_local == 0) {
+            const std::string rLabel = std::string("Rules: ") + RulesName(m_rules);
+            button(rLabel.c_str(), -46,
+                   [this] {
+                     const int nextRules = m_rules == VersusRules::Battle ? 1 : 0;
+                     m_link->SendRelayControl(
+                         std::string(R"({"type":"set_rules","rules":)") +
+                         std::to_string(nextRules) + "}");
+                   },
+                   Theme::Pink, "", 300.f, 40.f);
+          }
+          button(m_relayReady ? "Cancel Ready" : "Ready!",
+                 m_local == 0 ? -96.f : -56.f,
+                 [this] {
+                   m_relayReady = !m_relayReady;
+                   m_link->SendRelayControl(
+                       std::string(R"({"type":"ready","ready":)") +
+                       (m_relayReady ? "true" : "false") + "}");
+                   m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                   Layout();
+                 },
+                 m_relayReady ? Theme::Blue : Theme::Lime, ICON_FA_PLAY, 300.f,
+                 44.f);
+        }
+        button("Leave Room", -150, [this] { Show(Page::Lobby); }, Theme::Cherry,
+               "", 240.f, 42.f);
+      }
       break;
     }
     case Page::Address: {
@@ -327,6 +674,8 @@ void VersusState::Layout() {
         [this] { Menu(); }, Theme::Cherry, ICON_FA_HOME);
       break;
     case Page::Finished: {
+      const bool isRelay = m_link && m_link->IsRelay();
+      const bool isSpec = isRelay && m_link->IsSpectator();
       const bool waitingRematch =
         m_mode == GameMode::Online && m_rematchReady[m_local];
       const char *rematchText = waitingRematch ? "Waiting for peer..."
@@ -335,22 +684,31 @@ void VersusState::Layout() {
                                 ? "Accept rematch"
                                 : "Rematch";
       const float rematchY = m_mode == GameMode::Online ? -70.f : -62.f;
-      button(
-        rematchText, rematchY,
-      [this] {
-        if (m_mode == GameMode::Online) {
-          if (!m_rematchReady[m_local]) {
-            m_rematchReady[m_local] = true;
-            m_pending[m_local].controls.pressed |=
-            Controls::Mask(Action::Restart);
-            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-            Layout();
+      if (!isSpec) {
+        button(
+          rematchText, rematchY,
+        [this, isRelay] {
+          if (isRelay) {
+            if (!m_rematchReady[m_local]) {
+              m_rematchReady[m_local] = true;
+              m_link->SendRelayControl(R"({"type":"rematch"})");
+              m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+              Layout();
+            }
+          } else if (m_mode == GameMode::Online) {
+            if (!m_rematchReady[m_local]) {
+              m_rematchReady[m_local] = true;
+              m_pending[m_local].controls.pressed |=
+              Controls::Mask(Action::Restart);
+              m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+              Layout();
+            }
+          } else {
+            m_pending[0].controls.pressed |= Controls::Mask(Action::Restart);
           }
-        } else {
-          m_pending[0].controls.pressed |= Controls::Mask(Action::Restart);
-        }
-      },
-      waitingRematch ? Theme::Blue : Theme::Lime, ICON_FA_REDO);
+        },
+        waitingRematch ? Theme::Blue : Theme::Lime, ICON_FA_REDO);
+      }
       if (m_mode != GameMode::Online) {
         button("Match setup", -126, [this] { Show(Page::Setup); }, Theme::Blue,
                ICON_FA_COG, 330.f, 46.f);
@@ -380,13 +738,15 @@ void VersusState::OnResize(int width, int height) {
 }
 
 void VersusState::TextInput(const char *text) {
-  if (m_page != Page::Address) {
-    return;
+  if (m_page == Page::Address) {
+    for (; *text && m_address.size() < 21; ++text)
+      if ((*text >= '0' && *text <= '9') || *text == '.' || *text == ':') {
+        m_address += *text;
+      }
+  } else if (m_page == Page::RoomCode) {
+    m_roomCodeInput = Online::MultiplayerService::NormalizeRoomCode(
+        m_roomCodeInput + std::string(text));
   }
-  for (; *text && m_address.size() < 21; ++text)
-    if ((*text >= '0' && *text <= '9') || *text == '.' || *text == ':') {
-      m_address += *text;
-    }
 }
 
 void VersusState::FocusLost() {
@@ -442,20 +802,21 @@ void VersusState::HandleInput(Application *app) {
         CycleRules();
         return;
       }
-      if (m_selected == 1) {
+      if (m_selected == 4) {
         CyclePort(dir);
         return;
       }
     }
   }
-  if (m_page == Page::Address) {
-    if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) && !m_address.empty()) {
-      m_address.pop_back();
+  if (m_page == Page::Address || m_page == Page::RoomCode) {
+    std::string &buf = (m_page == Page::Address) ? m_address : m_roomCodeInput;
+    if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) && !buf.empty()) {
+      buf.pop_back();
     }
     if (input->IsKeyJustPressed(SDL_SCANCODE_V) &&
         (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
       if (auto *clipboard = SDL_GetClipboardText()) {
-        m_address.clear();
+        buf.clear();
         TextInput(clipboard);
         SDL_free(clipboard);
       }
@@ -463,6 +824,9 @@ void VersusState::HandleInput(Application *app) {
   }
   if (m_page == Page::Playing || m_page == Page::Paused ||
       m_page == Page::Finished) {
+    if (m_link && m_link->IsRelay() && m_link->IsSpectator()) {
+      return;
+    }
     const bool shared = m_mode == GameMode::Local;
     const int players = shared ? 2 : 1;
     for (int i = 0; i < players; i++) {
@@ -711,6 +1075,23 @@ void VersusState::Tick(RaceFrame a, RaceFrame b) {
     } else if (winner == 2) {
       ++m_seriesDraws;
     }
+    if (m_link && m_link->IsRelay() && !m_link->IsSpectator() &&
+        !m_resultClaimSent) {
+      m_resultClaimSent = true;
+      Online::Mp::ResultClaimMsg claim;
+      claim.winnerSeat = static_cast<uint8_t>(std::clamp(winner, 0, 2));
+      claim.tick = m_relayTick;
+      claim.score0 = static_cast<uint32_t>(std::max(0, m_race->Board(0).GetScore()));
+      claim.score1 = static_cast<uint32_t>(std::max(0, m_race->Board(1).GetScore()));
+      claim.lines0 = static_cast<uint16_t>(std::max(0, m_race->Board(0).GetLinesCleared()));
+      claim.lines1 = static_cast<uint16_t>(std::max(0, m_race->Board(1).GetLinesCleared()));
+      claim.attacks0 = static_cast<uint16_t>(std::max(0, m_race->AttacksSent(0)));
+      claim.attacks1 = static_cast<uint16_t>(std::max(0, m_race->AttacksSent(1)));
+      claim.durationMs = static_cast<uint32_t>(std::max(0.0, m_matchTimeSec * 1000.0));
+      claim.finalHash = Online::Mp::HashRaceState(*m_race, m_relayTick);
+      m_link->SendResultClaim(claim);
+      m_matchResultNote = "Validating match result...";
+    }
     Show(Page::Finished);
     audio->StopMusic();
     if (winner == 2) {
@@ -851,8 +1232,50 @@ void VersusState::Update(Application *app, float dt) {
     }
   }
 
+  if (m_matchmaking && !m_matchmakeTicketId.empty() && m_app && m_app->Online()) {
+    m_matchmakeElapsed += dt;
+    m_matchmakePollTimer -= dt;
+    if (m_matchmakePollTimer <= 0.f) {
+      m_matchmakePollTimer = 1.0f;
+      const auto alive = m_alive;
+      m_app->Online()->Multiplayer().PollMatchmaking(
+          m_matchmakeTicketId,
+          [this, alive](bool ok, std::optional<Online::MatchmakeResponse> res,
+                        Online::OnlineNotice notice) {
+            if (!alive || !*alive || !m_matchmaking) return;
+            if (!ok || !res) {
+              m_matchmaking = false;
+              m_matchmakeTicketId.clear();
+              m_message = notice.message.empty() ? "Matchmaking expired"
+                                                 : notice.message;
+              Show(Page::Error);
+              return;
+            }
+            if (res->matched) {
+              m_matchmaking = false;
+              m_matchmakeTicketId.clear();
+              Online::RoomJoinResponse jr;
+              jr.roomCode = res->roomCode;
+              jr.seat = res->seat;
+              jr.isSpectator = false;
+              jr.rules = res->rules;
+              jr.wsTicket = res->wsTicket;
+              jr.wsUrl = res->wsUrl;
+              jr.expiresAtMs = res->expiresAtMs;
+              EnterRelayRoom(jr);
+            } else {
+              m_matchmakePollTimer =
+                  static_cast<float>(res->pollAfterMs) / 1000.f;
+            }
+          });
+    }
+  }
+
   if (m_link) {
     m_link->Poll();
+    if (m_link->IsRelay()) {
+      ProcessRelayControl();
+    }
     if (!m_link->Error().empty()) {
       m_message = m_link->Error();
       Show(Page::Error);
@@ -861,6 +1284,27 @@ void VersusState::Update(Application *app, float dt) {
     if (!m_link->Connected()) {
       if (m_page == Page::Waiting && m_local == 0) {
         m_link->AdvertiseLan(m_port, m_rules);
+      }
+      return;
+    }
+    if (m_link->IsRelay() && !m_race) {
+      return;
+    }
+    if (m_link->IsRelay() && m_link->IsSpectator()) {
+      Online::Mp::PeerInputMsg pi;
+      while (m_link->ReceiveRelayInput(pi)) {
+        if (pi.seat == 0) {
+          m_specInputs0.push_back(pi);
+        } else if (pi.seat == 1) {
+          m_specInputs1.push_back(pi);
+        }
+      }
+      while (!m_specInputs0.empty() && !m_specInputs1.empty()) {
+        auto f0 = m_specInputs0.front();
+        auto f1 = m_specInputs1.front();
+        m_specInputs0.pop_front();
+        m_specInputs1.pop_front();
+        Tick(f0.frame, f1.frame);
       }
       return;
     }
@@ -882,6 +1326,34 @@ void VersusState::Update(Application *app, float dt) {
         break;
       }
       m_sent.push_back(m_pending[m_local]);
+      if (m_link->IsRelay() && m_race && !m_race->Finished()) {
+        ++m_relayTick;
+        if (m_relayTick % 60 == 0) {
+          m_link->SendStateHash(m_relayTick,
+                                Online::Mp::HashRaceState(*m_race, m_relayTick));
+        }
+        if (m_relayTick % 30 == 0) {
+          const auto &own = m_race->Board(m_local);
+          Online::Mp::SnapshotMsg snap;
+          snap.seat = static_cast<uint8_t>(m_local);
+          snap.flags = static_cast<uint8_t>(
+              (own.B2BActive() ? 1u : 0u) |
+              (m_race->Finished() ? 2u : 0u) |
+              (own.IsGameOver() ? 4u : 0u));
+          snap.tick = m_relayTick;
+          snap.score = static_cast<uint32_t>(std::max(0, own.GetScore()));
+          snap.lines = static_cast<uint16_t>(std::max(0, own.GetLinesCleared()));
+          snap.level = static_cast<uint8_t>(std::clamp(own.GetLevel(), 1, 255));
+          snap.pendingGarbage =
+              static_cast<uint8_t>(std::clamp(m_race->PendingGarbage(m_local), 0, 255));
+          snap.attacksSent =
+              static_cast<uint16_t>(std::max(0, m_race->AttacksSent(m_local)));
+          snap.pieces = static_cast<uint16_t>(std::max(0, own.Pieces()));
+          snap.combo = static_cast<uint8_t>(std::clamp(own.GetComboCount(), 0, 255));
+          snap.hash = Online::Mp::HashRaceState(*m_race, m_relayTick);
+          m_link->SendSnapshot(snap);
+        }
+      }
     } else if (m_mode == GameMode::Bot) {
       RaceFrame botFrame{};
       if (m_race && !m_race->Paused() && !m_race->Countdown() &&
@@ -994,11 +1466,27 @@ void VersusState::RenderRace(const Theme::Canvas &ui, glm::vec2 screen) {
   std::string header =
     std::string(m_rules == VersusRules::Battle ? "BATTLE" : "40L RACE") +
     "   " + FormatTime(static_cast<int>(m_matchTimeSec * 1000));
+  if (m_link && m_link->IsRelay() && !m_roomCode.empty()) {
+    header += (m_link->IsSpectator() ? "   [SPEC] " : "   ROOM ") + m_roomCode;
+    if (m_link->RttMs() >= 0) {
+      header += "  " + std::to_string(m_link->RttMs()) + "ms";
+    }
+    if (m_spectatorCount > 0) {
+      header += "  (" + std::to_string(m_spectatorCount) + " watching)";
+    }
+  }
   if (m_seriesWins[0] + m_seriesWins[1] + m_seriesDraws > 0) {
     header += "   /   " + std::to_string(m_seriesWins[0]) + " - " +
               std::to_string(m_seriesWins[1]);
   }
-  ui.Label(header, at(0, 418), 14 * s, Paper, "Title", 660 * s);
+  ui.Label(header, at(0, 418), 14 * s, Paper, "Title", 740 * s);
+  if (m_peerDisconnectedInGame) {
+    ui.Label("Opponent disconnected — waiting up to 30s to reconnect...",
+             at(0, 398), 11 * s, Cherry, "Default", 640 * s);
+  } else if (m_desyncDetected) {
+    ui.Label("Warning: state hash mismatch detected", at(0, 398), 11 * s,
+             Cherry, "Default", 640 * s);
+  }
 
   for (int i = 0; i < 2; i++) {
     const auto &game = m_race->Board(i);
@@ -1273,9 +1761,11 @@ void VersusState::Render(Application *app, Renderer *renderer) {
   }
   app->RenderWinterForeground(ui);
   if (m_page != Page::Playing) {
-    const float dialogH = (m_page == Page::Lobby)      ? 540.f
-                          : (m_page == Page::Finished) ? 524.f
-                          : (m_page == Page::Setup)    ? 456.f
+    const float dialogH = (m_page == Page::Lobby)          ? 560.f
+                          : (m_page == Page::RelayWaiting) ? 480.f
+                          : (m_page == Page::RoomCode)     ? 440.f
+                          : (m_page == Page::Finished)     ? 540.f
+                          : (m_page == Page::Setup)        ? 456.f
                           : 430.f;
     const float inv = 1.f - m_overlayAnim;
     const float ease = ReducedMotion ? 1.f : (1.f - inv * inv * inv);
@@ -1299,10 +1789,56 @@ void VersusState::Render(Application *app, Renderer *renderer) {
         break;
       case Page::Lobby:
         title = "Online versus";
-        hint = m_lanRooms.empty()
-               ? "Scanning LAN on UDP " + std::to_string(RaceLink::DiscoveryPort) +
-               "   /   Direct IPv4"
-               : "LAN match found! Click below to join";
+        if (!m_relayStatus.empty()) {
+          hint = m_relayStatus;
+        } else if (!app->Online() || !app->Online()->IsAuthenticated()) {
+          hint = "Sign in (Settings > Account) for rooms, or use TCP / LAN";
+        } else {
+          hint = m_lanRooms.empty()
+                     ? "Cloud relay ready   /   LAN UDP " +
+                           std::to_string(RaceLink::DiscoveryPort)
+                     : "Cloud relay ready   /   LAN match found!";
+        }
+        modal.Rect(at(-14), glm::vec2(380, 1.5f) * s, Edge);
+        modal.Label("DIRECT TCP / LAN", at(-24), 10 * s, Muted, "Title", 220 * s);
+        break;
+      case Page::RoomCode:
+        title = "Join room";
+        hint = m_relayStatus.empty() ? "Enter 6-character room code"
+                                     : m_relayStatus;
+        modal.Panel(at(52), glm::vec2(340, 56) * s, s, Raised, Blue);
+        modal.Label(m_roomCodeInput.empty() ? "ABC234" : m_roomCodeInput,
+                    at(52), 26 * s, m_roomCodeInput.empty() ? Muted : Paper,
+                    "Title");
+        break;
+      case Page::RelayWaiting:
+        if (m_matchmaking) {
+          title = "Quick match";
+          hint = "Searching " + std::string(RulesName(m_rules)) + " queue...  " +
+                 std::to_string(static_cast<int>(m_matchmakeElapsed)) + "s";
+          modal.Label("Waiting for another online player", at(22), 14 * s,
+                      Paper, "Default", 440 * s);
+        } else {
+          title = m_link && m_link->IsSpectator() ? "Spectating" : "Online room";
+          hint = m_relayStatus.empty() ? "Share the room code with your friend"
+                                       : m_relayStatus;
+          modal.Panel(at(96), glm::vec2(300, 58) * s, s, Raised, Pink);
+          modal.Label(m_roomCode.empty() ? "......" : m_roomCode, at(96),
+                      28 * s, Paper, "Title");
+          std::string seatLine;
+          if (m_link && m_link->IsSpectator()) {
+            seatLine = "Spectators: " + std::to_string(m_spectatorCount) +
+                       "   /   Waiting for match start";
+          } else {
+            seatLine = std::string("You: ") + (m_relayReady ? "READY" : "Not ready") +
+                       "   /   " +
+                       (m_peerConnected
+                            ? ((m_opponentHandle.empty() ? "Peer" : m_opponentHandle) +
+                               ": " + (m_peerReady ? "READY" : "Not ready"))
+                            : "Waiting for opponent...");
+          }
+          modal.Label(seatLine, at(48), 12 * s, Muted, "Default", 460 * s);
+        }
         break;
       case Page::Address:
         title = "Join match";
@@ -1349,6 +1885,9 @@ void VersusState::Render(Application *app, Renderer *renderer) {
         if (m_mode == GameMode::Online && m_rematchReady[1 - m_local] &&
             !m_rematchReady[m_local]) {
           hint = "Opponent wants a rematch!";
+        }
+        if (m_link && m_link->IsRelay() && !m_matchResultNote.empty()) {
+          hint += "   /   " + m_matchResultNote;
         }
 
         // Summary stat box for both boards

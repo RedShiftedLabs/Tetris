@@ -11,7 +11,7 @@ This document tracks implementation and verification status across Phases 1–5 
 | **Phase 1** | Backend foundation, async networking, auth, OS credential storage & Account UI | **Complete (Stage 1 Verified)** | 15/15 Vitest Miniflare specs pass; 16/16 CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` E2E `[6/6]` + 3x concurrency repeat pass; Gate 2 cold-start audit PASS |
 | **Phase 2** | Versioned binary cloud `.tsav` sync, conflict resolution & winter world persistence | **Complete (Stage 1 Verified)** | `test/sync.spec.ts` + `test/auth.spec.ts` Vitest Miniflare specs pass; `online_sync` + regression CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` E2E pass; Gate 2 cold-start audit + repair verified |
 | **Phase 3** | Verified global leaderboards, Daily Challenges, downloadable replays & ghost races | **Complete (Stage 1 Verified)** | `tsc --noEmit` (0 errors); 54/54 Vitest Miniflare specs pass (incl. `leaderboards.spec.ts` 10/10 & `replayVerifier.spec.ts` 18/18); 18/18 CTest targets pass; `online_leaderboards` 3x repeat pass; live `wrangler dev` E2E pass |
-| **Phase 4** | Online room-code multiplayer, matchmaking, WSS Durable Objects & spectator mode | **Pending** | — |
+| **Phase 4** | Online room-code multiplayer, matchmaking, WSS Durable Objects & spectator mode | **Complete (Stage 1 Verified)** | `tsc --noEmit` (0 errors); 58/58 Vitest specs pass (`multiplayer.spec.ts` 4/4 via SQLite DOs); 19/19 CTest targets pass (0 warnings under `tetris_strict_warnings`); `online_multiplayer` 3x repeat pass; live 3-client C++ WSS `wrangler dev` E2E pass |
 | **Phase 5** | Friends, social features, security hardening, profiling & production readiness | **Pending** | — |
 
 ---
@@ -108,6 +108,38 @@ This document tracks implementation and verification status across Phases 1–5 
   - `GameplayState` stores Daily local high scores under `dailyDate` (`YYYYMMDD`), generalizes ghost racing across `Marathon`, `Sprint`, `Ultra`, and `Daily` (with Sprint local PB ghost fallback), and auto-submits eligible completed ranked replays on `FinishRun` with non-blocking GameOver status (`"Submitting replay..."`, `"Verified..."`, `"Submission failed — saved locally"`, `"Local only"` / `"Unranked"`).
   - `UI` (`Render`, `Stats`, `GhostBoard`) renders customizable `ghostLabel`, ghost score/line progress, and live pace deltas (`+XL vs GHOST` for Sprint; `+X / -X pts vs GHOST` for Marathon, Ultra, and Daily) across all themes without blocking frames.
 - **Verification**: `cmake --build build --parallel` (exit 0), `18/18` CTest targets (incl. `startup` and `bundle_startup`), and `./build/bin/Tetris --benchmark` exited `0` (`Gameplay_BloomFull avg=8.427ms / 118.7 fps`, `WinterBlizzard_5Snowmen_Plow avg=9.055ms / 110.4 fps`, `PeakRSS=143.97 MiB`).
+
+---
+
+## Phase 4 Milestones (`M4.1` – `M4.3`)
+
+### M4.1 — SQLite Durable Objects (`RoomDO`, `MatchmakerDO`), Binary Protocol & D1 Schema (`Complete`)
+- **Files**: `backend/migrations/0004_multiplayer.sql`, `backend/src/mp/{protocol,tickets,RoomDO,MatchmakerDO,routes}.ts`, `backend/src/index.ts`, `backend/vitest.config.ts`, `backend/vitest.mp.config.ts`, `backend/package.json`, `backend/test/multiplayer.spec.ts`.
+- **Capabilities**:
+  - D1 tables `matches` and `match_participants` (`ON DELETE CASCADE` on `users(id)`).
+  - Shared compact big-endian binary protocol (`InputFrame` 16 B, `PeerInput` 17 B, `StateHash` 14 B, bounded `Snapshot` 32 B + <= 200 B RLE, `ResultClaim` 38 B, `Ping`/`Pong` 10 B).
+  - HMAC-signed single-use 60s WS tickets scoped to `{roomCode, userId, role, seat}` (zero long-lived JWTs in WS query URLs).
+  - SQLite-backed `RoomDO` with WebSocket hibernation (`acceptWebSocket`), 6-char Crockford Base32 room codes, max 2 players / 4 read-only spectators, 30 min max room lifetime & 5 min idle alarm cleanup, 30s reconnect grace + bounded input ring buffer (240 frames/seat) catchup, per-socket token-bucket rate limits (120 bin/s, 20 text/s) & size caps (512 B binary, 4 KB text), `StateHash` desync detection, D1-validated match results & forfeit handling, and mutual rematch with fresh seed.
+  - SQLite-backed `MatchmakerDO` FIFO queue segmented by `rules` (`battle` | `race`), caller-only status/cancel isolation (`403`), and 60s alarm expiry.
+  - Authenticated `/mp/*` routes (`POST /mp/rooms`, `GET /mp/rooms/:code`, `POST /mp/rooms/:code/join`, `GET /mp/rooms/:code/ws`, `POST /mp/matchmake/join`, `GET /mp/matchmake/status/:id`, `DELETE /mp/matchmake/:id`, `GET /mp/matches/history`) wired with `503 quota_shed` circuit breaker coverage.
+- **Verification**: `npm --prefix backend run typecheck` (`0` errors) and `npm --prefix backend test` (**58/58** passed: 54/54 under `vitest.config.ts` with `isolatedStorage: true` + 4/4 `multiplayer.spec.ts` under `vitest.mp.config.ts`).
+
+### M4.2 — C++ WSS Client, Binary Protocol, MultiplayerService & `RaceLink` Relay (`Complete`)
+- **Files**: `src/online/{MpProtocol.h,WsClient.h,WsClient.cpp,MultiplayerService.h,MultiplayerService.cpp,OnlineClient.h,OnlineClient.cpp}`, `src/Core/{RaceLink.h,RaceLink.cpp}`, `CMakeLists.txt`, `tests/OnlineMultiplayer.cpp`.
+- **Capabilities**:
+  - Byte-for-byte matching `Online::Mp` binary encode/decode + deterministic `HashRaceState` (FNV-1a over boards & garbage).
+  - Non-blocking `WsClient` backed by `libcurl` (`CURLOPT_CONNECT_ONLY=2L`, `curl_ws_send`/`curl_ws_recv`) on a dedicated `std::jthread`, strict TLS verification (`wss://` only unless loopback dev flag enabled), bounded TX/RX queues, fragment reassembly, and graceful close/shutdown.
+  - `MultiplayerService` integrated into `OnlineClient::Multiplayer()` with single-flight 401 refresh retry (`AuthService::RefreshNow`).
+  - `RaceLink` extended with relay mode (`ConnectRelay`, `SendRelayInput`, `ReceiveRelayInput`, `SendRelayControl`, `ReceiveRelayControl`, `SendStateHash`, `SendSnapshot`, `SendResultClaim`, `SendPing`, `RttMs`, `Seat`, `IsSpectator`, `RoomCode`) while preserving direct TCP & LAN discovery unchanged.
+- **Verification**: `cmake --build build --parallel` (0 warnings under `tetris_strict_warnings`), `ctest --test-dir build --output-on-failure` (**19/19** passed in 27.67s incl. `versus_loopback` and `online_multiplayer`), `online_multiplayer --repeat until-fail:3` (**3/3** passed in 0.37s), live 3-client C++ WSS `wrangler dev` E2E (`LIVE_RELAY_MULTI_CLIENT_OK` with local `0004_multiplayer.sql` applied), and `otool -L build/score_tests` confirms zero `SDL3`/`libcurl` linkage.
+
+### M4.3 — Native Online Lobby, Room-Code Entry, Matchmaking & Spectator UI (`Complete`)
+- **Files**: `src/States/{VersusState.h,VersusState.cpp}`, `docs/ONLINE_PROGRESS.md`.
+- **Capabilities**:
+  - `VersusState::Page::Lobby` preserves Direct TCP (`Port`, `Host TCP`, `Join IP`) & LAN discovery alongside `Quick Match`, `Create Room`, and `Join by Room Code` (`Page::RoomCode` with clipboard paste + `Player`/`Spectator` toggle).
+  - `Page::RelayWaiting` shows room code + `Copy Room Code`, matchmaking elapsed timer/cancel, host rules toggle, ready state sync, and spectator count.
+  - In-game relay HUD shows `ROOM XXXXXX · XX ms` / `[SPEC]`, peer disconnect (30s grace) / desync alerts, periodic `StateHash` (60 ticks) & bounded metadata `Snapshot` (30 ticks), spectator dual-stream playback, server-validated `ResultClaim` / `match_end` note on finish, and mutual WSS `Rematch`.
+- **Verification**: Full build (0 warnings), `19/19` CTest targets (incl. `startup` and `bundle_startup`), and `./build/bin/Tetris --benchmark` exited `0` (`Gameplay_BloomFull avg=4.683ms / 213.5 fps`, `WinterBlizzard_5Snowmen_Plow avg=13.088ms / 76.4 fps`, `PeakRSS=156.22 MiB`).
 
 ---
 
