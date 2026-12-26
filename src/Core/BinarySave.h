@@ -78,6 +78,12 @@ private:
                              std::span<const uint8_t> payload,
                              bool rotateBackup = false);
 
+[[nodiscard]] bool WriteRawPacket(const std::filesystem::path &path,
+                                  SaveKind expectedKind,
+                                  std::span<const uint8_t> packetBytes,
+                                  uint32_t maxPayloadBytes,
+                                  bool rotateBackup = false);
+
 [[nodiscard]] std::optional<SavePacket>
 ReadFile(const std::filesystem::path &path, SaveKind expectedKind,
          uint32_t maxPayloadBytes, bool fallbackBackup = false);

@@ -104,6 +104,9 @@ public:
   [[nodiscard]] Online::OnlineClient *Online() const noexcept {
     return m_onlineClient.get();
   }
+  [[nodiscard]] uint64_t SyncApplyEpoch() const noexcept {
+    return m_syncApplyEpoch;
+  }
   Profile profile;
   RunStore runs;
   void ApplySettings();
@@ -160,6 +163,8 @@ private:
 
   std::unique_ptr<InputManager> m_inputManager;
   std::unique_ptr<Online::OnlineClient> m_onlineClient;
+  uint64_t m_syncApplyEpoch = 0;
+  bool m_suppressSyncNotify = false;
 
   bool m_focused = true;
   bool m_isExitPromptActive = false;

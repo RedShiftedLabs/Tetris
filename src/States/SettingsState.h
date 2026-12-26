@@ -62,6 +62,7 @@ private:
   bool m_accountBusy = false;
   bool m_useDeviceFlow = false;
   bool m_accountNeedsRebuild = false;
+  bool m_settingsDirty = false;
   std::string m_accountFeedback;
 
   Online::OnlineStatus m_observedOnlineStatus = Online::OnlineStatus::Offline;
@@ -72,6 +73,12 @@ private:
   std::string m_observedUserId;
   bool m_observedIsGuest = true;
   std::string m_observedErrorMsg;
+  Online::SyncPhase m_observedSyncPhase = Online::SyncPhase::Idle;
+  bool m_observedSyncing = false;
+  int64_t m_observedLastSyncMs = 0;
+  size_t m_observedPendingOutbox = 0;
+  size_t m_observedPendingUploads = 0;
+  size_t m_observedConflictCount = 0;
 
   // Computed layout metrics (in UI Y-up framebuffer pixels)
   bool m_wide = true;

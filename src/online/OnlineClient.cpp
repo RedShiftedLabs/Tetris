@@ -9,13 +9,21 @@ OnlineClient::OnlineClient(
     OnlineConfig config,
     std::unique_ptr<Platform::ICredentialStore> credentialStore,
     AuthService::Options authOptions)
+    : OnlineClient(std::move(config), std::move(credentialStore), authOptions,
+                   SyncEngine::Options{}) {}
+
+OnlineClient::OnlineClient(
+    OnlineConfig config,
+    std::unique_ptr<Platform::ICredentialStore> credentialStore,
+    AuthService::Options authOptions, SyncEngine::Options syncOptions)
     : m_config(std::move(config)),
       m_credentialStore(std::move(credentialStore)) {
+  const std::filesystem::path resolvedSaveDir =
+      m_config.saveDir.empty() ? Paths::SaveDir() : m_config.saveDir;
   if (!m_credentialStore) {
-    const auto saveDir = Paths::SaveDir();
     std::optional<std::filesystem::path> fallbackDir;
-    if (!saveDir.empty()) {
-      fallbackDir = saveDir;
+    if (!resolvedSaveDir.empty()) {
+      fallbackDir = resolvedSaveDir;
     }
     m_credentialStore = Platform::CreatePlatformCredentialStore(fallbackDir);
   }
@@ -44,6 +52,34 @@ OnlineClient::OnlineClient(
         }
       });
 
+  m_syncEngine = std::make_unique<SyncEngine>(
+      *m_httpClient, *m_authService, m_config, resolvedSaveDir, syncOptions);
+  m_syncEngine->SetStatusObserver([this](const SyncStatusSummary &syncStatus) {
+    if (syncStatus.phase == SyncPhase::Syncing) {
+      m_status = OnlineStatus::Syncing;
+    } else if (syncStatus.phase == SyncPhase::QuotaShed) {
+      m_status = OnlineStatus::QuotaShed;
+      if (syncStatus.lastNotice) {
+        m_quotaRetryAfterSec = syncStatus.lastNotice->retryAfterSec;
+        m_lastError = syncStatus.lastNotice;
+      }
+    } else if (syncStatus.phase == SyncPhase::Error) {
+      if (syncStatus.lastNotice) {
+        m_lastError = syncStatus.lastNotice;
+      }
+      if (m_status == OnlineStatus::Syncing) {
+        m_status = OnlineStatus::Error;
+      }
+    } else if (syncStatus.phase == SyncPhase::Synced ||
+               syncStatus.phase == SyncPhase::Conflict ||
+               syncStatus.phase == SyncPhase::Idle) {
+      if (m_status == OnlineStatus::Syncing || m_status == OnlineStatus::Error) {
+        m_status = IsAuthenticated() ? OnlineStatus::Authenticated
+                                     : OnlineStatus::Offline;
+      }
+    }
+  });
+
   (void)m_authService->LoadSavedSession();
 }
 
@@ -59,6 +95,9 @@ void OnlineClient::DrainCallbacks() {
   if (m_authService) {
     m_authService->Tick();
   }
+  if (m_syncEngine) {
+    m_syncEngine->Tick();
+  }
 }
 
 void OnlineClient::Shutdown() {
@@ -66,6 +105,9 @@ void OnlineClient::Shutdown() {
     return;
   }
   m_shutDown = true;
+  if (m_syncEngine) {
+    m_syncEngine->Shutdown();
+  }
   if (m_authService) {
     m_authService->Shutdown();
   }
@@ -131,10 +173,50 @@ const AuthService &OnlineClient::Auth() const noexcept {
   return *m_authService;
 }
 
+SyncEngine &OnlineClient::Sync() noexcept { return *m_syncEngine; }
+
+const SyncEngine &OnlineClient::Sync() const noexcept {
+  return *m_syncEngine;
+}
+
 HttpClient &OnlineClient::Http() noexcept { return *m_httpClient; }
 
 Platform::ICredentialStore &OnlineClient::Credentials() noexcept {
   return *m_credentialStore;
+}
+
+SyncStatusSummary OnlineClient::SyncStatus() const {
+  return m_syncEngine ? m_syncEngine->Status() : SyncStatusSummary{};
+}
+
+int64_t OnlineClient::LastSyncUnixMs() const noexcept {
+  return m_syncEngine ? m_syncEngine->LastSyncUnixMs() : 0;
+}
+
+std::vector<SyncConflict> OnlineClient::PendingConflicts() const {
+  return m_syncEngine ? m_syncEngine->PendingConflicts()
+                      : std::vector<SyncConflict>{};
+}
+
+void OnlineClient::ResolveConflict(std::string_view slotKey,
+                                   ConflictResolution resolution,
+                                   SyncEngine::SyncCompleteFn onComplete) {
+  if (m_syncEngine) {
+    m_syncEngine->ResolveConflict(slotKey, resolution, std::move(onComplete));
+  }
+}
+
+void OnlineClient::QueueStatsEvent(const Statistics &delta,
+                                   bool immediateFlush) {
+  if (m_syncEngine) {
+    m_syncEngine->QueueStatsEvent(delta, immediateFlush);
+  }
+}
+
+void OnlineClient::RequestSyncNow(SyncEngine::SyncCompleteFn onComplete) {
+  if (m_syncEngine) {
+    m_syncEngine->RequestSyncNow(std::move(onComplete));
+  }
 }
 
 } // namespace Online

@@ -6,6 +6,7 @@
 #include "Icons.h"
 #include "Keys.h"
 #include "MainMenuState.h"
+#include "OnlineClient.h"
 #include "Paths.h"
 #include "Random.h"
 #include "RenderUtils.h"
@@ -115,9 +116,15 @@ void GameplayState::CommitTagEdit() {
   const std::string clean = HighScoreManager::SanitizeTag(m_tagDraft);
   m_app->profile.settings.playerName = clean;
   m_app->profile.Save();
+  if (auto *online = m_app->Online()) {
+    online->Sync().NotifySettingsSaved(m_app->profile.settings, false);
+  }
   if (m_isNewHighScore && m_highScorePosition > 0) {
     Scores()->RenameEntry(m_highScorePosition, clean);
     Scores()->Save();
+    if (auto *online = m_app->Online()) {
+      online->Sync().NotifyRecordsChanged(false, false);
+    }
   }
   if (!m_lastReplay.Empty()) {
     m_lastReplay.playerName = clean;
@@ -125,9 +132,20 @@ void GameplayState::CommitTagEdit() {
     if (!savesDir.empty()) {
       (void)m_lastReplay.Save(ReplayData::LastPath(savesDir));
       if (m_personalBest) {
-        (void)m_lastReplay.Save(ReplayData::BestPath(
-            savesDir, m_mode, m_tetrisGame->GoalLines()));
+        const auto bestPath =
+            ReplayData::BestPath(savesDir, m_mode, m_tetrisGame->GoalLines());
+        if (m_lastReplay.Save(bestPath)) {
+          if (auto *online = m_app->Online()) {
+            online->Sync().NotifyBestReplayChanged(bestPath.stem().string(),
+                                                   false);
+          }
+        }
       }
+    }
+  }
+  if (auto *online = m_app->Online()) {
+    if (online->IsConfigured() && online->IsAuthenticated()) {
+      online->RequestSyncNow();
     }
   }
   StopTagEdit();
@@ -542,8 +560,11 @@ void GameplayState::Checkpoint() {
   }
   m_saved = m_app->runs.Save(*m_tetrisGame);
   m_sinceSave = 0;
-  if (!m_saved)
+  if (!m_saved) {
     SDL_Log("Could not save %s run", ModeName(m_mode));
+  } else if (m_app && m_app->Online()) {
+    m_app->Online()->Sync().NotifyCheckpointChanged(m_mode, false);
+  }
 }
 
 void GameplayState::ResetGame() {
@@ -1054,6 +1075,27 @@ void GameplayState::FinishRun(Application *app) {
   app->CheckLiveAchievements(game, finCtx);
   app->PopulateSeasonalAchievementCtx(finCtx);
   app->profile.Finish(game, false, &finCtx);
+
+  Statistics runDelta{};
+  runDelta.runs = 1;
+  runDelta.lines = game.GetLinesCleared();
+  runDelta.pieces = game.Pieces();
+  runDelta.quads = game.Quads();
+  runDelta.doubles = game.Doubles();
+  runDelta.triples = game.Triples();
+  runDelta.spins = game.Spins();
+  runDelta.tSpinDoubles = game.TSpinDoubles();
+  runDelta.perfects = game.PerfectClears();
+  runDelta.combo = game.BestCombo();
+  runDelta.sprints =
+      (game.Mode() == GameMode::Sprint && game.Completed()) ? 1 : 0;
+  runDelta.holds = game.Holds();
+  runDelta.drops = game.HardDrops();
+  runDelta.flips180 = game.Flips180();
+  runDelta.garbageCanceled = finCtx.versusGarbageCanceled;
+  runDelta.timeMs = game.ElapsedMs();
+  runDelta.unlockedBits = app->profile.stats.unlockedBits;
+
   const auto after = app->profile.stats.Unlocked();
   for (size_t i = 0; i < after.size(); i++)
     if (after[i] && !m_startAchievements[i])
@@ -1071,9 +1113,26 @@ void GameplayState::FinishRun(Application *app) {
     CheckAndHandleHighScore(m_mode == GameMode::Sprint ? game.ElapsedMs()
                                                        : game.GetScore());
 
+  std::string bestReplaySlotKey;
   if (m_personalBest && m_recordReplay && !savesDir.empty()) {
-    (void)m_lastReplay.Save(
-        ReplayData::BestPath(savesDir, m_mode, game.GoalLines()));
+    const auto bestPath =
+        ReplayData::BestPath(savesDir, m_mode, game.GoalLines());
+    if (m_lastReplay.Save(bestPath)) {
+      bestReplaySlotKey = bestPath.stem().string();
+    }
+  }
+
+  if (auto *online = app->Online()) {
+    online->Sync().QueueStatsEvent(runDelta, false);
+    if (m_isNewHighScore) {
+      online->Sync().NotifyRecordsChanged(false, false);
+    }
+    if (!bestReplaySlotKey.empty()) {
+      online->Sync().NotifyBestReplayChanged(bestReplaySlotKey, false);
+    }
+    if (online->IsConfigured() && online->IsAuthenticated()) {
+      online->RequestSyncNow();
+    }
   }
 
   if (m_personalBest) {

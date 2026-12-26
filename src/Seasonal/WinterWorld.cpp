@@ -23,13 +23,19 @@ void WinterWorld::EnsureLoaded(const std::filesystem::path &saveDir,
   }
   m_saveDir = saveDir;
   m_saveData = WinterSaveData{};
+  m_syncState = WinterSyncState{};
+  m_pendingDeletedSnowmen.clear();
+  m_pendingDeletedAccessories.clear();
+  m_snowmen.ClearPendingTombstones();
   (void)intensity;
   const int seasonYr = SeasonalClock::WinterSeasonYear(date);
-  if (WinterSave::Load(saveDir, m_saveData)) {
-    WinterSave::SyncSeasonArchive(m_saveData, seasonYr);
+  if (WinterSave::LoadWithSync(saveDir, m_saveData, m_syncState)) {
+    WinterSave::SyncSeasonArchive(m_saveData, m_syncState, seasonYr, NowUnixMs());
     m_snowmen.SetSnowmen(m_saveData.snowmen);
   } else {
+    (void)WinterSave::LoadSyncState(saveDir, m_syncState);
     m_saveData.seasonYear = seasonYr;
+    m_syncState.seasonYear = seasonYr;
     m_dirty = true;
   }
   m_saveData.lastSimUnixMs = NowUnixMs();
@@ -49,6 +55,12 @@ void WinterWorld::SyncSaveFromRuntime() {
   m_saveData.lastSimUnixMs = NowUnixMs();
   m_saveData.floorHeightPx = m_snow.FloorHeights();
   m_saveData.snowmen = m_snowmen.Snowmen();
+  auto delSm = m_snowmen.TakeDeletedSnowmanUuids();
+  m_pendingDeletedSnowmen.insert(m_pendingDeletedSnowmen.end(), delSm.begin(),
+                                 delSm.end());
+  auto delAcc = m_snowmen.TakeDeletedAccessoryUuids();
+  m_pendingDeletedAccessories.insert(m_pendingDeletedAccessories.end(),
+                                     delAcc.begin(), delAcc.end());
 }
 
 void WinterWorld::FlushSave() {
@@ -56,10 +68,29 @@ void WinterWorld::FlushSave() {
     return;
   }
   SyncSaveFromRuntime();
-  if (WinterSave::Save(m_saveDir, m_saveData)) {
+  if (WinterSave::SaveWithSync(m_saveDir, m_saveData, m_syncState,
+                               m_pendingDeletedSnowmen,
+                               m_pendingDeletedAccessories)) {
+    m_pendingDeletedSnowmen.clear();
+    m_pendingDeletedAccessories.clear();
     m_dirty = false;
     m_autosaveTimer = 0.0f;
   }
+}
+
+void WinterWorld::ApplyMergedWinter(WinterSaveData data, WinterSyncState sync,
+                                    bool persistToDisk) {
+  m_saveData = std::move(data);
+  m_syncState = std::move(sync);
+  m_pendingDeletedSnowmen.clear();
+  m_pendingDeletedAccessories.clear();
+  m_snowmen.ClearPendingTombstones();
+  m_snowmen.SetSnowmen(m_saveData.snowmen);
+  if (persistToDisk && !m_saveDir.empty()) {
+    (void)WinterSave::SaveWithSync(m_saveDir, m_saveData, m_syncState);
+  }
+  m_dirty = false;
+  m_autosaveTimer = 0.0f;
 }
 
 void WinterWorld::ReleaseResources() {
@@ -573,11 +604,15 @@ void WinterWorld::ClearAll() {
   m_snow.ClearSnow();
   m_snowballs.Clear();
   m_snowmen.ClearAll();
+  m_snowmen.ClearPendingTombstones();
+  m_pendingDeletedSnowmen.clear();
+  m_pendingDeletedAccessories.clear();
   m_plow.Reset();
   m_decor.Clear();
   m_saveData = WinterSaveData{};
   m_saveData.seasonYear = 2026;
   WinterSave::Remove(m_saveDir);
+  (void)WinterSave::LoadSyncState(m_saveDir, m_syncState);
   m_dirty = false;
 }
 

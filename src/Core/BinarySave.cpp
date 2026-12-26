@@ -143,6 +143,61 @@ std::optional<SavePacket> TryReadSingle(const std::filesystem::path &path,
   return SavePacket{kind, savedUnixMs, std::move(payload)};
 }
 
+bool WriteAtomicParts(const std::filesystem::path &path, SaveKind kind,
+                      std::span<const uint8_t> part1,
+                      std::span<const uint8_t> part2, bool rotateBackup) {
+  auto temp = path;
+  temp += ".tmp";
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      return false;
+    }
+    if (!part1.empty()) {
+      out.write(reinterpret_cast<const char *>(part1.data()),
+                static_cast<std::streamsize>(part1.size()));
+    }
+    if (!part2.empty()) {
+      out.write(reinterpret_cast<const char *>(part2.data()),
+                static_cast<std::streamsize>(part2.size()));
+    }
+    out.flush();
+    out.close();
+    if (!out) {
+      std::error_code ec;
+      std::filesystem::remove(temp, ec);
+      return false;
+    }
+  }
+
+  if (rotateBackup) {
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) &&
+        TryReadSingle(path, kind, kDefaultMaxInspectPayload).has_value()) {
+      const auto bak = BackupPath(path);
+      auto bakTmp = bak;
+      bakTmp += ".tmp";
+      if (std::filesystem::copy_file(
+              path, bakTmp, std::filesystem::copy_options::overwrite_existing,
+              ec) &&
+          !ec) {
+        std::filesystem::rename(bakTmp, bak, ec);
+      }
+      if (ec) {
+        std::filesystem::remove(bakTmp, ec);
+      }
+    }
+  }
+
+  std::error_code ec;
+  std::filesystem::rename(temp, path, ec);
+  if (ec) {
+    std::filesystem::remove(temp, ec);
+    return false;
+  }
+  return true;
+}
+
 } // namespace
 
 uint32_t Crc32(std::span<const uint8_t> bytes) {
@@ -334,53 +389,38 @@ bool WriteFile(const std::filesystem::path &path, SaveKind kind,
   PutU64(hdr.data() + 16, nowMs);
   PutU32(hdr.data() + 12, ComputeFrameCrc(hdr, payload));
 
-  auto temp = path;
-  temp += ".tmp";
-  {
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return false;
-    }
-    out.write(reinterpret_cast<const char *>(hdr.data()), kHeaderSize);
-    if (!payload.empty()) {
-      out.write(reinterpret_cast<const char *>(payload.data()),
-                static_cast<std::streamsize>(payload.size()));
-    }
-    out.flush();
-    out.close();
-    if (!out) {
-      std::error_code ec;
-      std::filesystem::remove(temp, ec);
-      return false;
-    }
-  }
+  return WriteAtomicParts(path, kind, hdr, payload, rotateBackup);
+}
 
-  if (rotateBackup) {
-    std::error_code ec;
-    if (std::filesystem::exists(path, ec) &&
-        TryReadSingle(path, kind, kDefaultMaxInspectPayload).has_value()) {
-      const auto bak = BackupPath(path);
-      auto bakTmp = bak;
-      bakTmp += ".tmp";
-      if (std::filesystem::copy_file(
-              path, bakTmp, std::filesystem::copy_options::overwrite_existing,
-              ec) &&
-          !ec) {
-        std::filesystem::rename(bakTmp, bak, ec);
-      }
-      if (ec) {
-        std::filesystem::remove(bakTmp, ec);
-      }
-    }
-  }
-
-  std::error_code ec;
-  std::filesystem::rename(temp, path, ec);
-  if (ec) {
-    std::filesystem::remove(temp, ec);
+bool WriteRawPacket(const std::filesystem::path &path, SaveKind expectedKind,
+                    std::span<const uint8_t> packetBytes,
+                    uint32_t maxPayloadBytes, bool rotateBackup) {
+  if (path.empty() || packetBytes.size() < kHeaderSize ||
+      packetBytes.size() >
+          kHeaderSize + static_cast<size_t>(maxPayloadBytes)) {
     return false;
   }
-  return true;
+  if (!std::equal(kMagic.begin(), kMagic.end(), packetBytes.begin())) {
+    return false;
+  }
+  const uint16_t rawKind = GetU16(packetBytes.data() + 4);
+  const uint16_t version = GetU16(packetBytes.data() + 6);
+  const uint32_t payloadSize = GetU32(packetBytes.data() + 8);
+  const uint32_t expectedCrc = GetU32(packetBytes.data() + 12);
+
+  if (!ValidKind(rawKind) || static_cast<SaveKind>(rawKind) != expectedKind ||
+      version != kFormatVersion || payloadSize > maxPayloadBytes ||
+      static_cast<size_t>(payloadSize) + kHeaderSize != packetBytes.size()) {
+    return false;
+  }
+
+  const auto hdr = packetBytes.subspan(0, kHeaderSize);
+  const auto payload = packetBytes.subspan(kHeaderSize);
+  if (ComputeFrameCrc(hdr, payload) != expectedCrc) {
+    return false;
+  }
+
+  return WriteAtomicParts(path, expectedKind, packetBytes, {}, rotateBackup);
 }
 
 std::optional<SavePacket> ReadFile(const std::filesystem::path &path,

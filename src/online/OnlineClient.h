@@ -4,9 +4,12 @@
 #include "CredentialStore.h"
 #include "HttpClient.h"
 #include "OnlineTypes.h"
+#include "SyncEngine.h"
 
 #include <memory>
 #include <optional>
+#include <string_view>
+#include <vector>
 
 namespace Online {
 
@@ -16,6 +19,10 @@ public:
       OnlineConfig config = LoadOnlineConfigFromEnv(),
       std::unique_ptr<Platform::ICredentialStore> credentialStore = nullptr,
       AuthService::Options authOptions = {});
+  OnlineClient(OnlineConfig config,
+               std::unique_ptr<Platform::ICredentialStore> credentialStore,
+               AuthService::Options authOptions,
+               SyncEngine::Options syncOptions);
   ~OnlineClient();
 
   OnlineClient(const OnlineClient &) = delete;
@@ -43,14 +50,27 @@ public:
 
   [[nodiscard]] AuthService &Auth() noexcept;
   [[nodiscard]] const AuthService &Auth() const noexcept;
+  [[nodiscard]] SyncEngine &Sync() noexcept;
+  [[nodiscard]] const SyncEngine &Sync() const noexcept;
   [[nodiscard]] HttpClient &Http() noexcept;
   [[nodiscard]] Platform::ICredentialStore &Credentials() noexcept;
+
+  // Sync status & conflict helpers for UI / Application.
+  [[nodiscard]] SyncStatusSummary SyncStatus() const;
+  [[nodiscard]] int64_t LastSyncUnixMs() const noexcept;
+  [[nodiscard]] std::vector<SyncConflict> PendingConflicts() const;
+  void ResolveConflict(std::string_view slotKey,
+                       ConflictResolution resolution,
+                       SyncEngine::SyncCompleteFn onComplete = {});
+  void QueueStatsEvent(const Statistics &delta, bool immediateFlush = false);
+  void RequestSyncNow(SyncEngine::SyncCompleteFn onComplete = {});
 
 private:
   OnlineConfig m_config;
   std::unique_ptr<Platform::ICredentialStore> m_credentialStore;
   std::unique_ptr<HttpClient> m_httpClient;
   std::unique_ptr<AuthService> m_authService;
+  std::unique_ptr<SyncEngine> m_syncEngine;
 
   OnlineStatus m_status = OnlineStatus::Offline;
   std::optional<OnlineNotice> m_lastError;

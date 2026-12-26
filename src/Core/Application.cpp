@@ -101,11 +101,61 @@ bool Application::Initialize() {
       SDL_Log("Audio unavailable, continuing without sound");
     }
 
-    const auto saves = Paths::HighScores().parent_path();
+    const auto saves = Paths::SaveDir();
     profile.Load(saves);
     ResetLiveAchievements();
     runs = RunStore(saves);
-    m_onlineClient = std::make_unique<Online::OnlineClient>();
+    Online::OnlineConfig onlineCfg = Online::LoadOnlineConfigFromEnv();
+    onlineCfg.saveDir = saves;
+    m_onlineClient =
+        std::make_unique<Online::OnlineClient>(std::move(onlineCfg));
+    m_onlineClient->Sync().SetSlotAppliedCallback(
+        [this](const std::string &slotKey) {
+          ++m_syncApplyEpoch;
+          if (slotKey == "profile") {
+            profile.Load(Paths::SaveDir());
+            m_suppressSyncNotify = true;
+            ApplySettings();
+            m_suppressSyncNotify = false;
+            ResetLiveAchievements();
+          } else if (slotKey == "records") {
+            for (auto &mgr : m_scores) {
+              if (mgr) {
+                mgr->Load();
+              }
+            }
+          } else if (slotKey == "winter") {
+            if (m_winterWorld && m_winterActive) {
+              const auto saveDir = Paths::SaveDir();
+              Seasonal::WinterSaveData data{};
+              Seasonal::WinterSyncState sync{};
+              if (Seasonal::WinterSave::LoadWithSync(saveDir, data, sync)) {
+                const auto prevSeasonYear = data.seasonYear;
+                const auto prevArchivedSeasonYear = data.archivedSeasonYear;
+                const auto prevSnowmenCount = data.snowmen.size();
+                const auto prevArchivedCount = data.archivedSnowmen.size();
+                Seasonal::WinterSave::SyncSeasonArchive(
+                    data, sync,
+                    Seasonal::SeasonalClock::WinterSeasonYear(m_seasonalDate));
+                const bool archiveChanged =
+                    data.seasonYear != prevSeasonYear ||
+                    data.archivedSeasonYear != prevArchivedSeasonYear ||
+                    data.snowmen.size() != prevSnowmenCount ||
+                    data.archivedSnowmen.size() != prevArchivedCount;
+                m_winterWorld->ApplyMergedWinter(std::move(data),
+                                                 std::move(sync),
+                                                 archiveChanged);
+                if (archiveChanged) {
+                  m_onlineClient->Sync().NotifyWinterChanged(false);
+                }
+              } else {
+                m_winterWorld->ReleaseResources();
+                m_winterWorld->EnsureLoaded(saveDir, m_seasonalDate,
+                                            profile.settings.snowIntensity);
+              }
+            }
+          }
+        });
     m_seasonalDate = Seasonal::SeasonalClock::ResolveLocalDate();
     m_targetDisplayHz = m_renderer ? m_renderer->DetectedDisplayHz() : 60.0f;
     m_perfGovernor.Reset(TargetFrameHz());
@@ -113,6 +163,9 @@ bool Application::Initialize() {
     m_seasonalAudio = std::make_unique<Seasonal::SeasonalAudio>();
     ApplySettings();
     m_themeInitialized = true;
+    if (m_onlineClient->IsConfigured() && m_onlineClient->IsAuthenticated()) {
+      m_onlineClient->RequestSyncNow();
+    }
 
     m_inputManager = std::make_unique<InputManager>();
 
@@ -230,6 +283,8 @@ void Application::RunFrame() {
 }
 
 void Application::RunBenchmark(double initMs) {
+  const bool prevSuppress = m_suppressSyncNotify;
+  m_suppressSyncNotify = true;
   SetVSync(false);
   profile.settings.bloom = 0;
   profile.settings.reducedMotion = false;
@@ -421,6 +476,7 @@ void Application::RunBenchmark(double initMs) {
   if (m_winterWorld) {
     m_winterWorld->ClearAll();
   }
+  m_suppressSyncNotify = prevSuppress;
 
 #ifndef _WIN32
   rusage usage{};
@@ -626,6 +682,11 @@ void Application::CheckLiveAchievements(const TetrisGame &game,
   }
   if (unlockedAnyNew) {
     profile.Save();
+    if (m_onlineClient) {
+      Statistics unlockDelta{};
+      unlockDelta.unlockedBits = profile.stats.unlockedBits;
+      m_onlineClient->QueueStatsEvent(unlockDelta, false);
+    }
   }
 }
 
@@ -1058,7 +1119,9 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       m_focused = true;
       break;
     case SDL_EVENT_SYSTEM_THEME_CHANGED:
+      m_suppressSyncNotify = true;
       ApplySettings();
+      m_suppressSyncNotify = false;
       break;
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
       if (m_renderer) {
@@ -1212,7 +1275,11 @@ bool Application::ClearHighScores() {
   for (auto &scores : m_scores) {
     scores.reset();
   }
-  return HighScoreManager::ClearAllBuckets(Paths::HighScores());
+  const bool ok = HighScoreManager::ClearAllBuckets(Paths::HighScores());
+  if (ok && m_onlineClient) {
+    m_onlineClient->Sync().NotifyRecordsChanged(true);
+  }
+  return ok;
 }
 
 bool Application::OpenSaveFileFromUtf8(const char *utf8Path) {
@@ -1332,6 +1399,9 @@ void Application::ApplySettings() {
       }
     }
   }
+  if (m_themeInitialized && !m_suppressSyncNotify && m_onlineClient) {
+    m_onlineClient->Sync().NotifySettingsSaved(profile.settings, false);
+  }
 }
 
 void Application::RenderWinterBackdrop(glm::vec2 screen) const {
@@ -1373,37 +1443,46 @@ float Application::TargetFrameHz() const {
 }
 
 bool Application::ResetWinterWorld(WinterResetScope scope) {
-  const auto savesDir = Paths::HighScores().parent_path();
+  const auto savesDir = Paths::SaveDir();
+  bool ok = false;
   if (m_winterWorld && m_winterActive) {
     if (scope == WinterResetScope::Snow) {
       m_winterWorld->ClearSnow();
-      return true;
-    }
-    if (scope == WinterResetScope::Snowmen) {
+      ok = true;
+    } else if (scope == WinterResetScope::Snowmen) {
       m_winterWorld->ClearSnowmen();
-      return true;
+      ok = true;
+    } else {
+      m_winterWorld->ClearAll();
+      ok = true;
     }
-    m_winterWorld->ClearAll();
-    return true;
+  } else if (!savesDir.empty()) {
+    if (scope == WinterResetScope::All) {
+      ok = Seasonal::WinterSave::Remove(savesDir);
+    } else {
+      Seasonal::WinterSaveData data{};
+      Seasonal::WinterSyncState sync{};
+      if (!Seasonal::WinterSave::LoadWithSync(savesDir, data, sync)) {
+        ok = true;
+      } else {
+        std::vector<Seasonal::WinterUuid> deletedSnowmen;
+        if (scope == WinterResetScope::Snow) {
+          data.floorHeightPx.fill(0.0f);
+        } else if (scope == WinterResetScope::Snowmen) {
+          for (const auto &sm : data.snowmen) {
+            if (!Seasonal::IsZeroUuid(sm.syncUuid)) {
+              deletedSnowmen.push_back(sm.syncUuid);
+            }
+          }
+          data.snowmen.clear();
+        }
+        ok = Seasonal::WinterSave::SaveWithSync(savesDir, data, sync,
+                                                deletedSnowmen);
+      }
+    }
   }
-  if (savesDir.empty()) {
-    return false;
+  if (ok && m_onlineClient) {
+    m_onlineClient->Sync().NotifyWinterChanged();
   }
-  if (scope == WinterResetScope::All) {
-    std::error_code ec;
-    const auto winterPath = savesDir / "winter.tsav";
-    std::filesystem::remove(winterPath, ec);
-    std::filesystem::remove(BinarySave::BackupPath(winterPath), ec);
-    return true;
-  }
-  Seasonal::WinterSaveData data{};
-  if (!Seasonal::WinterSave::Load(savesDir, data)) {
-    return true;
-  }
-  if (scope == WinterResetScope::Snow) {
-    data.floorHeightPx.fill(0.0f);
-  } else if (scope == WinterResetScope::Snowmen) {
-    data.snowmen.clear();
-  }
-  return Seasonal::WinterSave::Save(savesDir, data);
+  return ok;
 }

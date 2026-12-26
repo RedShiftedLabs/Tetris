@@ -131,6 +131,55 @@ struct OnlinePillView {
   bool active = false;
 };
 
+std::string RunSlotKey(GameMode mode) {
+  switch (mode) {
+  case GameMode::Marathon:
+    return "run-marathon";
+  case GameMode::Sprint:
+    return "run-sprint";
+  case GameMode::Ultra:
+    return "run-ultra";
+  case GameMode::Zen:
+    return "run-zen";
+  case GameMode::Daily:
+    return "run-daily";
+  default:
+    return {};
+  }
+}
+
+std::optional<Online::SyncConflict>
+FindSlotConflict(const Application *app, GameMode mode) {
+  const Online::OnlineClient *online = app ? app->Online() : nullptr;
+  if (!online) {
+    return std::nullopt;
+  }
+  const std::string key = RunSlotKey(mode);
+  if (key.empty()) {
+    return std::nullopt;
+  }
+  for (const auto &c : online->PendingConflicts()) {
+    if (c.slotKey == key) {
+      return c;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string FormatConflictSummary(const Online::SyncCheckpointSummary &s) {
+  if (s.mode == GameMode::Sprint) {
+    std::string out = FormatTime(s.elapsedMs) + " · " +
+                      std::to_string(s.lines) + "L · Lv" +
+                      std::to_string(s.level);
+    if (s.score > 0) {
+      out += " · " + FormatCommaInt(s.score) + " pts";
+    }
+    return out;
+  }
+  return FormatCommaInt(s.score) + " pts · " + std::to_string(s.lines) +
+         "L · Lv" + std::to_string(s.level) + " · " + FormatTime(s.elapsedMs);
+}
+
 OnlinePillView BuildOnlinePillView(const Application *app) {
   OnlinePillView view;
   const Online::OnlineClient *online = app ? app->Online() : nullptr;
@@ -143,6 +192,9 @@ OnlinePillView BuildOnlinePillView(const Application *app) {
   }
 
   const auto status = online->Status();
+  const auto sync = online->SyncStatus();
+  const auto conflicts = online->PendingConflicts();
+
   if (status == Online::OnlineStatus::Connecting) {
     view.label = "Connecting...";
     view.icon = ICON_FA_WIFI;
@@ -150,21 +202,32 @@ OnlinePillView BuildOnlinePillView(const Application *app) {
     view.active = true;
     return view;
   }
-  if (status == Online::OnlineStatus::Syncing) {
+  if (status == Online::OnlineStatus::Syncing || sync.syncing ||
+      sync.phase == Online::SyncPhase::Syncing) {
     view.label = "Syncing...";
     view.icon = ICON_FA_WIFI;
     view.accent = Theme::Blue;
     view.active = true;
     return view;
   }
-  if (status == Online::OnlineStatus::QuotaShed) {
+  if (!conflicts.empty() || sync.conflictCount > 0 ||
+      sync.phase == Online::SyncPhase::Conflict) {
+    view.label = "Conflict!";
+    view.icon = ICON_FA_BELL;
+    view.accent = Theme::HolidayGold;
+    view.active = true;
+    return view;
+  }
+  if (status == Online::OnlineStatus::QuotaShed ||
+      sync.phase == Online::SyncPhase::QuotaShed) {
     view.label = "Quota limit";
     view.icon = ICON_FA_WIFI;
     view.accent = Theme::HolidayGold;
     view.active = true;
     return view;
   }
-  if (status == Online::OnlineStatus::Error) {
+  if (status == Online::OnlineStatus::Error ||
+      sync.phase == Online::SyncPhase::Error) {
     view.label = "Online error";
     view.icon = ICON_FA_WIFI;
     view.accent = Theme::Cherry;
@@ -210,8 +273,22 @@ ComputeOnlineStatusPillRect(const Application *app, glm::vec2 screen,
 }
 } // namespace
 
+MainMenuState::~MainMenuState() {
+  if (m_alive) {
+    *m_alive = false;
+  }
+}
+
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
+  if (!m_alive) {
+    m_alive = std::make_shared<bool>(true);
+  } else {
+    *m_alive = true;
+  }
+  m_observedSyncApplyEpoch = app->SyncApplyEpoch();
+  m_resolvingConflict = false;
+  m_conflictNotice.clear();
   m_runs = app->runs.List(app->GetAudioManager());
   m_pageAnim = Theme::ReducedMotion ? 1.f : 0.f;
   app->GetAudioManager()->Play(app->MenuMusicTrack(), true, true);
@@ -219,6 +296,9 @@ void MainMenuState::OnEnter(Application *app) {
 }
 
 void MainMenuState::OnExit() {
+  if (m_alive) {
+    *m_alive = false;
+  }
   if (m_editingSeed || m_editingRecordName) {
     m_editingSeed = false;
     m_editingRecordName = false;
@@ -302,7 +382,11 @@ void MainMenuState::SwitchRun(int direction) {
   if (count < 2)
     return;
   m_slot = (m_slot + count + direction) % count;
+  m_conflictNotice.clear();
   m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
+  if (m_page == Page::Saved) {
+    Layout();
+  }
 }
 
 void MainMenuState::SelectRecordMode(int modeIndex) {
@@ -376,6 +460,9 @@ void MainMenuState::CommitRenameRecord() {
     const std::string clean = HighScoreManager::SanitizeTag(m_recordNameDraft);
     if (mgr->RenameEntry(pos, clean)) {
       mgr->Save();
+      if (m_app->Online()) {
+        m_app->Online()->Sync().NotifyRecordsChanged(false, false);
+      }
     }
   }
   m_editingRecordName = false;
@@ -669,7 +756,35 @@ void MainMenuState::HandleInput(Application *app) {
 }
 
 void MainMenuState::Update(Application *app, float dt) {
-  (void)app;
+  if (app) {
+    const uint64_t epoch = app->SyncApplyEpoch();
+    if (epoch != m_observedSyncApplyEpoch) {
+      m_observedSyncApplyEpoch = epoch;
+      m_runs = app->runs.List(app->GetAudioManager());
+      if (m_runs.empty()) {
+        m_slot = 0;
+        if (m_page == Page::Saved || m_page == Page::Replace) {
+          m_page = Page::Home;
+        }
+      } else {
+        m_slot = std::clamp(m_slot, 0, static_cast<int>(m_runs.size()) - 1);
+      }
+      if (m_page == Page::SoloSetup) {
+        RefreshSetupReplays();
+      } else if (m_page == Page::Records) {
+        const auto dir = Paths::HighScores().parent_path();
+        m_bestReplay = ReplayData::Load(
+            ReplayData::BestPath(dir, GameMode(m_record), m_recordSprintTarget));
+      }
+      Layout();
+    } else if (m_page == Page::Saved && !m_runs.empty()) {
+      const bool hasConflict =
+          FindSlotConflict(app, m_runs[m_slot]->Mode()).has_value();
+      if (hasConflict != m_observedSavedSlotConflict) {
+        Layout();
+      }
+    }
+  }
   UpdateButtons(m_buttons, m_selected, dt);
   m_pageAnim =
       Theme::ReducedMotion ? 1.f : std::min(1.f, m_pageAnim + dt / 0.18f);
@@ -724,24 +839,109 @@ void MainMenuState::Layout() {
     return;
   }
   if (m_page == Page::Saved) {
-    m_buttons.emplace_back(
-        "Resume", at(0, -175), glm::vec2(426, 55) * s,
-        [this] {
-          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-          m_app->GetStateManager()->ChangeState(
-              std::make_unique<GameplayState>(m_runs[m_slot]));
-        },
-        Lime, ICON_FA_PLAY);
-    m_buttons.emplace_back(
-        "Start over", at(-111, -247), glm::vec2(204, 49) * s,
-        [this] {
-          m_replaceFailed = false;
-          Open(Page::Replace);
-        },
-        Cherry);
-    m_buttons.emplace_back(
-        "Back", at(111, -247), glm::vec2(204, 49) * s, [this] { Back(); },
-        Pink);
+    const auto conflict = !m_runs.empty()
+                              ? FindSlotConflict(m_app, m_runs[m_slot]->Mode())
+                              : std::nullopt;
+    m_observedSavedSlotConflict = conflict.has_value();
+
+    if (conflict) {
+      const std::string slotKey = conflict->slotKey;
+      auto resolveInline = [this, slotKey](Online::ConflictResolution res,
+                                           std::string busyMsg) {
+        auto *online = m_app ? m_app->Online() : nullptr;
+        if (!online || m_resolvingConflict) {
+          return;
+        }
+        m_resolvingConflict = true;
+        m_conflictNotice = std::move(busyMsg);
+        m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+        online->ResolveConflict(
+            slotKey, res,
+            [this, alive = m_alive](bool ok, Online::OnlineNotice notice) {
+              if (!*alive) {
+                return;
+              }
+              m_resolvingConflict = false;
+              if (ok) {
+                m_conflictNotice.clear();
+                m_runs = m_app->runs.List(m_app->GetAudioManager());
+                if (m_runs.empty()) {
+                  Open(Page::Home, SFX_ID::MenuSelect);
+                  return;
+                }
+                m_slot =
+                    std::clamp(m_slot, 0, static_cast<int>(m_runs.size()) - 1);
+                m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+              } else {
+                m_conflictNotice = notice.message.empty()
+                                       ? "Resolution failed"
+                                       : notice.message;
+                m_app->GetAudioManager()->Play(SFX_ID::Error);
+              }
+              Layout();
+            });
+      };
+
+      m_buttons.emplace_back(
+          "Keep Local", at(-150, -222), glm::vec2(142, 40) * s,
+          [resolveInline] {
+            resolveInline(Online::ConflictResolution::KeepLocal,
+                          "Uploading local checkpoint...");
+          },
+          Lime);
+      m_buttons.emplace_back(
+          "Use Cloud", at(0, -222), glm::vec2(142, 40) * s,
+          [resolveInline] {
+            resolveInline(Online::ConflictResolution::UseCloud,
+                          "Applying cloud checkpoint...");
+          },
+          Blue);
+      m_buttons.emplace_back(
+          "Account", at(150, -222), glm::vec2(142, 40) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->PushState(SettingsState::OpenAccount());
+          },
+          HolidayGold, ICON_FA_USER);
+
+      m_buttons.emplace_back(
+          "Resume", at(-150, -274), glm::vec2(142, 44) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->ChangeState(
+                std::make_unique<GameplayState>(m_runs[m_slot]));
+          },
+          Lime, ICON_FA_PLAY);
+      m_buttons.emplace_back(
+          "Start over", at(0, -274), glm::vec2(142, 44) * s,
+          [this] {
+            m_replaceFailed = false;
+            Open(Page::Replace);
+          },
+          Cherry);
+      m_buttons.emplace_back(
+          "Back", at(150, -274), glm::vec2(142, 44) * s, [this] { Back(); },
+          Pink);
+    } else {
+      m_buttons.emplace_back(
+          "Resume", at(0, -175), glm::vec2(426, 55) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->ChangeState(
+                std::make_unique<GameplayState>(m_runs[m_slot]));
+          },
+          Lime, ICON_FA_PLAY);
+      m_buttons.emplace_back(
+          "Start over", at(-111, -247), glm::vec2(204, 49) * s,
+          [this] {
+            m_replaceFailed = false;
+            Open(Page::Replace);
+          },
+          Cherry);
+      m_buttons.emplace_back(
+          "Back", at(111, -247), glm::vec2(204, 49) * s, [this] { Back(); },
+          Pink);
+    }
     if (m_runs.size() > 1)
       for (int d : {-1, 1})
         m_buttons.emplace_back(
@@ -1585,6 +1785,11 @@ void MainMenuState::GatherWinterObstacles(Seasonal::WinterWorld &world) const {
   } else if (m_page == Page::Saved) {
     world.RegisterObstacle({at(0, 34), glm::vec2(452, 300) * s, true, true,
                             false, id++});
+    if (!m_runs.empty() &&
+        FindSlotConflict(m_app, m_runs[m_slot]->Mode()).has_value()) {
+      world.RegisterObstacle({at(0, -159), glm::vec2(452, 72) * s, true, true,
+                              false, id++});
+    }
   } else if (m_page == Page::Records || m_page == Page::Stats ||
              m_page == Page::Achievements) {
     const auto geo = ComputeRecordsGeometry(screen, s);
@@ -1685,7 +1890,31 @@ void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
     RenderUtils::RenderPiecePreview(&ui.renderer, game.GetNextPiece(i),
                                     at(static_cast<float>(50 + 31 * i), -79),
                                     7.4f * s);
-  if (m_runs.size() > 1)
+  if (const auto conflict = FindSlotConflict(m_app, mode)) {
+    const glm::vec2 bannerCenter = at(0, -159);
+    const glm::vec2 bannerSize = glm::vec2(452, 72) * s;
+    ui.renderer.DrawRoundedPanel(
+        glm::round(bannerCenter - bannerSize * 0.5f), glm::round(bannerSize),
+        Alpha(glm::mix(Raised, HolidayGold, 0.14f), 0.92f), 10.f * s,
+        std::max(1.2f, 1.5f * s), Alpha(HolidayGold, 0.85f), ui.projection);
+    ui.Icon(ICON_FA_BELL, at(-204, -139), 13.f * s, HolidayGold);
+    const std::string title =
+        m_conflictNotice.empty()
+            ? "Cloud checkpoint conflict — choose version"
+            : m_conflictNotice;
+    ui.Label(title, at(-186, -139), 12.f * s, HolidayGold, "Title", 392.f * s,
+             0.f);
+    ui.Label("Local: " + FormatConflictSummary(conflict->local),
+             at(-204, -158), 11.2f * s, Lime, "Default", 412.f * s, 0.f);
+    ui.Label("Cloud: " + FormatConflictSummary(conflict->remote),
+             at(-204, -176), 11.2f * s, Tint(Blue, 0.45f), "Default",
+             412.f * s, 0.f);
+    ui.Label(m_runs.size() > 1
+                 ? "Left / right switches runs  ·  Keep Both in Settings -> Account"
+                 : "Keep Both is also available in Settings -> Account",
+             at(0, -322), 11.5f * s, Muted, "Default", 450.f * s);
+  } else if (m_runs.size() > 1) {
     ui.Label("Left / right to switch runs", at(0, -319), 13 * s, Muted,
              "Default", 415 * s);
+  }
 }

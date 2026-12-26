@@ -17,6 +17,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 using SettingsUI::Category;
 using SettingsUI::ItemKind;
@@ -51,6 +52,71 @@ int StepListValue(int current, const std::array<int, N> &values, int dir) {
   int idx = (it == values.end()) ? 0 : static_cast<int>(it - values.begin());
   idx = (idx + dir + static_cast<int>(N)) % static_cast<int>(N);
   return values[static_cast<size_t>(idx)];
+}
+
+std::string FormatSyncTimestamp(int64_t unixMs) {
+  if (unixMs <= 0) {
+    return "Never";
+  }
+  const std::time_t secs = static_cast<std::time_t>(unixMs / 1000);
+  std::tm tm{};
+#ifdef _WIN32
+  localtime_s(&tm, &secs);
+#else
+  localtime_r(&secs, &tm);
+#endif
+  char buf[32]{};
+  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
+                tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
+                tm.tm_min);
+  const int64_t ageSec =
+      std::max<int64_t>(0, (Online::CurrentUnixMs() - unixMs) / 1000);
+  std::string rel;
+  if (ageSec < 15) {
+    rel = "just now";
+  } else if (ageSec < 60) {
+    rel = std::to_string(ageSec) + "s ago";
+  } else if (ageSec < 3600) {
+    rel = std::to_string(ageSec / 60) + "m ago";
+  } else if (ageSec < 86400) {
+    rel = std::to_string(ageSec / 3600) + "h ago";
+  } else {
+    rel = std::to_string(ageSec / 86400) + "d ago";
+  }
+  return std::string(buf) + " (" + rel + ")";
+}
+
+std::string FriendlyCheckpointSlotName(std::string_view slotKey) {
+  if (slotKey == "run-marathon") {
+    return "Marathon";
+  }
+  if (slotKey == "run-sprint") {
+    return "Sprint";
+  }
+  if (slotKey == "run-ultra") {
+    return "Ultra";
+  }
+  if (slotKey == "run-zen") {
+    return "Zen";
+  }
+  if (slotKey == "run-daily") {
+    return "Daily";
+  }
+  return std::string(slotKey);
+}
+
+std::string FormatCheckpointSummary(const Online::SyncCheckpointSummary &s) {
+  if (s.mode == GameMode::Sprint) {
+    std::string out = FormatTime(s.elapsedMs) + " · " +
+                      std::to_string(s.lines) + "L · Lv" +
+                      std::to_string(s.level);
+    if (s.score > 0) {
+      out += " · " + std::to_string(s.score) + " pts";
+    }
+    return out;
+  }
+  return std::to_string(s.score) + " pts · " + std::to_string(s.lines) +
+         "L · Lv" + std::to_string(s.level) + " · " + FormatTime(s.elapsedMs);
 }
 } // namespace
 
@@ -87,9 +153,14 @@ void SettingsState::OnExit() {
     m_app->profile.settings.playerName =
         HighScoreManager::SanitizeTag(m_tagDraft);
     m_editingTag = false;
+    m_settingsDirty = true;
     SDL_StopTextInput(m_app->GetWindow());
   }
   m_app->profile.Save();
+  if (m_settingsDirty && m_app && m_app->Online()) {
+    m_settingsDirty = false;
+    m_app->Online()->Sync().NotifySettingsSaved(m_app->profile.settings, true);
+  }
 }
 
 void SettingsState::OnResize(int, int) {
@@ -255,6 +326,7 @@ void SettingsState::RebuildItems() {
   auto &cfg = m_app->profile.settings;
 
   auto applyAndSave = [this]() {
+    m_settingsDirty = true;
     m_app->ApplySettings();
     m_app->profile.Save();
   };
@@ -274,9 +346,13 @@ void SettingsState::RebuildItems() {
            if (m_editingTag) {
              cfg.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
              m_editingTag = false;
+             m_settingsDirty = true;
              SDL_StopTextInput(m_app->GetWindow());
              m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
              m_app->profile.Save();
+             if (auto *online = m_app->Online()) {
+               online->Sync().NotifySettingsSaved(cfg, false);
+             }
            } else {
              m_editingTag = true;
              m_tagDraft = cfg.playerName;
@@ -930,6 +1006,289 @@ void SettingsState::RebuildItems() {
            [reducedSec] {
              return reducedSec ? Theme::HolidayGold : Theme::Muted;
            }});
+
+      const auto sync = online->SyncStatus();
+      const auto conflicts = online->PendingConflicts();
+      const size_t conflictCount =
+          std::max(sync.conflictCount, conflicts.size());
+      const size_t pendingTotal =
+          sync.pendingOutboxCount + sync.pendingUploadCount;
+
+      m_items.push_back(
+          {"Cloud sync",
+           "Synchronization state for profile, high scores, winter world, and solo checkpoints.",
+           ItemKind::InfoReadout,
+           -1,
+           false,
+           [] { return true; },
+           [configured, authed, sync, conflictCount, pendingTotal] {
+             if (!configured || !authed) {
+               return std::string("Offline");
+             }
+             if (sync.phase == Online::SyncPhase::QuotaShed) {
+               return std::string("Quota shed");
+             }
+             if (sync.syncing || sync.phase == Online::SyncPhase::Syncing) {
+               return std::string("Syncing...");
+             }
+             if (conflictCount > 0 ||
+                 sync.phase == Online::SyncPhase::Conflict) {
+               return "Conflict (" + std::to_string(conflictCount) + ")";
+             }
+             if (pendingTotal > 0) {
+               return "Pending changes (" + std::to_string(pendingTotal) + ")";
+             }
+             if (sync.phase == Online::SyncPhase::Error) {
+               return std::string("Sync error");
+             }
+             if (sync.phase == Online::SyncPhase::Offline) {
+               return std::string("Offline");
+             }
+             if (sync.phase == Online::SyncPhase::Synced) {
+               return std::string("Synced");
+             }
+             return std::string("Idle");
+           },
+           nullptr,
+           nullptr,
+           nullptr,
+           [configured, authed, sync, conflictCount, pendingTotal] {
+             if (!configured || !authed ||
+                 sync.phase == Online::SyncPhase::Offline) {
+               return Theme::Muted;
+             }
+             if (sync.phase == Online::SyncPhase::QuotaShed ||
+                 conflictCount > 0 ||
+                 sync.phase == Online::SyncPhase::Conflict) {
+               return Theme::HolidayGold;
+             }
+             if (sync.syncing || sync.phase == Online::SyncPhase::Syncing) {
+               return Theme::Blue;
+             }
+             if (sync.phase == Online::SyncPhase::Error) {
+               return Theme::Cherry;
+             }
+             if (pendingTotal > 0) {
+               return Theme::Pink;
+             }
+             if (sync.phase == Online::SyncPhase::Synced) {
+               return Theme::Lime;
+             }
+             return Theme::Muted;
+           }});
+
+      m_items.push_back(
+          {"Last sync",
+           "Timestamp and pending queue summary for the most recent completed cloud sync.",
+           ItemKind::InfoReadout,
+           -1,
+           false,
+           [] { return true; },
+           [sync, pendingTotal, conflictCount] {
+             std::string text = FormatSyncTimestamp(sync.lastSyncUnixMs);
+             if (conflictCount > 0) {
+               text += " · " + std::to_string(conflictCount) + " conflict(s)";
+             } else if (pendingTotal > 0) {
+               text += " · " + std::to_string(pendingTotal) + " pending";
+             }
+             return text;
+           },
+           nullptr,
+           nullptr,
+           nullptr,
+           [sync, conflictCount] {
+             if (conflictCount > 0) {
+               return Theme::HolidayGold;
+             }
+             return sync.lastSyncUnixMs > 0 ? Theme::Paper : Theme::Muted;
+           }});
+
+      if (configured && authed) {
+        m_items.push_back(
+            {"Sync Now",
+             "Upload local changes and merge cloud saves without interrupting gameplay.",
+             ItemKind::Action,
+             -1,
+             false,
+             [this, sync, pending] {
+               return !m_accountBusy && !sync.syncing && !pending.has_value();
+             },
+             [sync] {
+               return sync.syncing ? std::string("Syncing...")
+                                   : std::string("Sync Now");
+             },
+             nullptr,
+             nullptr,
+             [this, online] {
+               if (!online || m_accountBusy || online->SyncStatus().syncing) {
+                 return;
+               }
+               m_accountFeedback = "Syncing cloud saves...";
+               m_accountNeedsRebuild = true;
+               online->RequestSyncNow(
+                   [this, alive = m_alive](bool ok,
+                                           Online::OnlineNotice notice) {
+                     if (!*alive) {
+                       return;
+                     }
+                     if (ok) {
+                       const auto conflicts =
+                           m_app && m_app->Online()
+                               ? m_app->Online()->PendingConflicts()
+                               : std::vector<Online::SyncConflict>{};
+                       if (!conflicts.empty()) {
+                         m_accountFeedback =
+                             "Checkpoint conflict needs resolution (" +
+                             std::to_string(conflicts.size()) + ")";
+                       } else {
+                         m_accountFeedback = "Cloud saves synced";
+                       }
+                       m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                     } else {
+                       m_accountFeedback = notice.message.empty()
+                                               ? "Cloud sync failed"
+                                               : notice.message;
+                       m_app->GetAudioManager()->Play(SFX_ID::Error);
+                     }
+                     m_accountNeedsRebuild = true;
+                   });
+             }});
+      }
+
+      for (const auto &conflict : conflicts) {
+        const std::string friendly =
+            FriendlyCheckpointSlotName(conflict.slotKey);
+        const std::string slotKey = conflict.slotKey;
+
+        m_items.push_back(
+            {"Conflict: " + friendly,
+             "Local and cloud checkpoints diverged; choose Keep Local, Use Cloud, or Keep Both.",
+             ItemKind::InfoReadout,
+             -1,
+             false,
+             [] { return true; },
+             [rev = conflict.remoteRevision] {
+               return "Local vs Cloud (rev " + std::to_string(rev) + ")";
+             },
+             nullptr,
+             nullptr,
+             nullptr,
+             [] { return Theme::HolidayGold; }});
+
+        m_items.push_back(
+            {"  Local (" + friendly + ")",
+             "Checkpoint currently stored on this device.",
+             ItemKind::InfoReadout,
+             -1,
+             false,
+             [] { return true; },
+             [localSum = conflict.local] {
+               return FormatCheckpointSummary(localSum);
+             },
+             nullptr,
+             nullptr,
+             nullptr,
+             [] { return Theme::Lime; }});
+
+        m_items.push_back(
+            {"  Cloud (" + friendly + ")",
+             "Checkpoint currently stored in the cloud.",
+             ItemKind::InfoReadout,
+             -1,
+             false,
+             [] { return true; },
+             [remoteSum = conflict.remote] {
+               return FormatCheckpointSummary(remoteSum);
+             },
+             nullptr,
+             nullptr,
+             nullptr,
+             [] { return Theme::Blue; }});
+
+        auto resolveWith = [this, online, slotKey](
+                               Online::ConflictResolution resolution,
+                               const std::string &busyMsg,
+                               std::string okMsg) {
+          if (!online || m_accountBusy) {
+            return;
+          }
+          m_accountBusy = true;
+          m_accountFeedback = busyMsg;
+          m_accountNeedsRebuild = true;
+          online->ResolveConflict(
+              slotKey, resolution,
+              [this, alive = m_alive, okMsg = std::move(okMsg)](
+                  bool ok, Online::OnlineNotice notice) {
+                if (!*alive) {
+                  return;
+                }
+                m_accountBusy = false;
+                if (ok) {
+                  m_accountFeedback = okMsg;
+                  m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                } else {
+                  m_accountFeedback = notice.message.empty()
+                                          ? "Conflict resolution failed"
+                                          : notice.message;
+                  m_app->GetAudioManager()->Play(SFX_ID::Error);
+                }
+                m_accountNeedsRebuild = true;
+              });
+        };
+
+        m_items.push_back(
+            {"Keep Local · " + friendly,
+             "Upload your local " + friendly +
+                 " checkpoint to overwrite the cloud revision.",
+             ItemKind::Action,
+             -1,
+             false,
+             [this, sync, configured, authed] {
+               return configured && authed && !m_accountBusy && !sync.syncing;
+             },
+             [] { return std::string("Push local"); },
+             nullptr,
+             nullptr,
+             [resolveWith, friendly] {
+               resolveWith(Online::ConflictResolution::KeepLocal,
+                           "Uploading local checkpoint...",
+                           "Kept local " + friendly + " checkpoint");
+             }});
+
+        m_items.push_back(
+            {"Use Cloud · " + friendly,
+             "Replace your local " + friendly +
+                 " checkpoint with the cloud checkpoint.",
+             ItemKind::Action,
+             -1,
+             false,
+             [this, sync] { return !m_accountBusy && !sync.syncing; },
+             [] { return std::string("Use cloud"); },
+             nullptr,
+             nullptr,
+             [resolveWith, friendly] {
+               resolveWith(Online::ConflictResolution::UseCloud,
+                           "Applying cloud checkpoint...",
+                           "Applied cloud " + friendly + " checkpoint");
+             }});
+
+        m_items.push_back(
+            {"Keep Both · " + friendly,
+             "Keep local active and save the cloud version to " + slotKey +
+                 "-cloud.tsav.",
+             ItemKind::Action,
+             -1,
+             false,
+             [this, sync] { return !m_accountBusy && !sync.syncing; },
+             [] { return std::string("Save cloud copy"); },
+             nullptr,
+             nullptr,
+             [resolveWith, slotKey] {
+               resolveWith(Online::ConflictResolution::KeepBoth,
+                           "Saving cloud checkpoint copy...",
+                           "Saved " + slotKey + "-cloud.tsav");
+             }});
+      }
     }
 
     if (configured) {
@@ -1022,6 +1381,9 @@ void SettingsState::RebuildItems() {
                        m_accountFeedback =
                            "Signed in as @" + sess->user.handle;
                        RefreshAccountDevices();
+                       if (auto *cli = m_app ? m_app->Online() : nullptr) {
+                         cli->RequestSyncNow();
+                       }
                      } else {
                        m_accountFeedback =
                            notice.message.empty() ? "Guest sign-in failed"
@@ -1110,6 +1472,9 @@ void SettingsState::RebuildItems() {
                    m_accountFeedback =
                        "Signed in as @" + sess->user.handle;
                    RefreshAccountDevices();
+                   if (auto *cli = m_app ? m_app->Online() : nullptr) {
+                     cli->RequestSyncNow();
+                   }
                  } else {
                    m_accountFeedback =
                        notice.message.empty() ? (pName + " sign-in failed")
@@ -1486,6 +1851,7 @@ void SettingsState::ResetCurrentCategory() {
   case Category::Count:
     break;
   }
+  m_settingsDirty = true;
   m_app->ApplySettings();
   m_app->profile.Save();
   m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
@@ -1610,8 +1976,12 @@ void SettingsState::HandleInput(Application *app) {
       app->profile.settings.playerName =
           HighScoreManager::SanitizeTag(m_tagDraft);
       m_editingTag = false;
+      m_settingsDirty = true;
       SDL_StopTextInput(app->GetWindow());
       app->profile.Save();
+      if (auto *online = app->Online()) {
+        online->Sync().NotifySettingsSaved(app->profile.settings, false);
+      }
       app->GetAudioManager()->Play(SFX_ID::MenuSelect);
     }
     return;
@@ -1633,7 +2003,11 @@ void SettingsState::HandleInput(Application *app) {
         if (app->profile.settings.players[m_controlsPlayer].keys !=
             before[m_controlsPlayer].keys) {
           m_capture = false;
+          m_settingsDirty = true;
           app->profile.Save();
+          if (auto *online = app->Online()) {
+            online->Sync().NotifySettingsSaved(app->profile.settings, false);
+          }
           app->GetAudioManager()->Play(SFX_ID::MenuSelect);
         } else {
           app->GetAudioManager()->Play(SFX_ID::Error);
@@ -1646,7 +2020,11 @@ void SettingsState::HandleInput(Application *app) {
         app->profile.settings.Bind(m_controlsPlayer, static_cast<size_t>(act), b,
                                    true);
         m_capture = false;
+        m_settingsDirty = true;
         app->profile.Save();
+        if (auto *online = app->Online()) {
+          online->Sync().NotifySettingsSaved(app->profile.settings, false);
+        }
         app->GetAudioManager()->Play(SFX_ID::MenuSelect);
       }
       return;
@@ -1866,6 +2244,11 @@ bool SettingsState::SyncObservedOnlineState() {
   const bool nextIsGuest = user ? user->isGuest : true;
   const auto err = online ? online->LastError() : std::nullopt;
   const std::string nextErrMsg = err ? err->message : std::string{};
+  const auto sync =
+      online ? online->SyncStatus() : Online::SyncStatusSummary{};
+  const size_t nextConflicts =
+      online ? std::max(sync.conflictCount, online->PendingConflicts().size())
+             : 0;
 
   const bool changed =
       nextStatus != m_observedOnlineStatus || nextAuth != m_observedAuth ||
@@ -1873,7 +2256,12 @@ bool SettingsState::SyncObservedOnlineState() {
       nextPendingDevice != m_observedPendingDeviceFlow ||
       nextPendingCode != m_observedPendingCode ||
       nextUserId != m_observedUserId || nextIsGuest != m_observedIsGuest ||
-      nextErrMsg != m_observedErrorMsg;
+      nextErrMsg != m_observedErrorMsg ||
+      sync.phase != m_observedSyncPhase || sync.syncing != m_observedSyncing ||
+      sync.lastSyncUnixMs != m_observedLastSyncMs ||
+      sync.pendingOutboxCount != m_observedPendingOutbox ||
+      sync.pendingUploadCount != m_observedPendingUploads ||
+      nextConflicts != m_observedConflictCount;
 
   if (!changed) {
     return false;
@@ -1890,6 +2278,12 @@ bool SettingsState::SyncObservedOnlineState() {
   m_observedUserId = nextUserId;
   m_observedIsGuest = nextIsGuest;
   m_observedErrorMsg = nextErrMsg;
+  m_observedSyncPhase = sync.phase;
+  m_observedSyncing = sync.syncing;
+  m_observedLastSyncMs = sync.lastSyncUnixMs;
+  m_observedPendingOutbox = sync.pendingOutboxCount;
+  m_observedPendingUploads = sync.pendingUploadCount;
+  m_observedConflictCount = nextConflicts;
 
   if (signedOut) {
     m_devices.clear();

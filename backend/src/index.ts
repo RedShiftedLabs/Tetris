@@ -9,6 +9,7 @@ import {
   scheduleQuotaFlush,
   secondsUntilUtcMidnight,
 } from "./rateLimit";
+import { handleSyncRoute } from "./sync/routes";
 import { Env, HttpError } from "./types";
 
 const MAX_DEFAULT_CONTENT_LENGTH = 64 * 1024; // 64 KB for standard JSON routes
@@ -137,7 +138,7 @@ export default {
           "Access-Control-Allow-Origin": origin,
           "Access-Control-Allow-Credentials": "true",
           "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-          "Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match",
+          "Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match, If-None-Match",
           "Access-Control-Max-Age": "600",
           Vary: "Origin",
           "X-Content-Type-Options": "nosniff",
@@ -158,7 +159,7 @@ export default {
           throw new HttpError(400, "invalid_content_length", "Invalid Content-Length header");
         }
         const limit = url.pathname.startsWith("/sync/upload/")
-          ? 2 * 1024 * 1024
+          ? 2 * 1024 * 1024 + 24
           : MAX_DEFAULT_CONTENT_LENGTH;
         if (len > limit) {
           throw new HttpError(413, "payload_too_large", `Payload exceeds maximum allowed size (${limit} bytes)`);
@@ -207,6 +208,13 @@ export default {
         const authRes = await handleAuthRoute(request, env, url);
         if (authRes) {
           return applySecurityAndCorsHeaders(authRes, request, env);
+        }
+      }
+
+      if (url.pathname.startsWith("/sync/")) {
+        const syncRes = await handleSyncRoute(request, env, url);
+        if (syncRes) {
+          return applySecurityAndCorsHeaders(syncRes, request, env);
         }
       }
 

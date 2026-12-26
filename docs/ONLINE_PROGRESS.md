@@ -9,7 +9,7 @@ This document tracks implementation and verification status across Phases 1–5 
 | Phase | Scope | Status | Verification Summary |
 |---|---|---|---|
 | **Phase 1** | Backend foundation, async networking, auth, OS credential storage & Account UI | **Complete (Stage 1 Verified)** | 15/15 Vitest Miniflare specs pass; 16/16 CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` E2E `[6/6]` + 3x concurrency repeat pass; Gate 2 cold-start audit PASS |
-| **Phase 2** | Versioned binary cloud `.tsav` sync, conflict resolution & winter world persistence | **Pending** | — |
+| **Phase 2** | Versioned binary cloud `.tsav` sync, conflict resolution & winter world persistence | **Complete (Stage 1 Verified)** | `test/sync.spec.ts` + `test/auth.spec.ts` Vitest Miniflare specs pass; `online_sync` + regression CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` E2E pass; Gate 2 cold-start audit + repair verified |
 | **Phase 3** | Verified global leaderboards, Daily Challenges, downloadable replays & ghost races | **Pending** | — |
 | **Phase 4** | Online room-code multiplayer, matchmaking, WSS Durable Objects & spectator mode | **Pending** | — |
 | **Phase 5** | Friends, social features, security hardening, profiling & production readiness | **Pending** | — |
@@ -53,6 +53,34 @@ This document tracks implementation and verification status across Phases 1–5 
 
 ---
 
+## Phase 2 Milestones (`M2.1` – `M2.3`)
+
+### M2.1 — Backend Sync & R2 (`Complete`)
+- **Files**: `backend/migrations/0002_sync.sql`, `backend/src/sync/routes.ts`, `backend/src/index.ts`, `backend/test/sync.spec.ts`.
+- **Capabilities**:
+  - D1 schema (`sync_manifests`, `sync_events` with `ON DELETE CASCADE` foreign keys) and R2 object storage under user-scoped keys with revision retention (`RETENTION_REVISIONS_PER_SLOT = 2`).
+  - Authenticated `/sync/*` routes wired in `backend/src/index.ts`: `GET /sync/manifest`, `PUT /sync/upload/:slot` (with `If-Match` optimistic concurrency returning `409` + `current` slot metadata on mismatch, `ETag` / `X-Sync-Revision` / `X-Sync-Sha256` headers, `.tsav` header + CRC32 validation, per-slot size caps, and `25 MB` per-user quota), `GET /sync/download/:slot` (`ETag` / `If-None-Match` `304`), and `POST` / `GET /sync/events` (idempotent `event_id` deduplication, batched up to 50 events, and server-side cumulative stats + `unlockedBits` + `records_clear_gen` summary).
+- **Verification**: `test/sync.spec.ts` + `test/auth.spec.ts` Vitest Miniflare specs pass; live `wrangler dev` E2E verified.
+
+### M2.2 — C++ Sync Engine, Merge & Winter Persistence (`Complete`)
+- **Files**: `src/Core/BinarySave.*`, `src/Seasonal/{WinterSave,WinterWorld,SnowmanSystem}.*`, `src/online/{OnlineTypes,SaveMerge,SyncEngine,OnlineClient}.*`, `CMakeLists.txt`, `tests/OnlineSync.cpp`.
+- **Capabilities**:
+  - `BinarySave::WriteRawPacket` writes validated `.tsav` packets verbatim atomically (preserving cloud `savedUnixMs` and `sha256` across pulls, `.bak` restoration, and `KeepBoth` cloud snapshots) while keeping `BinarySave` standalone for `score_tests`.
+  - `WinterSave` / `SnowmanSystem` / `WinterWorld` add stable UUIDv4 tracking, `winter-sync.tsav` tombstone sidecar persistence, cross-year archive reconciliation, and `ApplyMergedWinter(..., persistToDisk)` to avoid rewriting `winter.tsav` on clean pulls.
+  - `SaveMerge` & `SyncEngine` implement SHA-256 / revision skip, `sync-state.tsav` persistent outbox + dirty-slot tracking, pre-online baseline stats seeding (`seed_<deviceId>`), field-level LWW `Settings` merge with atomic `Settings::players` validation/recovery, `records_clear` generation-aware top-10 merge, winter snowman/accessory CRDT + tombstone merge, best-replay merge, automatic `409` retry-with-merge, `.bak` / cloud corruption recovery, and explicit run-checkpoint conflict detection + `UseCloud` / `KeepLocal` / `KeepBoth` resolution.
+- **Verification**: `online_sync` (`tests/OnlineSync.cpp`) and regression CTest targets (`high_scores`, `saved_runs`, `winter_world`, `seasonal_qa`, `online_auth`) pass with 0 compiler warnings under `tetris_strict_warnings`.
+
+### M2.3 — Sync Status, Conflict UI & Application Hook (`Complete`)
+- **Files**: `src/Core/Application.{h,cpp}`, `src/States/{GameplayState,SettingsState,MainMenuState}.{h,cpp}`, `docs/ONLINE_PROGRESS.md`.
+- **Capabilities**:
+  - `Application` triggers startup sync when authenticated, installs `SetSlotAppliedCallback` to hot-reload `profile.tsav`, `records.tsav`, and `winter.tsav` (triggering `NotifyWinterChanged(false)` only when season archival changes state), and increments `SyncApplyEpoch()`.
+  - `GameplayState` queues `stats_delta` events and notifies `SyncEngine` on settings/tag edits, high-score updates, run checkpoints, and personal-best replays.
+  - `MainMenuState` displays live sync/conflict status in the home status pill, notifies `NotifyRecordsChanged` on leaderboard tag renames (`CommitRenameRecord`), and exposes inline `Keep Local` / `Use Cloud` / `Account` conflict resolution on the Saved Run screen.
+  - `SettingsState` `"Account"` tab displays live sync status, last-sync timestamp, pending upload/outbox counts, `Sync now`, and per-slot conflict resolution controls (`Keep Local` / `Use Cloud` / `Keep Both`), plus triggers `NotifySettingsSaved` / `NotifyRecordsChanged` / `NotifyWinterChanged` across Saves & Reset actions.
+- **Verification**: Full build (`cmake --build build --parallel`) compiles with 0 warnings under `tetris_strict_warnings`; Gate 2 cold-start audit and repair fixes verified.
+
+---
+
 ## Stage 1 (Local) vs Stage 2/3 (Live Cloud) Blockers
 
 - **Stage 1 (Autonomous Local Development)**: Verified locally using Miniflare (`vitest-pool-workers`), mock OAuth endpoints, loopback HTTP listeners, and native builds.
@@ -68,3 +96,5 @@ This document tracks implementation and verification status across Phases 1–5 
 - **Offline-First Default**: When `TETRIS_ONLINE_URL` is unset or the backend is unreachable, `OnlineClient` performs zero blocking calls on startup or render/gameplay frames; all local gameplay, `.tsav` saves, LAN/TCP Versus, `--smoke-test`, and `--benchmark` operate identically.
 - **Linux Credential Store Fallback**: On headless or minimal Linux environments without a D-Bus Secret Service daemon, `CredentialStore_linux` falls back to a `0600` XDG file (`IsReducedSecurityCredentialStore() == true`) and surfaces an explicit notice in the Account tab.
 - **Local Loopback OAuth Builds**: Release builds enforce `https://` for browser OAuth URLs; local `http://127.0.0.1` / `http://[::1]` OAuth flows require `TETRIS_ALLOW_LOCALHOST_OAUTH=ON` at configure time or `TETRIS_ALLOW_INSECURE_LOOPBACK_HTTP=1` in the environment.
+- **Sync Metadata Sidecars**: Offline outbox queues, slot revisions, and LWW field timestamps live in `sync-state.tsav`, while Winter snowman/accessory UUIDs and deletion tombstones live in `winter-sync.tsav`; both remain strictly local and are excluded from cloud slots (reconstructed from `/sync/events` on new devices).
+- **Explicit Run-Checkpoint Conflicts & Recovery**: Divergent active run checkpoints (`run-*.tsav`) are never silently overwritten—users resolve them explicitly (`Keep Local`, `Use Cloud`, or `Keep Both` saving `*-cloud.tsav`) from the Saved Run screen or Account tab. Corrupted primary `.tsav` files automatically recover from `.bak` (preserving original header timestamps/SHA-256 via `WriteRawPacket`) or fall back to cloud pull when both local copies are corrupt.

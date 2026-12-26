@@ -30,6 +30,8 @@ add_library(tetris_core STATIC
     ${TETRIS_CREDENTIAL_STORE_SRC}
     src/online/HttpClient.cpp
     src/online/AuthService.cpp
+    src/online/SaveMerge.cpp
+    src/online/SyncEngine.cpp
     src/online/OnlineClient.cpp
     src/Audio/AudioManager.cpp
     src/Audio/miniaudio.c
@@ -282,6 +284,11 @@ if(BUILD_TESTING)
     target_link_libraries(online_auth_tests PRIVATE tetris_core)
     add_test(NAME online_auth COMMAND online_auth_tests)
     set_tests_properties(online_auth PROPERTIES TIMEOUT 30)
+
+    add_executable(online_sync_tests tests/OnlineSync.cpp)
+    target_link_libraries(online_sync_tests PRIVATE tetris_core)
+    add_test(NAME online_sync COMMAND online_sync_tests)
+    set_tests_properties(online_sync PROPERTIES TIMEOUT 45)
 
     # Run outside bin/ so a working-directory dependency fails the test.
     add_test(NAME startup COMMAND Tetris --smoke-test)

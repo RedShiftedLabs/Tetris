@@ -9,6 +9,7 @@
 
 class MainMenuState : public GameState {
 public:
+  ~MainMenuState() override;
   void OnEnter(Application *) override;
   void OnExit() override;
   void HandleInput(Application *) override;
@@ -56,6 +57,11 @@ private:
   int m_slot = 0;
   bool m_fromPlay = false;
   bool m_replaceFailed = false;
+  std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+  uint64_t m_observedSyncApplyEpoch = 0;
+  bool m_observedSavedSlotConflict = false;
+  bool m_resolvingConflict = false;
+  std::string m_conflictNotice;
   void SwitchRun(int direction);
   void SwitchRecord(int direction);
   void SelectRecordMode(int modeIndex);
