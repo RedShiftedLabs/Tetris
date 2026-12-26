@@ -38,9 +38,23 @@ OnlineClient::OnlineClient(
 
   m_authService = std::make_unique<AuthService>(
       *m_httpClient, *m_credentialStore, m_config, authOptions);
+  m_leaderboardService = std::make_unique<LeaderboardService>(
+      *m_httpClient, *m_authService, m_config);
+  m_replayService = std::make_unique<ReplayService>(*m_httpClient, m_config,
+                                                    resolvedSaveDir);
+
   m_authService->SetStatusObserver(
       [this](OnlineStatus status, std::optional<OnlineNotice> notice) {
         m_status = status;
+        const auto currentUser = m_authService->CurrentUser();
+        const std::string nextUserId =
+            currentUser ? currentUser->id : std::string{};
+        if (nextUserId != m_lastAuthUserId) {
+          m_lastAuthUserId = nextUserId;
+          if (m_leaderboardService) {
+            m_leaderboardService->InvalidateCache();
+          }
+        }
         if (notice) {
           if (notice->IsQuotaShed()) {
             m_quotaRetryAfterSec = notice->retryAfterSec;
@@ -105,6 +119,12 @@ void OnlineClient::Shutdown() {
     return;
   }
   m_shutDown = true;
+  if (m_replayService) {
+    m_replayService->Shutdown();
+  }
+  if (m_leaderboardService) {
+    m_leaderboardService->Shutdown();
+  }
   if (m_syncEngine) {
     m_syncEngine->Shutdown();
   }
@@ -177,6 +197,20 @@ SyncEngine &OnlineClient::Sync() noexcept { return *m_syncEngine; }
 
 const SyncEngine &OnlineClient::Sync() const noexcept {
   return *m_syncEngine;
+}
+
+LeaderboardService &OnlineClient::Leaderboards() noexcept {
+  return *m_leaderboardService;
+}
+
+const LeaderboardService &OnlineClient::Leaderboards() const noexcept {
+  return *m_leaderboardService;
+}
+
+ReplayService &OnlineClient::Replays() noexcept { return *m_replayService; }
+
+const ReplayService &OnlineClient::Replays() const noexcept {
+  return *m_replayService;
 }
 
 HttpClient &OnlineClient::Http() noexcept { return *m_httpClient; }

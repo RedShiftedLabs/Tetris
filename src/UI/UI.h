@@ -3,6 +3,7 @@
 #include "Profile.h"
 #include "TetrisGame.h"
 #include "Theme.h"
+#include <string_view>
 
 class InputManager;
 namespace Seasonal {
@@ -18,7 +19,9 @@ public:
   void Render(const Theme::Canvas &ui, const TetrisGame &game, int best,
               const Bindings &bindings, const InputManager *input = nullptr,
               bool isReplay = false, int replaySpeed = 1,
-              const TetrisGame *pbGhost = nullptr, int pbTimeMs = 0) const;
+              const TetrisGame *pbGhost = nullptr, int pbTimeMs = 0,
+              std::string_view ghostLabel = "PB GHOST",
+              int ghostTargetScore = 0) const;
 
   [[nodiscard]] float Scale() const { return m_scale; }
   [[nodiscard]] glm::vec2 BoardCenter() const { return m_boardCenter; }
@@ -50,9 +53,11 @@ private:
 
   [[nodiscard]] glm::vec2 At(float x, float y) const;
   void Stats(const Theme::Canvas &ui, const TetrisGame &game, int best,
-             const TetrisGame *pbGhost, int pbTimeMs) const;
+             const TetrisGame *pbGhost, int pbTimeMs,
+             std::string_view ghostLabel, int ghostTargetScore) const;
   void GhostBoard(const Theme::Canvas &ui, const TetrisGame &ghost,
-                  int pbTimeMs) const;
+                  int pbTimeMs, std::string_view ghostLabel,
+                  int ghostTargetScore) const;
   void Preview(const Theme::Canvas &ui, glm::vec2 center,
                const TetrisGame &game, bool hold, const Bindings &bindings,
                const InputManager *input) const;

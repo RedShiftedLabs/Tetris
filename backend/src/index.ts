@@ -1,6 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleAuthRoute } from "./auth/routes";
 import {
+  handleLeaderboardRoute,
+  invalidateLeaderboardCache,
+} from "./leaderboards/routes";
+import {
   checkSlidingRateLimit,
   getClientIp,
   getEstimatedDailyQuota,
@@ -13,6 +17,7 @@ import { handleSyncRoute } from "./sync/routes";
 import { Env, HttpError } from "./types";
 
 const MAX_DEFAULT_CONTENT_LENGTH = 64 * 1024; // 64 KB for standard JSON routes
+const MAX_SUBMIT_REPLAY_CONTENT_LENGTH = 256 * 1024; // 256 KB for /leaderboards/submit
 
 export class RoomDO extends DurableObject<Env> {
   override async fetch(): Promise<Response> {
@@ -103,6 +108,7 @@ function isQuotaSheddableRoute(pathname: string): boolean {
     pathname === "/auth/device/start" ||
     pathname.startsWith("/leaderboards") ||
     pathname.startsWith("/replays") ||
+    pathname.startsWith("/daily") ||
     pathname.startsWith("/mp")
   );
 }
@@ -160,6 +166,8 @@ export default {
         }
         const limit = url.pathname.startsWith("/sync/upload/")
           ? 2 * 1024 * 1024 + 24
+          : url.pathname === "/leaderboards/submit"
+          ? MAX_SUBMIT_REPLAY_CONTENT_LENGTH
           : MAX_DEFAULT_CONTENT_LENGTH;
         if (len > limit) {
           throw new HttpError(413, "payload_too_large", `Payload exceeds maximum allowed size (${limit} bytes)`);
@@ -207,6 +215,14 @@ export default {
       if (url.pathname.startsWith("/auth/")) {
         const authRes = await handleAuthRoute(request, env, url);
         if (authRes) {
+          if (
+            url.pathname === "/auth/account" &&
+            method === "DELETE" &&
+            authRes.status >= 200 &&
+            authRes.status < 300
+          ) {
+            invalidateLeaderboardCache();
+          }
           return applySecurityAndCorsHeaders(authRes, request, env);
         }
       }
@@ -215,6 +231,17 @@ export default {
         const syncRes = await handleSyncRoute(request, env, url);
         if (syncRes) {
           return applySecurityAndCorsHeaders(syncRes, request, env);
+        }
+      }
+
+      if (
+        url.pathname.startsWith("/leaderboards") ||
+        url.pathname.startsWith("/daily") ||
+        url.pathname.startsWith("/replays")
+      ) {
+        const lbRes = await handleLeaderboardRoute(request, env, url);
+        if (lbRes) {
+          return applySecurityAndCorsHeaders(lbRes, request, env);
         }
       }
 

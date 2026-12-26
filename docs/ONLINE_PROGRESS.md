@@ -10,7 +10,7 @@ This document tracks implementation and verification status across Phases 1–5 
 |---|---|---|---|
 | **Phase 1** | Backend foundation, async networking, auth, OS credential storage & Account UI | **Complete (Stage 1 Verified)** | 15/15 Vitest Miniflare specs pass; 16/16 CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` E2E `[6/6]` + 3x concurrency repeat pass; Gate 2 cold-start audit PASS |
 | **Phase 2** | Versioned binary cloud `.tsav` sync, conflict resolution & winter world persistence | **Complete (Stage 1 Verified)** | `test/sync.spec.ts` + `test/auth.spec.ts` Vitest Miniflare specs pass; `online_sync` + regression CTest targets pass (0 warnings under `tetris_strict_warnings`); live `wrangler dev` E2E pass; Gate 2 cold-start audit + repair verified |
-| **Phase 3** | Verified global leaderboards, Daily Challenges, downloadable replays & ghost races | **Pending** | — |
+| **Phase 3** | Verified global leaderboards, Daily Challenges, downloadable replays & ghost races | **Complete (Stage 1 Verified)** | `tsc --noEmit` (0 errors); 54/54 Vitest Miniflare specs pass (incl. `leaderboards.spec.ts` 10/10 & `replayVerifier.spec.ts` 18/18); 18/18 CTest targets pass; `online_leaderboards` 3x repeat pass; live `wrangler dev` E2E pass |
 | **Phase 4** | Online room-code multiplayer, matchmaking, WSS Durable Objects & spectator mode | **Pending** | — |
 | **Phase 5** | Friends, social features, security hardening, profiling & production readiness | **Pending** | — |
 
@@ -78,6 +78,36 @@ This document tracks implementation and verification status across Phases 1–5 
   - `MainMenuState` displays live sync/conflict status in the home status pill, notifies `NotifyRecordsChanged` on leaderboard tag renames (`CommitRenameRecord`), and exposes inline `Keep Local` / `Use Cloud` / `Account` conflict resolution on the Saved Run screen.
   - `SettingsState` `"Account"` tab displays live sync status, last-sync timestamp, pending upload/outbox counts, `Sync now`, and per-slot conflict resolution controls (`Keep Local` / `Use Cloud` / `Keep Both`), plus triggers `NotifySettingsSaved` / `NotifyRecordsChanged` / `NotifyWinterChanged` across Saves & Reset actions.
 - **Verification**: Full build (`cmake --build build --parallel`) compiles with 0 warnings under `tetris_strict_warnings`; Gate 2 cold-start audit and repair fixes verified.
+
+---
+
+## Phase 3 Milestones (`M3.1` – `M3.3`)
+
+### M3.1 — Backend Leaderboards, Daily Seeds & Replay Verifier (`Complete`)
+- **Files**: `backend/migrations/0003_leaderboards.sql`, `backend/src/leaderboards/{replayVerifier,routes}.ts`, `backend/src/index.ts`, `backend/test/{replayVerifier,leaderboards}.spec.ts`.
+- **Capabilities**:
+  - D1 schema (`daily_challenges`, `replays`, `leaderboard_entries`) with one-best-per-user-per-bucket uniqueness (`daily`, `weekly`, `seasonal`, `all_time`), separate score-ranked and time-ranked (`Sprint`) indexes, 25 MB user storage cap, SHA-256 deduplication, R2 rollback on D1 failure, and atomic `DELETE ... RETURNING r2_key` unreferenced-replay pruning (retaining latest 20 + PB-referenced replays).
+  - Deterministic TypeScript `.tsav` replay verifier (`replayVerifier.ts`) with exact `MT19937`, `PieceGenerator` 7-bag, SRS/`SRS+` kicks, `Math.fround()` float32 `TetrisGame` + `PlayerInput` simulation, `Zen`/versus exclusion, 256 KB / 60,000-span / 72,000-tick caps, and exact score/lines/elapsedMs validation.
+  - Endpoints wired in `backend/src/index.ts`: `POST /leaderboards/submit`, `GET /leaderboards` (`Global`/`Friends` with graceful `friendships`-table-absent fallback, pagination, per-user ETag isolation, 15s public cache), `GET /daily/today`, `GET /daily/seed/:date`, and `GET /replays/:id` (`X-Replay-Sha256`, `304`), plus `503 quota_shed` circuit breaker coverage.
+- **Verification**: `npm --prefix backend run typecheck` (`tsc --noEmit`, **0 errors**), `npm --prefix backend test` (`vitest run`: **54/54** passed across `leaderboards.spec.ts` 10/10, `sync.spec.ts` 11/11, `auth.spec.ts` 15/15, `replayVerifier.spec.ts` 18/18 incl. Workers 10 ms CPU budget benchmarks: standard runs `< 5 ms` p95 and ~72k-tick max-budget `< 8 ms` p95), and live local `wrangler dev` E2E (`SUBMIT: 201` Sprint 40L, `DUP_SUBMIT: 200 duplicate=True`, `LB_QUERY_AUTH: private, no-store`, `LB_QUERY_ANON: public, max-age=15`, `REPLAY_DOWNLOAD: 200` + `X-Replay-Sha256` + `304`, `DELETE /auth/account` -> `404`).
+
+### M3.2 — C++ Leaderboard/Replay Services & Simulation Parity (`Complete`)
+- **Files**: `src/Logic/GameMode.h`, `src/Core/Replay.{h,cpp}`, `src/online/{OnlineTypes,LeaderboardService,ReplayService,OnlineClient}.{h,cpp}`, `CMakeLists.txt`, `tests/OnlineLeaderboards.cpp`.
+- **Capabilities**:
+  - Extended `RunConfig` with `dailyDate`, `dailyServerVerified`, `ghostReplay`, and `ghostLabel` while preserving default construction and standalone `score_tests`.
+  - Added `ReplayData::SerializeBytes` / `ParseBytes` reusing `.tsav` `SaveKind::Replay` framing.
+  - `LeaderboardService` provides async `SubmitReplay` / `SubmitReplayBytes` (with 401 refresh retry), `Query` (30s per-user LRU cache with ETag `304` revalidation and cache invalidation on submit/auth change), and `FetchDailyToday` / `FetchDailySeed` (with offline/`503` fallback to `DailySeed()`).
+  - `ReplayService` downloads `.tsav` replays with SHA-256 + `X-Replay-Sha256` verification, verbatim `BinarySave::WriteRawPacket` disk caching (`replay-cache/`, LRU cap 32), and main-thread callbacks.
+- **Verification**: `cmake --build build --parallel` (exit 0, incremental sync), `ctest --test-dir build --output-on-failure` (**18/18** passed in 13.19s incl. `online_leaderboards`), `online_leaderboards --repeat until-fail:3` (**3/3** passed in 3.23s), and `otool -L build/score_tests` confirms zero `SDL3`/`libcurl` linkage.
+
+### M3.3 — Native Leaderboard UI, Daily Seeds & Worldwide Ghost Races (`Complete`)
+- **Files**: `src/States/{MainMenuState,GameplayState}.{h,cpp}`, `src/UI/UI.{h,cpp}`, `docs/ONLINE_PROGRESS.md`.
+- **Capabilities**:
+  - `MainMenuState::Records` adds `Local | Global | Friends` scope tabs, `All-Time | Seasonal | Weekly | Daily` period tabs, mode/Sprint-target selectors (`Zen` explicitly marked local-only), `Prev`/`Next` pagination, `Refresh`, caller `myRank`/`myBest` delta footer, and non-blocking `Watch` replay & `Race Ghost` download/launch actions across `Marathon`, `Sprint`, `Ultra`, and `Daily`.
+  - `MainMenuState::SoloSetup` asynchronously fetches `/daily/today` or `/daily/seed/:date` for Daily runs, keeping `dailyDate` separate from server `seed` and displaying `"Daily seed: Server Verified"` vs `"Daily seed: Offline Fallback"` while discarding stale async responses.
+  - `GameplayState` stores Daily local high scores under `dailyDate` (`YYYYMMDD`), generalizes ghost racing across `Marathon`, `Sprint`, `Ultra`, and `Daily` (with Sprint local PB ghost fallback), and auto-submits eligible completed ranked replays on `FinishRun` with non-blocking GameOver status (`"Submitting replay..."`, `"Verified..."`, `"Submission failed — saved locally"`, `"Local only"` / `"Unranked"`).
+  - `UI` (`Render`, `Stats`, `GhostBoard`) renders customizable `ghostLabel`, ghost score/line progress, and live pace deltas (`+XL vs GHOST` for Sprint; `+X / -X pts vs GHOST` for Marathon, Ultra, and Daily) across all themes without blocking frames.
+- **Verification**: `cmake --build build --parallel` (exit 0), `18/18` CTest targets (incl. `startup` and `bundle_startup`), and `./build/bin/Tetris --benchmark` exited `0` (`Gameplay_BloomFull avg=8.427ms / 118.7 fps`, `WinterBlizzard_5Snowmen_Plow avg=9.055ms / 110.4 fps`, `PeakRSS=143.97 MiB`).
 
 ---
 

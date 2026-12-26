@@ -212,6 +212,125 @@ namespace Online {
     std::optional<OnlineNotice> lastNotice;
   };
 
+  enum class LeaderboardScope { Global, Friends };
+
+  [[nodiscard]] constexpr std::string_view
+  ScopeSlug(LeaderboardScope scope) noexcept {
+    switch (scope) {
+      case LeaderboardScope::Global:
+        return "global";
+      case LeaderboardScope::Friends:
+        return "friends";
+    }
+    return "global";
+  }
+
+  enum class LeaderboardPeriod { Daily, Weekly, Seasonal, AllTime };
+
+  [[nodiscard]] constexpr std::string_view
+  PeriodSlug(LeaderboardPeriod period) noexcept {
+    switch (period) {
+      case LeaderboardPeriod::Daily:
+        return "daily";
+      case LeaderboardPeriod::Weekly:
+        return "weekly";
+      case LeaderboardPeriod::Seasonal:
+        return "seasonal";
+      case LeaderboardPeriod::AllTime:
+        return "all_time";
+    }
+    return "all_time";
+  }
+
+  [[nodiscard]] inline std::optional<LeaderboardPeriod>
+  ParseLeaderboardPeriod(std::string_view slug) noexcept {
+    if (slug == "daily") {
+      return LeaderboardPeriod::Daily;
+    }
+    if (slug == "weekly") {
+      return LeaderboardPeriod::Weekly;
+    }
+    if (slug == "seasonal") {
+      return LeaderboardPeriod::Seasonal;
+    }
+    if (slug == "all_time") {
+      return LeaderboardPeriod::AllTime;
+    }
+    return std::nullopt;
+  }
+
+  struct LeaderboardQuery {
+    LeaderboardScope scope = LeaderboardScope::Global;
+    LeaderboardPeriod period = LeaderboardPeriod::AllTime;
+    std::string periodKey;
+    GameMode mode = GameMode::Marathon;
+    uint32_t subKey = 0;
+    int difficulty = 0;
+    int ruleset = 0;
+    int gameVersion = 1;
+    int limit = 25;
+    int offset = 0;
+  };
+
+  struct LeaderboardEntry {
+    int rank = 0;
+    std::string entryId;
+    std::string userId;
+    std::string handle;
+    std::string displayName;
+    std::string playerName;
+    int score = 0;
+    int lines = 0;
+    int level = 1;
+    int startLevel = 1;
+    int durationMs = 0;
+    std::string replayId;
+    std::string replaySha256;
+    int64_t createdAtMs = 0;
+  };
+
+  struct LeaderboardPage {
+    LeaderboardScope scope = LeaderboardScope::Global;
+    LeaderboardPeriod period = LeaderboardPeriod::AllTime;
+    std::string periodKey;
+    GameMode mode = GameMode::Marathon;
+    uint32_t subKey = 0;
+    int totalCount = 0;
+    int limit = 25;
+    int offset = 0;
+    std::vector<LeaderboardEntry> entries;
+    std::optional<LeaderboardEntry> myBest;
+    std::optional<int> myRank;
+    bool fromCache = false;
+  };
+
+  struct DailyChallengeInfo {
+    std::string dayKey;
+    uint32_t yyyymmdd = 0;
+    uint32_t seed = 0;
+    int ruleset = 0;
+    int64_t startsAtMs = 0;
+    int64_t endsAtMs = 0;
+    bool isFallback = false;
+  };
+
+  struct ReplaySubmitResult {
+    bool accepted = false;
+    bool duplicate = false;
+    std::string replayId;
+    std::string replaySha256;
+    int score = 0;
+    int lines = 0;
+    int level = 1;
+    int durationMs = 0;
+    bool pbDaily = false;
+    bool pbWeekly = false;
+    bool pbSeasonal = false;
+    bool pbAllTime = false;
+    std::optional<int> rankAllTime;
+    std::optional<int> rankDaily;
+  };
+
   struct OnlineConfig {
     std::string baseUrl;
     bool allowInsecureLoopbackHttp = false;

@@ -3,11 +3,14 @@
 #include "AuthService.h"
 #include "CredentialStore.h"
 #include "HttpClient.h"
+#include "LeaderboardService.h"
 #include "OnlineTypes.h"
+#include "ReplayService.h"
 #include "SyncEngine.h"
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -52,6 +55,10 @@ public:
   [[nodiscard]] const AuthService &Auth() const noexcept;
   [[nodiscard]] SyncEngine &Sync() noexcept;
   [[nodiscard]] const SyncEngine &Sync() const noexcept;
+  [[nodiscard]] LeaderboardService &Leaderboards() noexcept;
+  [[nodiscard]] const LeaderboardService &Leaderboards() const noexcept;
+  [[nodiscard]] ReplayService &Replays() noexcept;
+  [[nodiscard]] const ReplayService &Replays() const noexcept;
   [[nodiscard]] HttpClient &Http() noexcept;
   [[nodiscard]] Platform::ICredentialStore &Credentials() noexcept;
 
@@ -71,7 +78,10 @@ private:
   std::unique_ptr<HttpClient> m_httpClient;
   std::unique_ptr<AuthService> m_authService;
   std::unique_ptr<SyncEngine> m_syncEngine;
+  std::unique_ptr<LeaderboardService> m_leaderboardService;
+  std::unique_ptr<ReplayService> m_replayService;
 
+  std::string m_lastAuthUserId;
   OnlineStatus m_status = OnlineStatus::Offline;
   std::optional<OnlineNotice> m_lastError;
   int m_quotaRetryAfterSec = 0;

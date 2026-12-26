@@ -18,6 +18,7 @@ public:
   explicit GameplayState(RunConfig config);
   explicit GameplayState(ReplayData replay);
   explicit GameplayState(std::shared_ptr<TetrisGame> run);
+  ~GameplayState() override;
 
   bool Back() override;
   void FocusLost() override { PauseGame(); }
@@ -72,6 +73,13 @@ private:
   std::unique_ptr<TetrisGame> m_pbGhostGame;
   ReplayReader m_pbGhostReader;
   PlayerInput m_pbGhostInput;
+  std::string m_ghostLabel = "PB GHOST";
+
+  enum class LbSubmitState { None, Pending, Verified, Failed, LocalOnly };
+  LbSubmitState m_lbSubmitState = LbSubmitState::None;
+  std::string m_lbSubmitStatus;
+  uint64_t m_lbSubmitToken = 0;
+  std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 
   GamePhase m_beforePause = GamePhase::Playing;
   PlayerInput m_player;
