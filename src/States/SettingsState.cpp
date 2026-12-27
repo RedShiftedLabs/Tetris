@@ -2102,7 +2102,7 @@ void SettingsState::DrawAccountHeader(const Theme::Canvas &ui) const {
   const auto &cfg = m_app->profile.settings;
   Avatar::Draw(ui, at(76, 72), 92*s, cfg.avatar, cfg.avatarFrame);
   const auto nickname = m_app->PlayerNickname();
-  ui.Label(user ? nickname : "Cloud saves", at(left, user ? 30 : 38), 19 * s,
+  ui.Label(user ? nickname : "Cloud saves", at(left, user ? 30.f : 38.f), 19 * s,
            Paper, "Default", (w - left - 146) * s, 0);
   if (user) {
     const std::string linkedNames = FormatLinkedProviders(user->linkedProviders);
@@ -2158,7 +2158,7 @@ void SettingsState::DrawAccountHeader(const Theme::Canvas &ui) const {
     status = "Cloud saves up to date";
     color = Lime;
   }
-  ui.Label(status, at(left, user ? 87 : 73), 14 * s, color, "Default", (w - left - 28) * s,
+  ui.Label(status, at(left, user ? 87.f : 73.f), 14 * s, color, "Default", (w - left - 28) * s,
            0);
   std::string detail = "Your progress is saved on this device.";
   if (m_observedAuth && m_observedLastSyncMs > 0) {
@@ -2166,7 +2166,7 @@ void SettingsState::DrawAccountHeader(const Theme::Canvas &ui) const {
   }
   if (!m_accountFeedback.empty() && m_feedbackTime > 0)
     detail = m_accountFeedback;
-  ui.Label(detail, at(left, user ? 113 : 103), 12 * s, Muted, "Default", (w - left - 28) * s,
+  ui.Label(detail, at(left, user ? 113.f : 103.f), 12 * s, Muted, "Default", (w - left - 28) * s,
            0);
 }
 
