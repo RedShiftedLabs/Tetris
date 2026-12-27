@@ -127,6 +127,25 @@ std::string HighScoreManager::SanitizeTag(const std::string &raw) {
   return clean.empty() ? "YOU" : clean;
 }
 
+std::string HighScoreManager::Nickname(const std::string &playerName,
+                                       const std::string &handle) {
+  const std::string tag = SanitizeTag(playerName);
+  if (tag != "YOU" || handle.empty()) {
+    return tag;
+  }
+  // Generated handles have a ten-digit hex suffix. Only the full friend ID
+  // is unique. Never substitute a real name from a linked identity provider.
+  const auto split = handle.find('_');
+  if ((handle.starts_with("guest_") || handle.starts_with("player_")) &&
+      handle.size() == split + 11 &&
+      handle.find_first_not_of("0123456789abcdefABCDEF", split + 1) ==
+          std::string::npos) {
+    return SanitizeTag(handle.substr(0, split) + " " +
+                       handle.substr(handle.size() - 5));
+  }
+  return SanitizeTag(handle);
+}
+
 void HighScoreManager::Load() {
   m_scores.clear();
   m_isDirty = false;
@@ -171,6 +190,35 @@ bool HighScoreManager::ClearAllBuckets(const std::filesystem::path &filePath) {
     return false;
   }
   return WriteAllBuckets(filePath, BucketMap{});
+}
+
+int HighScoreManager::ReplacePlaceholderTag(
+    const std::filesystem::path &filePath, const std::string &newTag) {
+  if (filePath.empty()) {
+    return 0;
+  }
+  const std::string target = SanitizeTag(newTag);
+  if (target == "YOU") {
+    return 0;
+  }
+  BucketMap buckets;
+  if (!ReadAllBuckets(filePath, buckets)) {
+    return 0;
+  }
+  int replaced = 0;
+  for (auto &[key, entries] : buckets) {
+    (void)key;
+    for (auto &entry : entries) {
+      if (SanitizeTag(entry.name) == "YOU") {
+        entry.name = target;
+        ++replaced;
+      }
+    }
+  }
+  if (replaced > 0 && !WriteAllBuckets(filePath, buckets)) {
+    return 0;
+  }
+  return replaced;
 }
 
 bool HighScoreManager::IsHighScore(int score) const {

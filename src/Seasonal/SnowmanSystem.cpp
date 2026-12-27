@@ -1,24 +1,138 @@
 #include "SnowmanSystem.h"
 #include "Core/Keys.h"
 #include "Core/Random.h"
+#include "PlatformCrypto.h"
 #include "Seasonal/WinterPixelArt.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <random>
 
 namespace Seasonal {
 
-void SnowmanSystem::ClearAll() { m_snowmen.clear(); }
+namespace {
+bool IsZeroUuid(const WinterUuid &u) noexcept {
+  return std::all_of(u.begin(), u.end(), [](uint8_t b) { return b == 0; });
+}
+
+WinterUuid MakeRandomUuid() {
+  WinterUuid u{};
+  if (!Platform::RandomBytes(u)) {
+    std::random_device rd;
+    for (uint8_t &b : u) {
+      b = static_cast<uint8_t>(rd() & 0xFFu);
+    }
+  }
+  u[6] = static_cast<uint8_t>((u[6] & 0x0Fu) | 0x40u); // UUID v4
+  u[8] = static_cast<uint8_t>((u[8] & 0x3Fu) | 0x80u); // RFC 4122 variant
+  if (IsZeroUuid(u)) {
+    u[0] = 1;
+  }
+  return u;
+}
+} // namespace
+
+void SnowmanSystem::ClearAll() {
+  for (const auto &sm : m_snowmen) {
+    if (!IsZeroUuid(sm.syncUuid)) {
+      m_deletedSnowmanUuids.push_back(sm.syncUuid);
+    }
+  }
+  m_snowmen.clear();
+}
 
 void SnowmanSystem::SetSnowmen(std::vector<SnowmanEntity> entities,
                                uint32_t nextId) {
   m_snowmen = std::move(entities);
   uint32_t maxSeen = 0;
-  for (const auto &s : m_snowmen) {
+  for (auto &s : m_snowmen) {
     maxSeen = std::max(maxSeen, s.id);
+    if (IsZeroUuid(s.syncUuid)) {
+      s.syncUuid = MakeRandomUuid();
+    }
+    for (auto &acc : s.accessories) {
+      if (IsZeroUuid(acc.syncUuid)) {
+        acc.syncUuid = MakeRandomUuid();
+      }
+    }
   }
   m_nextId = std::max(nextId, maxSeen + 1);
+}
+
+bool SnowmanSystem::RemoveSnowman(uint32_t snowmanId) {
+  for (auto it = m_snowmen.begin(); it != m_snowmen.end(); ++it) {
+    if (it->id == snowmanId) {
+      if (!IsZeroUuid(it->syncUuid)) {
+        m_deletedSnowmanUuids.push_back(it->syncUuid);
+      }
+      m_snowmen.erase(it);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool SnowmanSystem::AddAccessory(uint32_t snowmanId, AccessoryAttachment acc) {
+  auto *sm = FindById(snowmanId);
+  if (!sm) {
+    return false;
+  }
+  if (IsZeroUuid(sm->syncUuid)) {
+    sm->syncUuid = MakeRandomUuid();
+  }
+  if (IsZeroUuid(acc.syncUuid)) {
+    acc.syncUuid = MakeRandomUuid();
+  }
+  sm->accessories.push_back(std::move(acc));
+  return true;
+}
+
+bool SnowmanSystem::RemoveAccessory(uint32_t snowmanId, size_t accessoryIndex) {
+  auto *sm = FindById(snowmanId);
+  if (!sm || accessoryIndex >= sm->accessories.size()) {
+    return false;
+  }
+  const auto &acc = sm->accessories[accessoryIndex];
+  if (!IsZeroUuid(sm->syncUuid) && !IsZeroUuid(acc.syncUuid)) {
+    m_deletedAccessoryUuids.emplace_back(sm->syncUuid, acc.syncUuid);
+  }
+  sm->accessories.erase(sm->accessories.begin() +
+                        static_cast<std::ptrdiff_t>(accessoryIndex));
+  return true;
+}
+
+bool SnowmanSystem::RemoveAccessoryByUuid(uint32_t snowmanId,
+                                          const WinterUuid &accUuid) {
+  auto *sm = FindById(snowmanId);
+  if (!sm || IsZeroUuid(accUuid)) {
+    return false;
+  }
+  for (size_t i = 0; i < sm->accessories.size(); ++i) {
+    if (sm->accessories[i].syncUuid == accUuid) {
+      return RemoveAccessory(snowmanId, i);
+    }
+  }
+  return false;
+}
+
+std::vector<WinterUuid> SnowmanSystem::TakeDeletedSnowmanUuids() {
+  std::vector<WinterUuid> out = std::move(m_deletedSnowmanUuids);
+  m_deletedSnowmanUuids.clear();
+  return out;
+}
+
+std::vector<std::pair<WinterUuid, WinterUuid>>
+SnowmanSystem::TakeDeletedAccessoryUuids() {
+  std::vector<std::pair<WinterUuid, WinterUuid>> out =
+      std::move(m_deletedAccessoryUuids);
+  m_deletedAccessoryUuids.clear();
+  return out;
+}
+
+void SnowmanSystem::ClearPendingTombstones() {
+  m_deletedSnowmanUuids.clear();
+  m_deletedAccessoryUuids.clear();
 }
 
 SnowmanEntity *SnowmanSystem::FindById(uint32_t id) {
@@ -168,12 +282,16 @@ uint32_t SnowmanSystem::PlaceSnowball(glm::vec2 pos, float radius,
                           nullptr) &&
       bestIdx < m_snowmen.size()) {
     SnowmanEntity *bestTarget = &m_snowmen[bestIdx];
+    if (IsZeroUuid(bestTarget->syncUuid)) {
+      bestTarget->syncUuid = MakeRandomUuid();
+    }
     bestTarget->parts.push_back({bestSnapRel.x, bestSnapRel.y, r, 1.0f});
     if (autoAccessorize && IsSnowman(*bestTarget)) {
       if (bestTarget->accessories.empty()) {
         bestTarget->accessories.push_back(
             {WinterSprite::AccCarrot, bestSnapRel.x + 2.0f,
-             bestSnapRel.y + r * 0.08f, 0.85f, 0.0f, false});
+             bestSnapRel.y + r * 0.08f, 0.85f, 0.0f, false,
+             MakeRandomUuid()});
         const bool crownUnlocked = (unlockedMask & kAccGoldCrownBit) != 0;
         const WinterSprite hat =
             (crownUnlocked && Random::Int(0, 4) == 0)
@@ -181,15 +299,18 @@ uint32_t SnowmanSystem::PlaceSnowball(glm::vec2 pos, float radius,
                 : (Random::Int(0, 1) ? WinterSprite::AccTopHat
                                      : WinterSprite::AccBeanie);
         bestTarget->accessories.push_back(
-            {hat, bestSnapRel.x, bestSnapRel.y + r * 0.90f, 1.0f, 0.0f, false});
+            {hat, bestSnapRel.x, bestSnapRel.y + r * 0.90f, 1.0f, 0.0f, false,
+             MakeRandomUuid()});
         bestTarget->accessories.push_back(
             {Random::Int(0, 1) ? WinterSprite::AccScarfRed
                                : WinterSprite::AccScarfMint,
-             bestSnapRel.x, bestSnapRel.y - r * 0.82f, 1.0f, 0.0f, false});
+             bestSnapRel.x, bestSnapRel.y - r * 0.82f, 1.0f, 0.0f, false,
+             MakeRandomUuid()});
         if (Random::Int(0, 3) == 0) {
           bestTarget->accessories.push_back(
               {WinterSprite::AccGlasses, bestSnapRel.x,
-               bestSnapRel.y + r * 0.16f, 0.92f, 0.0f, false});
+               bestSnapRel.y + r * 0.16f, 0.92f, 0.0f, false,
+               MakeRandomUuid()});
         }
       }
       if (bestTarget->parts.size() >= 3) {
@@ -204,12 +325,13 @@ uint32_t SnowmanSystem::PlaceSnowball(glm::vec2 pos, float radius,
           const auto &mid = bestTarget->parts[bestTarget->parts.size() - 2];
           bestTarget->accessories.push_back(
               {WinterSprite::AccStickArm, mid.relX - mid.radius * 0.95f,
-               mid.relY, 0.95f, 0.0f, true});
+               mid.relY, 0.95f, 0.0f, true, MakeRandomUuid()});
           bestTarget->accessories.push_back(
               {WinterSprite::AccStickArm, mid.relX + mid.radius * 0.95f,
-               mid.relY, 0.95f, 0.0f, false});
+               mid.relY, 0.95f, 0.0f, false, MakeRandomUuid()});
           bestTarget->accessories.push_back(
-              {WinterSprite::AccButtons, mid.relX, mid.relY, 0.90f, 0.0f, false});
+              {WinterSprite::AccButtons, mid.relX, mid.relY, 0.90f, 0.0f, false,
+               MakeRandomUuid()});
         }
       }
     }
@@ -220,6 +342,7 @@ uint32_t SnowmanSystem::PlaceSnowball(glm::vec2 pos, float radius,
   // Drop as a plain single snowball on the floor (NOT a snowman until topped by another ball).
   SnowmanEntity sm;
   sm.id = m_nextId++;
+  sm.syncUuid = MakeRandomUuid();
   constexpr std::array kNames{"Frosty", "Pip", "Flurry", "Mochi", "Blizzard",
                               "Olaf Jr."};
   sm.name = kNames[sm.id % kNames.size()];
@@ -247,6 +370,9 @@ bool SnowmanSystem::TryPickUpLooseSnowball(glm::vec2 pos, glm::vec2 screen,
     if (glm::dot(diff, diff) <= hitR * hitR) {
       outRadius = p.radius;
       outCenter = worldCenter;
+      if (!IsZeroUuid(sm.syncUuid)) {
+        m_deletedSnowmanUuids.push_back(sm.syncUuid);
+      }
       m_snowmen.erase(m_snowmen.begin() + i);
       return true;
     }
@@ -337,6 +463,9 @@ SnowmanSystem::HandleInput(const InputManager &input, glm::vec2 mouseFb,
       const auto &sm = m_snowmen[static_cast<size_t>(i)];
       if (HitSnowman(sm, mouseFb, screen, snow)) {
         res.hitPos = BaseOrigin(sm, screen, snow) + glm::vec2(0.0f, 32.0f);
+        if (!IsZeroUuid(sm.syncUuid)) {
+          m_deletedSnowmanUuids.push_back(sm.syncUuid);
+        }
         m_snowmen.erase(m_snowmen.begin() + i);
         res.consumed = true;
         res.mutated = true;

@@ -4,12 +4,16 @@
 #include "Seasonal/SnowSimulation.h"
 #include "Seasonal/WinterAtlasData.h"
 #include "UI/Theme.h"
+#include <array>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Seasonal {
+
+using WinterUuid = std::array<uint8_t, 16>;
 
 struct SnowballPart {
   float relX = 0.0f;
@@ -25,6 +29,7 @@ struct AccessoryAttachment {
   float scale = 1.0f;
   float rotation = 0.0f;
   bool flipX = false;
+  WinterUuid syncUuid{};
 };
 
 struct SnowmanEntity {
@@ -34,7 +39,8 @@ struct SnowmanEntity {
   std::vector<SnowballPart> parts;
   std::vector<AccessoryAttachment> accessories;
 
-  // Ephemeral animation state (not serialized)
+  // Ephemeral animation & sync sidecar state (not serialized in winter.tsav)
+  WinterUuid syncUuid{};
   float blinkTimer = 2.4f;
   float waveTimer = 0.0f;
   float bouncePhase = 0.0f;
@@ -63,6 +69,15 @@ public:
   [[nodiscard]] size_t SnowmanCount() const;
   [[nodiscard]] bool IsSnowmanId(uint32_t id) const;
   void SetSnowmen(std::vector<SnowmanEntity> entities, uint32_t nextId = 0);
+
+  bool RemoveSnowman(uint32_t snowmanId);
+  bool AddAccessory(uint32_t snowmanId, AccessoryAttachment acc);
+  bool RemoveAccessory(uint32_t snowmanId, size_t accessoryIndex);
+  bool RemoveAccessoryByUuid(uint32_t snowmanId, const WinterUuid &accUuid);
+  [[nodiscard]] std::vector<WinterUuid> TakeDeletedSnowmanUuids();
+  [[nodiscard]] std::vector<std::pair<WinterUuid, WinterUuid>>
+  TakeDeletedAccessoryUuids();
+  void ClearPendingTombstones();
 
   // Stacks vertically onto a nearby snowball (forming a snowman at 2+ parts),
   // or rests on the floor as a plain single snowball until topped by another ball.
@@ -110,6 +125,8 @@ public:
 private:
   std::vector<SnowmanEntity> m_snowmen;
   uint32_t m_nextId = 1;
+  std::vector<WinterUuid> m_deletedSnowmanUuids;
+  std::vector<std::pair<WinterUuid, WinterUuid>> m_deletedAccessoryUuids;
 
   [[nodiscard]] SnowmanEntity *FindById(uint32_t id);
   [[nodiscard]] const SnowmanEntity *FindById(uint32_t id) const;

@@ -77,6 +77,14 @@ namespace Seasonal {
     [[nodiscard]] const WinterSaveData &SaveData() const {
       return m_saveData;
     }
+    [[nodiscard]] WinterSyncState &SyncState() {
+      return m_syncState;
+    }
+    [[nodiscard]] const WinterSyncState &SyncState() const {
+      return m_syncState;
+    }
+    void ApplyMergedWinter(WinterSaveData data, WinterSyncState sync,
+                           bool persistToDisk = true);
     void MarkDirty() {
       m_dirty = true;
     }
@@ -88,6 +96,9 @@ namespace Seasonal {
   private:
     std::filesystem::path m_saveDir;
     WinterSaveData m_saveData;
+    WinterSyncState m_syncState;
+    std::vector<WinterUuid> m_pendingDeletedSnowmen;
+    std::vector<std::pair<WinterUuid, WinterUuid>> m_pendingDeletedAccessories;
     SnowSimulation m_snow;
     SnowballSystem m_snowballs;
     SnowmanSystem m_snowmen;

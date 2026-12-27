@@ -16,17 +16,23 @@ enum class Category : int {
   Audio = 3,
   Controls = 4,
   Performance = 5,
-  SavesReset = 6,
-  Count = 7,
+  Profile = 6,
+  Account = 7,
+  SavesReset = 8,
+  Count = 9,
 };
 
 enum class ItemKind {
   TagEdit,
+  Portrait,
+  FrameColor,
   Meter,
   Toggle,
   Stepper,
   Action,
   ActionConfirm,
+  PrimaryAction,
+  Disclosure,
   KeyBind,
   InfoReadout,
 };
@@ -42,12 +48,16 @@ struct Item {
   std::function<float()> meterFraction;
   std::function<void(int dir)> adjust;
   std::function<void()> activate;
+  std::function<glm::vec4()> valueColor = {};
+  std::string icon = {};
 };
 
 struct RowHit {
   glm::vec2 center{};
   glm::vec2 size{};
 };
+
+void DrawSaveCloud(const Theme::Canvas &ui, glm::vec2 center, float scale);
 
 void DrawSettingRow(const Theme::Canvas &ui, const Item &item,
                     glm::vec2 center, glm::vec2 size, float scale,

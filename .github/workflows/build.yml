@@ -1,6 +1,9 @@
 name: Desktop builds
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+  pull_request:
 
 permissions:
   contents: read
@@ -10,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -22,9 +25,40 @@ jobs:
             libvulkan-dev mesa-vulkan-drivers \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
             libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
-            libegl1-mesa-dev libasound2-dev libudev-dev xvfb xauth libgl1-mesa-dri
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+            libegl1-mesa-dev libasound2-dev libudev-dev xvfb xauth libgl1-mesa-dri \
+            libssl-dev libsecret-1-dev ffmpeg
+      - name: Prepare Direct3D shaders before CMake collects assets
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\dxc.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$dxc) { throw "Windows SDK shader compiler missing" }
+          $env:Path = "$($dxc.DirectoryName);$env:Path"
+          python scripts/CompileShaders.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install audio encoder
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/encoder" imageio-ffmpeg==0.6.0
+          python3 - <<'PY'
+          import os, pathlib, shutil, sys
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "encoder"
+          sys.path.insert(0, str(root))
+          import imageio_ffmpeg
+          shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), root / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
+          with open(os.environ["GITHUB_PATH"], "a") as path:
+              print(root, file=path)
+          PY
+      - name: Configure portable build
+        shell: bash
+        run: |
+          args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            args+=("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DTETRIS_INSTALL_MACOS_APP=OFF)
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DTETRIS_USE_SYSTEM_LIBS=OFF -DTETRIS_COMPACT_AUDIO=ON "${args[@]}"
       - name: Build
         run: cmake --build build --config Release --parallel 4
       - name: Test gameplay, saves, controllers and networking
@@ -37,3 +71,41 @@ jobs:
           SDL_VIDEO_DRIVER: x11
       - name: Stage executable and game data
         run: cmake --install build --config Release --prefix dist
+
+      - name: Verify and package desktop app
+        shell: bash
+        run: |
+          set -eu
+          mkdir packages
+          case "$RUNNER_OS" in
+            macOS)
+              app=dist/Tetris.app
+              exe="$app/Contents/MacOS/Tetris"
+              codesign --verify --strict "$app"
+              lipo -verify_arch arm64 x86_64 "$exe"
+              otool -L "$exe"
+              if otool -L "$exe" | grep -E '^[[:space:]]' | grep -Ev '(/usr/lib/|/System/Library/)'; then exit 1; fi
+              test -f "$app/Contents/Resources/data/shaders/msl/sprite.vert.msl"
+              ditto -c -k --keepParent "$app" packages/Tetris-macOS-universal.zip
+              ;;
+            Windows)
+              test -s dist/bin/Tetris.exe
+              test "$(find dist/bin/data/shaders/dxil -name '*.dxil' | wc -l)" -eq "$(find shaders -name '*.vert' -o -name '*.frag' | wc -l)"
+              mv dist/bin Tetris
+              7z a -tzip -mx=9 packages/Tetris-Windows-x64.zip Tetris
+              ;;
+            Linux)
+              ldd dist/bin/Tetris | tee "$RUNNER_TEMP/libs"
+              ! grep -q 'not found' "$RUNNER_TEMP/libs" || exit 1
+              SDL_AUDIO_DRIVER=dummy TETRIS_ONLINE_URL='' xvfb-run -a dist/bin/Tetris --smoke-test
+              mkdir Tetris
+              mv dist/bin dist/share Tetris/
+              tar czf packages/Tetris-Linux-x86_64.tar.gz Tetris
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0

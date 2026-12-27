@@ -6,6 +6,7 @@
 #include "Icons.h"
 #include "Keys.h"
 #include "MainMenuState.h"
+#include "OnlineClient.h"
 #include "Paths.h"
 #include "Random.h"
 #include "RenderUtils.h"
@@ -49,8 +50,19 @@ GameplayState::GameplayState(std::shared_ptr<TetrisGame> run)
                m_tetrisGame->GoalLines(), m_tetrisGame->Seed(), false},
       m_mode(m_tetrisGame->Mode()), m_resumed(true), m_recordReplay(false) {}
 
+GameplayState::~GameplayState() {
+  if (m_alive) {
+    *m_alive = false;
+  }
+}
+
 void GameplayState::OnEnter(Application *app) {
   m_app = app;
+  if (!m_alive) {
+    m_alive = std::make_shared<bool>(true);
+  } else {
+    *m_alive = true;
+  }
   m_ui = std::make_unique<UI>();
 
   if (!m_tetrisGame) {
@@ -62,6 +74,9 @@ void GameplayState::OnEnter(Application *app) {
 }
 
 void GameplayState::OnExit() {
+  if (m_alive) {
+    *m_alive = false;
+  }
   StopTagEdit();
   if (!m_isReplay && !m_saved && m_tetrisGame && !m_tetrisGame->IsGameOver())
     Checkpoint();
@@ -74,7 +89,11 @@ void GameplayState::OnExit() {
 }
 
 HighScoreManager *GameplayState::Scores() const {
-  return m_app->GetHighScoreManager(m_mode, m_tetrisGame->Seed(),
+  const uint32_t seedKey =
+      (m_mode == GameMode::Daily)
+          ? (m_config.dailyDate ? m_config.dailyDate : DailySeed())
+          : m_tetrisGame->Seed();
+  return m_app->GetHighScoreManager(m_mode, seedKey,
                                     m_tetrisGame->GoalLines());
 }
 
@@ -112,12 +131,24 @@ void GameplayState::StopTagEdit() {
 }
 
 void GameplayState::CommitTagEdit() {
-  const std::string clean = HighScoreManager::SanitizeTag(m_tagDraft);
-  m_app->profile.settings.playerName = clean;
+  if (!Profile::ValidNickname(m_tagDraft)) {
+    StopTagEdit();
+    m_app->GetAudioManager()->Play(SFX_ID::Error);
+    SetupGameOverUI();
+    return;
+  }
+  m_app->profile.settings.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
+  const std::string clean = m_app->PlayerNickname();
   m_app->profile.Save();
+  if (auto *online = m_app->Online()) {
+    online->Sync().NotifySettingsSaved(m_app->profile.settings, false);
+  }
   if (m_isNewHighScore && m_highScorePosition > 0) {
     Scores()->RenameEntry(m_highScorePosition, clean);
     Scores()->Save();
+    if (auto *online = m_app->Online()) {
+      online->Sync().NotifyRecordsChanged(false, false);
+    }
   }
   if (!m_lastReplay.Empty()) {
     m_lastReplay.playerName = clean;
@@ -125,9 +156,20 @@ void GameplayState::CommitTagEdit() {
     if (!savesDir.empty()) {
       (void)m_lastReplay.Save(ReplayData::LastPath(savesDir));
       if (m_personalBest) {
-        (void)m_lastReplay.Save(ReplayData::BestPath(
-            savesDir, m_mode, m_tetrisGame->GoalLines()));
+        const auto bestPath =
+            ReplayData::BestPath(savesDir, m_mode, m_tetrisGame->GoalLines());
+        if (m_lastReplay.Save(bestPath)) {
+          if (auto *online = m_app->Online()) {
+            online->Sync().NotifyBestReplayChanged(bestPath.stem().string(),
+                                                   false);
+          }
+        }
       }
+    }
+  }
+  if (auto *online = m_app->Online()) {
+    if (online->IsConfigured() && online->IsAuthenticated()) {
+      online->RequestSyncNow();
     }
   }
   StopTagEdit();
@@ -328,9 +370,11 @@ void GameplayState::Render(Application *app, Renderer *renderer) {
   renderer->BeginFrame(ui.projection);
   const auto &scores = Scores()->GetScores();
   const int pbMs = m_pbGhostReplay ? m_pbGhostReplay->elapsedMs : 0;
+  const int pbScore = m_pbGhostReplay ? m_pbGhostReplay->finalScore : 0;
   m_ui->Render(ui, *m_tetrisGame, scores.empty() ? 0 : scores.front().score,
                app->profile.settings.players[0], app->GetInputManager(),
-               m_isReplay, m_replaySpeed, m_pbGhostGame.get(), pbMs);
+               m_isReplay, m_replaySpeed, m_pbGhostGame.get(), pbMs,
+               m_ghostLabel, pbScore);
   DrawButtons(ui, m_hudButtons, m_selectedHudButton);
   const float s = m_ui->Scale();
   const auto center = m_ui->BoardCenter();
@@ -542,8 +586,11 @@ void GameplayState::Checkpoint() {
   }
   m_saved = m_app->runs.Save(*m_tetrisGame);
   m_sinceSave = 0;
-  if (!m_saved)
+  if (!m_saved) {
     SDL_Log("Could not save %s run", ModeName(m_mode));
+  } else if (m_app && m_app->Online()) {
+    m_app->Online()->Sync().NotifyCheckpointChanged(m_mode, false);
+  }
 }
 
 void GameplayState::ResetGame() {
@@ -592,6 +639,11 @@ void GameplayState::PrepareRun() {
   m_pbGhostReplay.reset();
   m_pbGhostGame.reset();
   m_pbGhostInput = {};
+  m_ghostLabel =
+      m_config.ghostLabel.empty() ? "PB GHOST" : m_config.ghostLabel;
+  m_lbSubmitState = LbSubmitState::None;
+  m_lbSubmitStatus.clear();
+  ++m_lbSubmitToken;
 
   if (m_isReplay) {
     m_replaySpeed = 1;
@@ -610,9 +662,16 @@ void GameplayState::PrepareRun() {
     if (m_recordReplay) {
       const auto &cfg = m_app->profile.settings;
       m_recorder.Begin(*m_tetrisGame, cfg.delay, cfg.rate, cfg.sdf,
-                       cfg.playerName);
+                       m_app->PlayerNickname());
     }
-    if (m_mode == GameMode::Sprint && m_config.ghostRacer) {
+    if (m_config.ghostReplay && !m_config.ghostReplay->Empty() &&
+        m_mode != GameMode::Zen && !IsVersus(m_mode)) {
+      m_pbGhostReplay = *m_config.ghostReplay;
+      m_pbGhostGame = std::make_unique<TetrisGame>(
+          m_pbGhostReplay->mode, nullptr, m_pbGhostReplay->seed, false,
+          m_pbGhostReplay->startLevel, m_pbGhostReplay->targetLines);
+      m_pbGhostReader.Reset(*m_pbGhostReplay);
+    } else if (m_mode == GameMode::Sprint && m_config.ghostRacer) {
       const auto savesDir = Paths::HighScores().parent_path();
       if (auto pb = ReplayData::Load(ReplayData::BestPath(
               savesDir, GameMode::Sprint, m_tetrisGame->GoalLines()))) {
@@ -622,6 +681,7 @@ void GameplayState::PrepareRun() {
               GameMode::Sprint, nullptr, m_pbGhostReplay->seed, false,
               m_pbGhostReplay->startLevel, m_pbGhostReplay->targetLines);
           m_pbGhostReader.Reset(*m_pbGhostReplay);
+          m_ghostLabel = "PB GHOST";
         }
       }
     }
@@ -801,12 +861,14 @@ struct ResultsLayout {
   float headerY = 0.f;
   float buttonY = 0.f;
   glm::vec2 center{};
-  ResultsLayout(Application *app, size_t count, size_t unlocks, bool showTag) {
+  ResultsLayout(Application *app, size_t count, size_t unlocks, bool showTag,
+                bool hasStatus) {
     const auto screen = app->GetFramebufferDimensions();
     const size_t shown = std::min<size_t>(count, 10);
 
-    tagY = 148.f;
-    boxTop = showTag ? 204.f : 162.f;
+    const float statusExtra = hasStatus ? 24.f : 0.f;
+    tagY = 148.f + statusExtra;
+    boxTop = (showTag ? 204.f : 162.f) + statusExtra;
     row2Y = boxTop + 64.f;
     unlockY = row2Y + 56.f;
     headerY =
@@ -828,9 +890,10 @@ struct ResultsLayout {
 
 void GameplayState::SetupGameOverUI() {
   const bool showTag = m_isNewHighScore && !m_isReplay;
+  const bool hasStatus = !m_isReplay && !m_lbSubmitStatus.empty();
   const ResultsLayout layout(
       m_app, Scores()->GetScores().size(),
-      m_unlocks.size() > 4 ? 5 : m_unlocks.size(), showTag);
+      m_unlocks.size() > 4 ? 5 : m_unlocks.size(), showTag, hasStatus);
   const float s = layout.scale;
   m_gameOverButtons.clear();
   const float y = layout.buttonY;
@@ -839,9 +902,9 @@ void GameplayState::SetupGameOverUI() {
   if (showTag) {
     const std::string tagBtn =
         m_editingTag
-            ? ("Name: " + (m_tagDraft.empty() ? "_" : m_tagDraft + "_") +
+            ? ("Nickname: " + (m_tagDraft.empty() ? "_" : m_tagDraft + "_") +
                "  [Enter]")
-            : ("Name: " + m_app->profile.settings.playerName + "  (Edit)");
+            : ("Nickname: " + m_app->PlayerNickname() + "  (Edit)");
     m_gameOverButtons.emplace_back(
         tagBtn.c_str(), layout.At(0, layout.tagY), glm::vec2(360, 34) * s,
         [this] {
@@ -849,7 +912,8 @@ void GameplayState::SetupGameOverUI() {
             CommitTagEdit();
           } else {
             m_editingTag = true;
-            m_tagDraft = m_app->profile.settings.playerName;
+            const auto &name = m_app->profile.settings.playerName;
+            m_tagDraft = name == "YOU" ? "" : name;
             SDL_StartTextInput(m_app->GetWindow());
             m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
             SetupGameOverUI();
@@ -895,9 +959,10 @@ void GameplayState::RenderGameOver(const Theme::Canvas &baseUi) {
       baseUi.renderer, baseUi.fonts,
       ModalPopProjection(baseUi.projection, screen * .5f, m_overlayAnim)};
   const bool showTag = m_isNewHighScore && !m_isReplay;
+  const bool hasStatus = !m_isReplay && !m_lbSubmitStatus.empty();
   const ResultsLayout layout(
       m_app, Scores()->GetScores().size(),
-      m_unlocks.size() > 4 ? 5 : m_unlocks.size(), showTag);
+      m_unlocks.size() > 4 ? 5 : m_unlocks.size(), showTag, hasStatus);
   const float s = layout.scale;
   ui.Dialog(screen, glm::vec2(480, layout.height) * s, s, 1.f, false);
   bool sprint = m_mode == GameMode::Sprint;
@@ -917,6 +982,26 @@ void GameplayState::RenderGameOver(const Theme::Canvas &baseUi) {
   ui.Label(sprint ? FormatTime(m_tetrisGame->ElapsedMs())
                   : PaddedNumber(m_tetrisGame->GetScore(), 6),
            layout.At(0, 104), 28 * s, Paper, "Title", 372 * s);
+  if (hasStatus) {
+    glm::vec4 statusCol = Muted;
+    switch (m_lbSubmitState) {
+    case LbSubmitState::Pending:
+      statusCol = Tint(Blue, 0.35f);
+      break;
+    case LbSubmitState::Verified:
+      statusCol = Lime;
+      break;
+    case LbSubmitState::Failed:
+      statusCol = HolidayGold;
+      break;
+    case LbSubmitState::LocalOnly:
+    case LbSubmitState::None:
+      statusCol = Muted;
+      break;
+    }
+    ui.Label(m_lbSubmitStatus, layout.At(0, 136), 11.5f * s, statusCol,
+             "Default", 420 * s);
+  }
 
   const float boxTop = layout.boxTop;
   const auto &game = *m_tetrisGame;
@@ -1054,6 +1139,27 @@ void GameplayState::FinishRun(Application *app) {
   app->CheckLiveAchievements(game, finCtx);
   app->PopulateSeasonalAchievementCtx(finCtx);
   app->profile.Finish(game, false, &finCtx);
+
+  Statistics runDelta{};
+  runDelta.runs = 1;
+  runDelta.lines = game.GetLinesCleared();
+  runDelta.pieces = game.Pieces();
+  runDelta.quads = game.Quads();
+  runDelta.doubles = game.Doubles();
+  runDelta.triples = game.Triples();
+  runDelta.spins = game.Spins();
+  runDelta.tSpinDoubles = game.TSpinDoubles();
+  runDelta.perfects = game.PerfectClears();
+  runDelta.combo = game.BestCombo();
+  runDelta.sprints =
+      (game.Mode() == GameMode::Sprint && game.Completed()) ? 1 : 0;
+  runDelta.holds = game.Holds();
+  runDelta.drops = game.HardDrops();
+  runDelta.flips180 = game.Flips180();
+  runDelta.garbageCanceled = finCtx.versusGarbageCanceled;
+  runDelta.timeMs = game.ElapsedMs();
+  runDelta.unlockedBits = app->profile.stats.unlockedBits;
+
   const auto after = app->profile.stats.Unlocked();
   for (size_t i = 0; i < after.size(); i++)
     if (after[i] && !m_startAchievements[i])
@@ -1062,6 +1168,8 @@ void GameplayState::FinishRun(Application *app) {
   const auto savesDir = Paths::HighScores().parent_path();
   if (m_recordReplay) {
     m_lastReplay = m_recorder.Finish(game);
+    // The nickname can change in Settings while a run is paused.
+    m_lastReplay.playerName = app->PlayerNickname();
     if (!savesDir.empty()) {
       (void)m_lastReplay.Save(ReplayData::LastPath(savesDir));
     }
@@ -1071,9 +1179,109 @@ void GameplayState::FinishRun(Application *app) {
     CheckAndHandleHighScore(m_mode == GameMode::Sprint ? game.ElapsedMs()
                                                        : game.GetScore());
 
+  std::string bestReplaySlotKey;
   if (m_personalBest && m_recordReplay && !savesDir.empty()) {
-    (void)m_lastReplay.Save(
-        ReplayData::BestPath(savesDir, m_mode, game.GoalLines()));
+    const auto bestPath =
+        ReplayData::BestPath(savesDir, m_mode, game.GoalLines());
+    if (m_lastReplay.Save(bestPath)) {
+      bestReplaySlotKey = bestPath.stem().string();
+    }
+  }
+
+  if (auto *online = app->Online()) {
+    online->Sync().QueueStatsEvent(runDelta, false);
+    if (m_isNewHighScore) {
+      online->Sync().NotifyRecordsChanged(false, false);
+    }
+    if (!bestReplaySlotKey.empty()) {
+      online->Sync().NotifyBestReplayChanged(bestReplaySlotKey, false);
+    }
+    if (online->IsConfigured() && online->IsAuthenticated()) {
+      online->RequestSyncNow();
+    }
+  }
+
+  const bool isRankedMode =
+      (m_mode == GameMode::Marathon || m_mode == GameMode::Sprint ||
+       m_mode == GameMode::Ultra || m_mode == GameMode::Daily);
+  if (!m_recordReplay) {
+    m_lbSubmitState = LbSubmitState::LocalOnly;
+    m_lbSubmitStatus = "Unranked · Resumed run";
+  } else if (!isRankedMode) {
+    m_lbSubmitState = LbSubmitState::LocalOnly;
+    m_lbSubmitStatus = "Local only · Unranked mode";
+  } else {
+    const bool scoreEligible =
+        (m_mode == GameMode::Sprint ? game.Completed() : game.GetScore() > 0);
+    const bool dailyEligible =
+        (m_mode != GameMode::Daily || m_config.dailyServerVerified);
+    const bool spanTickEligible =
+        !m_lastReplay.Empty() && m_lastReplay.TotalTicks() <= 72000u &&
+        m_lastReplay.spans.size() <= 60000u;
+    std::vector<uint8_t> serializedReplay;
+    bool sizeEligible = false;
+    if (scoreEligible && dailyEligible && spanTickEligible) {
+      serializedReplay = ReplayData::SerializeBytes(m_lastReplay);
+      sizeEligible =
+          !serializedReplay.empty() && serializedReplay.size() <= 262144u;
+    }
+
+    auto *online = app->Online();
+    if (!scoreEligible) {
+      m_lbSubmitState = LbSubmitState::LocalOnly;
+      m_lbSubmitStatus = (m_mode == GameMode::Sprint)
+                             ? "Unranked · Incomplete Sprint"
+                             : "Unranked · Score 0";
+    } else if (!dailyEligible) {
+      m_lbSubmitState = LbSubmitState::LocalOnly;
+      m_lbSubmitStatus = "Local only · Offline/past Daily seed";
+    } else if (!spanTickEligible || !sizeEligible) {
+      m_lbSubmitState = LbSubmitState::LocalOnly;
+      m_lbSubmitStatus = "Local only · Replay exceeds 256 KB / 20m limit";
+    } else if (!online || !online->IsConfigured()) {
+      m_lbSubmitState = LbSubmitState::LocalOnly;
+      m_lbSubmitStatus = "Local only · Offline";
+    } else if (!online->IsAuthenticated()) {
+      m_lbSubmitState = LbSubmitState::LocalOnly;
+      m_lbSubmitStatus = "Local only · Sign in for global rank";
+    } else {
+      m_lbSubmitState = LbSubmitState::Pending;
+      m_lbSubmitStatus = "Submitting replay...";
+      const uint64_t token = ++m_lbSubmitToken;
+      online->Leaderboards().SubmitReplayBytes(
+          serializedReplay,
+          [this, alive = m_alive, token, mode = m_mode](
+              bool ok, Online::ReplaySubmitResult res,
+              Online::OnlineNotice notice) {
+            if (!*alive || token != m_lbSubmitToken) {
+              return;
+            }
+            if (ok && res.accepted) {
+              m_lbSubmitState = LbSubmitState::Verified;
+              if (mode == GameMode::Daily && res.rankDaily) {
+                m_lbSubmitStatus =
+                    std::string(res.pbDaily ? "New PB · Daily #"
+                                            : "Verified · Daily #") +
+                    std::to_string(*res.rankDaily);
+              } else if (res.pbAllTime && res.rankAllTime) {
+                m_lbSubmitStatus =
+                    "New PB · Global #" + std::to_string(*res.rankAllTime);
+              } else if (res.rankAllTime) {
+                m_lbSubmitStatus =
+                    "Verified · Global #" + std::to_string(*res.rankAllTime);
+              } else {
+                m_lbSubmitStatus = "Verified on global leaderboard";
+              }
+            } else {
+              m_lbSubmitState = LbSubmitState::Failed;
+              if (notice.IsQuotaShed()) {
+                m_lbSubmitStatus = "Quota limit — saved locally";
+              } else {
+                m_lbSubmitStatus = "Submission failed — saved locally";
+              }
+            }
+          });
+    }
   }
 
   if (m_personalBest) {
@@ -1218,7 +1426,7 @@ void GameplayState::CheckAndHandleHighScore(int finalScore) {
                    : m_mode == GameMode::Sprint
                        ? finalScore < entries.front().score
                        : finalScore > entries.front().score;
-  scores->AddScore(finalScore, m_app->profile.settings.playerName,
+  scores->AddScore(finalScore, m_app->PlayerNickname(),
                    m_tetrisGame->GetLinesCleared(), m_tetrisGame->GetLevel(),
                    m_tetrisGame->ElapsedMs());
   m_isNewHighScore = true;

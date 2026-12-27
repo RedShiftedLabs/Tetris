@@ -45,9 +45,14 @@ public:
   }
 
   static constexpr size_t kMaxTagLength = 20;
+  // Resolve the legacy "YOU" placeholder without changing the saved preference.
+  static std::string Nickname(const std::string &playerName,
+                              const std::string &handle);
   static std::string SanitizeTag(const std::string &raw);
   static void AppendTagInput(std::string &draft, const char *text);
   static bool ClearAllBuckets(const std::filesystem::path &filePath);
+  static int ReplacePlaceholderTag(const std::filesystem::path &filePath,
+                                   const std::string &newTag);
 
 private:
   std::vector<ScoreEntry> m_scores;

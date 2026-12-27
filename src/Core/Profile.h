@@ -101,6 +101,10 @@ struct Settings {
   bool adaptiveQuality = true;
   int uiScalePct = 100; // 85..125
 
+  static constexpr int kAvatarCount = 8;
+  static constexpr int kFrameCount = 8;
+  uint8_t avatar = 0;
+  uint8_t avatarFrame = 0;
   std::string playerName = "YOU";
   std::array<Bindings, 2> players{
     { { {
@@ -147,7 +151,10 @@ struct Profile {
   Settings settings;
   Statistics stats;
   void Load(const  std::filesystem::path &directory);
-  void Save() const;
+  bool Save() const;
+  [[nodiscard]] static bool ValidNickname(const std::string &name);
+  [[nodiscard]] bool SetupComplete() const;
+  [[nodiscard]] bool CompleteSetup(const std::string &name);
   void Finish(const TetrisGame &game, bool won = false,
               const AchievementContext *ctx = nullptr);
 

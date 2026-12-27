@@ -17,6 +17,7 @@ compile_commands.json
 build.ninja
 rules.ninja
 /.install-macos-app
+/.tetris-*-identity
 
 # Compiled binaries, libraries, debug symbols, and bundles
 *.o
@@ -85,3 +86,9 @@ Desktop.ini
 *.log
 /data/highscores.txt
 /saves/
+
+# Backend (Cloudflare Worker)
+backend/node_modules/
+backend/.wrangler/
+backend/.dev.vars
+backend/dist/

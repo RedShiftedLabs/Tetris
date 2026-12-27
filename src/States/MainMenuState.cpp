@@ -1,10 +1,12 @@
 #include "MainMenuState.h"
+#include "UI/Avatar.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
 #include "GuideState.h"
 #include "HighScoreManager.h"
 #include "Icons.h"
 #include "Keys.h"
+#include "OnlineClient.h"
 #include "Paths.h"
 #include "RenderUtils.h"
 #include "Seasonal/WinterWorld.h"
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <random>
@@ -49,6 +52,22 @@ std::string FormatShortDuration(int64_t ms) {
   }
   return std::to_string(secs) + "s";
 }
+std::string FormatUtcDate(int64_t unixMs) {
+  if (unixMs <= 0) {
+    return "----";
+  }
+  using namespace std::chrono;
+  const sys_days dp{floor<days>(milliseconds{unixMs})};
+  const year_month_day ymd{dp};
+  if (!ymd.ok()) {
+    return "----";
+  }
+  auto two = [](unsigned v) {
+    return (v < 10 ? "0" : "") + std::to_string(v);
+  };
+  return std::to_string(int(ymd.year())) + "-" +
+         two(unsigned(ymd.month())) + "-" + two(unsigned(ymd.day()));
+}
 bool HitRect(glm::vec2 p, glm::vec2 center, glm::vec2 size) {
   return std::abs(p.x - center.x) <= size.x * 0.5f &&
          std::abs(p.y - center.y) <= size.y * 0.5f;
@@ -57,12 +76,19 @@ struct RecordsGeometry {
   float panelW = 680.f;
   glm::vec2 cardCenter{};
   glm::vec2 cardSize{};
+  std::array<std::pair<glm::vec2, glm::vec2>, 3> scopeTabRects{};
   std::array<std::pair<glm::vec2, glm::vec2>, 5> modeTabRects{};
+  std::array<std::pair<glm::vec2, glm::vec2>, 4> periodTabRects{};
   std::array<std::pair<glm::vec2, glm::vec2>, 3> sprintTargetRects{};
   std::array<std::pair<glm::vec2, glm::vec2>, 10> rowRects{};
   std::array<std::pair<glm::vec2, glm::vec2>, 8> achCardRects{};
+  std::pair<glm::vec2, glm::vec2> refreshRect{};
+  std::pair<glm::vec2, glm::vec2> prevPageRect{};
+  std::pair<glm::vec2, glm::vec2> nextPageRect{};
   std::pair<glm::vec2, glm::vec2> renamePillRect{};
   std::pair<glm::vec2, glm::vec2> playPillRect{};
+  std::pair<glm::vec2, glm::vec2> watchPillRect{};
+  std::pair<glm::vec2, glm::vec2> raceGhostPillRect{};
 };
 
 RecordsGeometry ComputeRecordsGeometry(glm::vec2 screen, float s) {
@@ -71,8 +97,17 @@ RecordsGeometry ComputeRecordsGeometry(glm::vec2 screen, float s) {
   auto at = [&](float x, float y) {
     return screen * 0.5f + glm::vec2(x, y) * s;
   };
-  g.cardCenter = at(0.f, 22.f);
-  g.cardSize = glm::vec2(g.panelW, 384.f) * s;
+  g.cardCenter = at(0.f, 14.f);
+  g.cardSize = glm::vec2(g.panelW, 380.f) * s;
+
+  const float scopeW = std::min(g.panelW, 420.f);
+  constexpr float scopeGap = 8.f;
+  const float scopePillW = (scopeW - 2.f * scopeGap) / 3.f;
+  for (size_t i = 0; i < 3; ++i) {
+    const float cx =
+        -scopeW * 0.5f + scopePillW * 0.5f + static_cast<float>(i) * (scopePillW + scopeGap);
+    g.scopeTabRects[i] = {at(cx, 304.f), glm::vec2(scopePillW, 26.f) * s};
+  }
 
   const float barW = std::min(g.panelW, 640.f);
   constexpr float gap = 8.f;
@@ -80,16 +115,30 @@ RecordsGeometry ComputeRecordsGeometry(glm::vec2 screen, float s) {
   for (size_t i = 0; i < 5; ++i) {
     const float cx =
         -barW * 0.5f + pillW * 0.5f + static_cast<float>(i) * (pillW + gap);
-    g.modeTabRects[i] = {at(cx, 266.f), glm::vec2(pillW, 34.f) * s};
+    g.modeTabRects[i] = {at(cx, 268.f), glm::vec2(pillW, 32.f) * s};
+  }
+
+  const float periodW = std::min(g.panelW, 520.f);
+  constexpr float periodGap = 8.f;
+  const float periodPillW = (periodW - 3.f * periodGap) / 4.f;
+  for (size_t i = 0; i < 4; ++i) {
+    const float cx = -periodW * 0.5f + periodPillW * 0.5f +
+                     static_cast<float>(i) * (periodPillW + periodGap);
+    g.periodTabRects[i] = {at(cx, 231.f), glm::vec2(periodPillW, 24.f) * s};
   }
 
   for (size_t i = 0; i < 3; ++i) {
-    const float cx = -g.panelW * 0.5f + 132.f + static_cast<float>(i) * 52.f;
-    g.sprintTargetRects[i] = {at(cx, 191.f), glm::vec2(46.f, 22.f) * s};
+    const float cx = -g.panelW * 0.5f + 128.f + static_cast<float>(i) * 48.f;
+    g.sprintTargetRects[i] = {at(cx, 182.f), glm::vec2(44.f, 22.f) * s};
   }
 
+  const float cardRight = (g.panelW - 28.f) * 0.5f;
+  g.refreshRect = {at(cardRight - 166.f, 182.f), glm::vec2(52.f, 22.f) * s};
+  g.prevPageRect = {at(cardRight - 112.f, 182.f), glm::vec2(48.f, 22.f) * s};
+  g.nextPageRect = {at(cardRight - 25.f, 182.f), glm::vec2(48.f, 22.f) * s};
+
   for (size_t i = 0; i < 10; ++i) {
-    const float rowY = 132.f - 26.0f * static_cast<float>(i);
+    const float rowY = 124.f - 25.4f * static_cast<float>(i);
     g.rowRects[i] = {at(0.f, rowY),
                      glm::vec2(g.panelW - 24.f, 22.6f) * s};
   }
@@ -100,14 +149,18 @@ RecordsGeometry ComputeRecordsGeometry(glm::vec2 screen, float s) {
     const int row = static_cast<int>(i / 2);
     const float cx =
         (col == 0 ? -1.f : 1.f) * (achCardW * 0.5f + 7.f);
-    const float cy = 114.f - static_cast<float>(row) * 69.f;
+    const float cy = 106.f - static_cast<float>(row) * 69.f;
     g.achCardRects[i] = {at(cx, cy), glm::vec2(achCardW, 60.f) * s};
   }
 
-  g.playPillRect = {at(g.panelW * 0.5f - 62.f, -146.f),
-                    glm::vec2(96.f, 26.f) * s};
-  g.renamePillRect = {at(g.panelW * 0.5f - 166.f, -146.f),
+  g.playPillRect = {at(g.panelW * 0.5f - 56.f, -150.f),
+                    glm::vec2(88.f, 26.f) * s};
+  g.renamePillRect = {at(g.panelW * 0.5f - 156.f, -150.f),
                       glm::vec2(96.f, 26.f) * s};
+  g.raceGhostPillRect = {at(g.panelW * 0.5f - 152.f, -150.f),
+                         glm::vec2(92.f, 26.f) * s};
+  g.watchPillRect = {at(g.panelW * 0.5f - 244.f, -150.f),
+                     glm::vec2(76.f, 26.f) * s};
   return g;
 }
 
@@ -122,10 +175,151 @@ constexpr std::array descriptions{
     "Host or join over LAN discovery or IPv4:port",
     "Return to the main menu"};
 constexpr std::array kSprintTargets{20, 40, 100};
+
+struct OnlinePillView {
+  std::string label;
+  const char *icon = ICON_FA_USER;
+  glm::vec4 accent = Theme::Edge;
+  bool active = false;
+};
+
+std::string RunSlotKey(GameMode mode) {
+  switch (mode) {
+  case GameMode::Marathon:
+    return "run-marathon";
+  case GameMode::Sprint:
+    return "run-sprint";
+  case GameMode::Ultra:
+    return "run-ultra";
+  case GameMode::Zen:
+    return "run-zen";
+  case GameMode::Daily:
+    return "run-daily";
+  default:
+    return {};
+  }
+}
+
+std::optional<Online::SyncConflict>
+FindSlotConflict(const Application *app, GameMode mode) {
+  const Online::OnlineClient *online = app ? app->Online() : nullptr;
+  if (!online) {
+    return std::nullopt;
+  }
+  const std::string key = RunSlotKey(mode);
+  if (key.empty()) {
+    return std::nullopt;
+  }
+  for (const auto &c : online->PendingConflicts()) {
+    if (c.slotKey == key) {
+      return c;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string FormatConflictSummary(const Online::SyncCheckpointSummary &s) {
+  if (s.mode == GameMode::Sprint) {
+    std::string out = FormatTime(s.elapsedMs) + " · " +
+                      std::to_string(s.lines) + "L · Lv" +
+                      std::to_string(s.level);
+    if (s.score > 0) {
+      out += " · " + FormatCommaInt(s.score) + " pts";
+    }
+    return out;
+  }
+  return FormatCommaInt(s.score) + " pts · " + std::to_string(s.lines) +
+         "L · Lv" + std::to_string(s.level) + " · " + FormatTime(s.elapsedMs);
+}
+
+OnlinePillView BuildOnlinePillView(const Application *app) {
+  OnlinePillView view;
+  const Online::OnlineClient *online = app ? app->Online() : nullptr;
+  if (!online || !online->IsConfigured()) {
+    view.label = "Offline";
+    view.icon = ICON_FA_USER;
+    view.accent = Theme::Edge;
+    view.active = false;
+    return view;
+  }
+
+  if (!online->IsAuthenticated()) {
+    view.label = "Offline";
+    view.icon = ICON_FA_GAMEPAD;
+    return view;
+  }
+  const auto status = online->Status();
+  const auto sync = online->SyncStatus();
+  const auto conflicts = online->PendingConflicts();
+
+  if (status == Online::OnlineStatus::Connecting) {
+    view.label = "Connecting...";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::Blue;
+    view.active = true;
+    return view;
+  }
+  if (status == Online::OnlineStatus::Syncing || sync.syncing ||
+      sync.phase == Online::SyncPhase::Syncing) {
+    view.label = "Syncing...";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::Blue;
+    view.active = true;
+    return view;
+  }
+  if (!conflicts.empty() || sync.conflictCount > 0 ||
+      sync.phase == Online::SyncPhase::Conflict) {
+    view.label = "Review saves";
+    view.icon = ICON_FA_BELL;
+    view.accent = Theme::HolidayGold;
+    view.active = true;
+    return view;
+  }
+  if (status == Online::OnlineStatus::QuotaShed ||
+      sync.phase == Online::SyncPhase::QuotaShed) {
+    view.label = "Sync paused";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::HolidayGold;
+    view.active = true;
+    return view;
+  }
+  if (status == Online::OnlineStatus::Error ||
+      sync.phase == Online::SyncPhase::Error) {
+    view.label = "Check connection";
+    view.icon = ICON_FA_WIFI;
+    view.accent = Theme::Cherry;
+    view.active = true;
+    return view;
+  }
+  view.label = "Online";
+  view.icon = ICON_FA_WIFI;
+  view.accent = Theme::Lime;
+  view.active = true;
+  return view;
+}
+
+std::pair<glm::vec2, glm::vec2>
+ProfileCardRect(glm::vec2 screen, float s) {
+  return {screen * .5f + glm::vec2(0, 111) * s, glm::vec2(392, 70) * s};
+}
 } // namespace
+
+MainMenuState::~MainMenuState() {
+  if (m_alive) {
+    *m_alive = false;
+  }
+}
 
 void MainMenuState::OnEnter(Application *app) {
   m_app = app;
+  if (!m_alive) {
+    m_alive = std::make_shared<bool>(true);
+  } else {
+    *m_alive = true;
+  }
+  m_observedSyncApplyEpoch = app->SyncApplyEpoch();
+  m_resolvingConflict = false;
+  m_conflictNotice.clear();
   m_runs = app->runs.List(app->GetAudioManager());
   m_pageAnim = Theme::ReducedMotion ? 1.f : 0.f;
   app->GetAudioManager()->Play(app->MenuMusicTrack(), true, true);
@@ -133,6 +327,12 @@ void MainMenuState::OnEnter(Application *app) {
 }
 
 void MainMenuState::OnExit() {
+  ++m_dailyFetchToken;
+  ++m_onlineQueryToken;
+  ++m_replayDownloadToken;
+  if (m_alive) {
+    *m_alive = false;
+  }
   if (m_editingSeed || m_editingRecordName) {
     m_editingSeed = false;
     m_editingRecordName = false;
@@ -161,6 +361,7 @@ void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
   m_selectedRecordRow = 0;
   m_hoveredRecordRow = -1;
   m_hoveredAchCard = -1;
+  m_onlinePillHovered = false;
   if (m_editingSeed || m_editingRecordName) {
     m_editingSeed = false;
     m_editingRecordName = false;
@@ -168,11 +369,25 @@ void MainMenuState::Open(Page page, SFX_ID cue, int selected) {
   }
   if (page == Page::SoloSetup) {
     RefreshSetupReplays();
+    if (m_soloConfig.mode == GameMode::Daily) {
+      StartDailySeedFetch(m_soloConfig.dailyDate ? m_soloConfig.dailyDate
+                                                 : DailySeed());
+    } else {
+      ++m_dailyFetchToken;
+      m_dailySeedStatus = DailySeedStatus::None;
+    }
   } else if (page == Page::Records) {
+    m_replayDownloadBusy = false;
+    m_replayDownloadStatus.clear();
+    m_replayDownloadError.clear();
+    ++m_replayDownloadToken;
     const auto dir = Paths::HighScores().parent_path();
     const auto mode = static_cast<GameMode>(m_record);
     m_bestReplay = ReplayData::Load(
         ReplayData::BestPath(dir, mode, m_recordSprintTarget));
+    if (m_recordScope != RecordScope::Local) {
+      RefreshOnlineRecords(false);
+    }
   }
   Layout();
 }
@@ -215,7 +430,51 @@ void MainMenuState::SwitchRun(int direction) {
   if (count < 2)
     return;
   m_slot = (m_slot + count + direction) % count;
+  m_conflictNotice.clear();
   m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
+  if (m_page == Page::Saved) {
+    Layout();
+  }
+}
+
+void MainMenuState::StartDailySeedFetch(uint32_t targetDate) {
+  const uint32_t date = (targetDate == 0) ? DailySeed() : targetDate;
+  m_soloConfig.dailyDate = date;
+  m_soloConfig.seed = date;
+  m_soloConfig.dailyServerVerified = false;
+  ++m_dailyFetchToken;
+
+  auto *online = m_app ? m_app->Online() : nullptr;
+  if (!online || !online->IsConfigured()) {
+    m_dailySeedStatus = DailySeedStatus::Fallback;
+    return;
+  }
+
+  m_dailySeedStatus = DailySeedStatus::Loading;
+  const uint64_t token = m_dailyFetchToken;
+  auto cb = [this, alive = m_alive, token, expectedDate = date](
+                Online::DailyChallengeInfo info, Online::OnlineNotice) {
+    if (!*alive || token != m_dailyFetchToken) {
+      return;
+    }
+    if (m_soloConfig.mode != GameMode::Daily ||
+        m_soloConfig.dailyDate != expectedDate) {
+      return;
+    }
+    m_dailyInfo = info;
+    m_soloConfig.seed = info.seed;
+    m_soloConfig.dailyServerVerified =
+        (!info.isFallback && expectedDate == DailySeed());
+    m_dailySeedStatus = info.isFallback ? DailySeedStatus::Fallback
+                                        : DailySeedStatus::Verified;
+    Layout();
+  };
+
+  if (date == DailySeed()) {
+    online->Leaderboards().FetchDailyToday(std::move(cb));
+  } else {
+    online->Leaderboards().FetchDailySeed(date, std::move(cb));
+  }
 }
 
 void MainMenuState::SelectRecordMode(int modeIndex) {
@@ -228,13 +487,23 @@ void MainMenuState::SelectRecordMode(int modeIndex) {
     SDL_StopTextInput(m_app->GetWindow());
   }
   m_record = target;
+  m_recordOffset = 0;
   m_selectedRecordRow = 0;
   m_hoveredRecordRow = -1;
+  m_onlineRecordsPage.reset();
+  m_onlineRecordsNotice.reset();
+  m_replayDownloadBusy = false;
+  m_replayDownloadStatus.clear();
+  m_replayDownloadError.clear();
+  ++m_replayDownloadToken;
   m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
   m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
   const auto dir = Paths::HighScores().parent_path();
   m_bestReplay = ReplayData::Load(
       ReplayData::BestPath(dir, GameMode(m_record), m_recordSprintTarget));
+  if (m_recordScope != RecordScope::Local) {
+    RefreshOnlineRecords(false);
+  }
   Layout();
 }
 
@@ -247,14 +516,245 @@ void MainMenuState::SelectSprintTarget(int targetLines) {
     SDL_StopTextInput(m_app->GetWindow());
   }
   m_recordSprintTarget = targetLines;
+  m_recordOffset = 0;
   m_selectedRecordRow = 0;
   m_hoveredRecordRow = -1;
+  m_onlineRecordsPage.reset();
+  m_onlineRecordsNotice.reset();
+  m_replayDownloadBusy = false;
+  m_replayDownloadStatus.clear();
+  m_replayDownloadError.clear();
+  ++m_replayDownloadToken;
   m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
   m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
   const auto dir = Paths::HighScores().parent_path();
   m_bestReplay = ReplayData::Load(
       ReplayData::BestPath(dir, GameMode::Sprint, m_recordSprintTarget));
+  if (m_recordScope != RecordScope::Local &&
+      GameMode(m_record) == GameMode::Sprint) {
+    RefreshOnlineRecords(false);
+  }
   Layout();
+}
+
+void MainMenuState::SelectRecordScope(RecordScope scope) {
+  if (m_recordScope == scope) {
+    return;
+  }
+  if (m_editingRecordName) {
+    m_editingRecordName = false;
+    SDL_StopTextInput(m_app->GetWindow());
+  }
+  m_recordScope = scope;
+  m_recordOffset = 0;
+  m_selectedRecordRow = 0;
+  m_hoveredRecordRow = -1;
+  m_onlineRecordsPage.reset();
+  m_onlineRecordsNotice.reset();
+  m_replayDownloadBusy = false;
+  m_replayDownloadStatus.clear();
+  m_replayDownloadError.clear();
+  ++m_replayDownloadToken;
+  m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
+  if (m_recordScope != RecordScope::Local) {
+    RefreshOnlineRecords(false);
+  }
+  Layout();
+}
+
+void MainMenuState::SelectRecordPeriod(Online::LeaderboardPeriod period) {
+  if (m_recordPeriod == period) {
+    return;
+  }
+  m_recordPeriod = period;
+  m_recordOffset = 0;
+  m_selectedRecordRow = 0;
+  m_hoveredRecordRow = -1;
+  m_onlineRecordsPage.reset();
+  m_onlineRecordsNotice.reset();
+  m_replayDownloadBusy = false;
+  m_replayDownloadStatus.clear();
+  m_replayDownloadError.clear();
+  ++m_replayDownloadToken;
+  m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  if (m_recordScope != RecordScope::Local) {
+    RefreshOnlineRecords(false);
+  }
+}
+
+void MainMenuState::RefreshOnlineRecords(bool bypassCache) {
+  ++m_onlineQueryToken;
+  m_onlineRecordsLoading = false;
+  m_onlineRecordsNotice.reset();
+  const auto mode = GameMode(m_record);
+  if (m_recordScope == RecordScope::Local || mode == GameMode::Zen) {
+    return;
+  }
+  auto *online = m_app ? m_app->Online() : nullptr;
+  if (!online || !online->IsConfigured()) {
+    return;
+  }
+  if (m_recordScope == RecordScope::Friends && !online->IsAuthenticated()) {
+    return;
+  }
+
+  if (mode == GameMode::Daily && !m_dailyInfo) {
+    const uint32_t today = DailySeed();
+    online->Leaderboards().FetchDailyToday(
+        [this, alive = m_alive, today](Online::DailyChallengeInfo info,
+                                       Online::OnlineNotice) {
+          if (!*alive) {
+            return;
+          }
+          if (info.yyyymmdd == today && !info.isFallback) {
+            m_dailyInfo = std::move(info);
+          }
+        });
+  }
+
+  Online::LeaderboardQuery q;
+  q.scope = (m_recordScope == RecordScope::Friends)
+                ? Online::LeaderboardScope::Friends
+                : Online::LeaderboardScope::Global;
+  q.period = m_recordPeriod;
+  q.mode = mode;
+  q.subKey = (mode == GameMode::Sprint)
+                 ? static_cast<uint32_t>(m_recordSprintTarget)
+                 : 0u;
+  q.limit = kOnlineRecordsPageSize;
+  q.offset = std::max(0, m_recordOffset);
+
+  m_onlineRecordsLoading = true;
+  const uint64_t token = m_onlineQueryToken;
+  online->Leaderboards().Query(
+      q,
+      [this, alive = m_alive, token](bool ok, Online::LeaderboardPage page,
+                                     Online::OnlineNotice notice) {
+        if (!*alive || token != m_onlineQueryToken) {
+          return;
+        }
+        m_onlineRecordsLoading = false;
+        if (ok) {
+          m_onlineRecordsPage = std::move(page);
+          m_onlineRecordsNotice.reset();
+          if (m_onlineRecordsPage->entries.empty()) {
+            m_selectedRecordRow = 0;
+          } else {
+            m_selectedRecordRow = std::clamp(
+                m_selectedRecordRow, 0,
+                static_cast<int>(m_onlineRecordsPage->entries.size()) - 1);
+          }
+          m_hoveredRecordRow = -1;
+          m_recordAnim = Theme::ReducedMotion ? 1.f : 0.f;
+        } else {
+          m_onlineRecordsNotice = std::move(notice);
+        }
+      },
+      bypassCache);
+}
+
+void MainMenuState::ChangeOnlineRecordsPage(int delta) {
+  if (m_recordScope == RecordScope::Local || m_onlineRecordsLoading) {
+    return;
+  }
+  int nextOffset = m_recordOffset + delta * kOnlineRecordsPageSize;
+  if (delta < 0) {
+    if (m_recordOffset <= 0) {
+      return;
+    }
+    nextOffset = std::max(0, nextOffset);
+  } else if (delta > 0) {
+    if (!m_onlineRecordsPage ||
+        m_recordOffset + kOnlineRecordsPageSize >=
+            m_onlineRecordsPage->totalCount) {
+      return;
+    }
+  } else {
+    return;
+  }
+  m_recordOffset = nextOffset;
+  m_selectedRecordRow = 0;
+  m_hoveredRecordRow = -1;
+  m_replayDownloadBusy = false;
+  m_replayDownloadStatus.clear();
+  m_replayDownloadError.clear();
+  ++m_replayDownloadToken;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  RefreshOnlineRecords(false);
+}
+
+void MainMenuState::DownloadAndLaunchRecordReplay(bool asGhost) {
+  if (!m_app || m_recordScope == RecordScope::Local || m_replayDownloadBusy ||
+      !m_onlineRecordsPage || m_onlineRecordsPage->entries.empty()) {
+    return;
+  }
+  auto *online = m_app->Online();
+  if (!online || !online->IsConfigured()) {
+    return;
+  }
+  const size_t sel = std::min(
+      static_cast<size_t>(std::max(0, m_selectedRecordRow)),
+      m_onlineRecordsPage->entries.size() - 1);
+  const auto entry = m_onlineRecordsPage->entries[sel];
+  if (entry.replayId.empty()) {
+    m_replayDownloadError = "Replay unavailable for this entry";
+    m_app->GetAudioManager()->Play(SFX_ID::Error);
+    return;
+  }
+
+  m_replayDownloadBusy = true;
+  m_replayDownloadError.clear();
+  m_replayDownloadStatus = "Downloading replay...";
+  const uint64_t token = ++m_replayDownloadToken;
+  m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+
+  online->Replays().FetchReplay(
+      entry.replayId, entry.replaySha256,
+      [this, alive = m_alive, token, entry, asGhost](
+          bool ok, std::optional<ReplayData> replay, bool,
+          Online::OnlineNotice notice) {
+        if (!*alive || token != m_replayDownloadToken) {
+          return;
+        }
+        m_replayDownloadBusy = false;
+        m_replayDownloadStatus.clear();
+        if (!ok || !replay || replay->Empty()) {
+          m_replayDownloadError =
+              notice.IsQuotaShed()
+                  ? "Quota limit reached — try again later"
+                  : (notice.message.empty() ? "Replay download failed"
+                                            : notice.message);
+          m_app->GetAudioManager()->Play(SFX_ID::Error);
+          return;
+        }
+        m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+        if (!asGhost) {
+          m_app->GetStateManager()->ChangeState(
+              std::make_unique<GameplayState>(std::move(*replay)));
+          return;
+        }
+        auto ghostLabel =
+            HighScoreManager::Nickname(entry.playerName, entry.handle);
+        uint32_t dailyDate = 0;
+        bool dailyServerVerified = false;
+        if (replay->mode == GameMode::Daily) {
+          const uint32_t today = DailySeed();
+          dailyDate = today;
+          if (m_dailyInfo && !m_dailyInfo->isFallback &&
+              m_dailyInfo->yyyymmdd == today &&
+              m_dailyInfo->seed == replay->seed) {
+            dailyServerVerified = true;
+          }
+        }
+        RunConfig cfg(replay->mode, replay->startLevel, replay->targetLines,
+                      replay->seed, true, dailyDate, dailyServerVerified,
+                      std::make_shared<const ReplayData>(std::move(*replay)),
+                      std::move(ghostLabel));
+        m_app->GetStateManager()->ChangeState(
+            std::make_unique<GameplayState>(std::move(cfg)));
+      });
 }
 
 void MainMenuState::BeginRenameRecord() {
@@ -270,7 +770,8 @@ void MainMenuState::BeginRenameRecord() {
   const size_t sel = std::min(static_cast<size_t>(std::max(0, m_selectedRecordRow)),
                               scores.size() - 1);
   m_selectedRecordRow = static_cast<int>(sel);
-  m_recordNameDraft = scores[sel].name;
+  m_recordNameDraft =
+      (scores[sel].name == "YOU") ? m_app->PlayerNickname() : scores[sel].name;
   m_editingRecordName = true;
   SDL_StartTextInput(m_app->GetWindow());
   m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
@@ -289,6 +790,9 @@ void MainMenuState::CommitRenameRecord() {
     const std::string clean = HighScoreManager::SanitizeTag(m_recordNameDraft);
     if (mgr->RenameEntry(pos, clean)) {
       mgr->Save();
+      if (m_app->Online()) {
+        m_app->Online()->Sync().NotifyRecordsChanged(false, false);
+      }
     }
   }
   m_editingRecordName = false;
@@ -306,7 +810,8 @@ void MainMenuState::LaunchRecordMode() {
                   mode == GameMode::Daily
                       ? std::optional<uint32_t>{DailySeed()}
                       : std::nullopt,
-                  true};
+                  true,
+                  mode == GameMode::Daily ? DailySeed() : 0u};
   Open(Page::SoloSetup);
 }
 
@@ -347,8 +852,10 @@ void MainMenuState::AdjustSoloSetup(int row, int dir) {
       RefreshSetupReplays();
       m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
     } else if (m_soloConfig.mode == GameMode::Daily) {
-      const uint32_t current = m_soloConfig.seed.value_or(DailySeed());
-      m_soloConfig.seed = ShiftDailySeed(current, dir);
+      const uint32_t current =
+          m_soloConfig.dailyDate ? m_soloConfig.dailyDate : DailySeed();
+      const uint32_t nextDate = ShiftDailySeed(current, dir);
+      StartDailySeedFetch(nextDate);
       m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
     }
   } else if (row == 2 && m_soloConfig.mode == GameMode::Sprint) {
@@ -450,6 +957,24 @@ void MainMenuState::HandleInput(Application *app) {
       app->ToggleExitPrompt();
     return;
   }
+  if (m_page == Page::Home) {
+    const glm::vec2 win = app->GetWindowDimensions();
+    const glm::vec2 fb = app->GetFramebufferDimensions();
+    const float s = MenuScale(fb);
+    const glm::vec2 mouse = input->GetMousePositionInFramebuffer(win, fb);
+    const auto pillRect = ProfileCardRect(fb, s);
+    if (input->MouseMoved() ||
+        input->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
+      m_onlinePillHovered = HitRect(mouse, pillRect.first, pillRect.second);
+    }
+    if (input->IsMouseButtonJustPressed(MouseButtons::LEFT) &&
+        HitRect(mouse, pillRect.first, pillRect.second)) {
+      app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      app->GetStateManager()->PushState(
+          std::make_unique<SettingsState>(SettingsUI::Category::Profile));
+      return;
+    }
+  }
   if (m_page == Page::Records || m_page == Page::Achievements) {
     const glm::vec2 win = app->GetWindowDimensions();
     const glm::vec2 fb = app->GetFramebufferDimensions();
@@ -461,11 +986,19 @@ void MainMenuState::HandleInput(Application *app) {
 
     if (m_page == Page::Records) {
       const auto mode = GameMode(m_record);
+      const bool isLocal = (m_recordScope == RecordScope::Local);
       const auto &scores =
           app->GetHighScoreManager(mode, 0, m_recordSprintTarget)->GetScores();
+      const size_t onlineCount =
+          (!isLocal && mode != GameMode::Zen && m_onlineRecordsPage)
+              ? std::min<size_t>(m_onlineRecordsPage->entries.size(), 10)
+              : 0;
+      const size_t rowCount =
+          isLocal ? std::min<size_t>(scores.size(), 10) : onlineCount;
+
       if (moved || clicked) {
         m_hoveredRecordRow = -1;
-        for (size_t i = 0; i < scores.size(); ++i) {
+        for (size_t i = 0; i < rowCount; ++i) {
           if (HitRect(mouse, geo.rowRects[i].first, geo.rowRects[i].second)) {
             m_hoveredRecordRow = static_cast<int>(i);
             break;
@@ -473,11 +1006,34 @@ void MainMenuState::HandleInput(Application *app) {
         }
       }
       if (clicked) {
+        constexpr std::array scopes{RecordScope::Local, RecordScope::Global,
+                                    RecordScope::Friends};
+        for (size_t i = 0; i < scopes.size(); ++i) {
+          if (HitRect(mouse, geo.scopeTabRects[i].first,
+                      geo.scopeTabRects[i].second)) {
+            SelectRecordScope(scopes[i]);
+            return;
+          }
+        }
         for (size_t i = 0; i < 5; ++i) {
           if (HitRect(mouse, geo.modeTabRects[i].first,
                       geo.modeTabRects[i].second)) {
             SelectRecordMode(static_cast<int>(i));
             return;
+          }
+        }
+        if (!isLocal) {
+          constexpr std::array periods{
+              Online::LeaderboardPeriod::AllTime,
+              Online::LeaderboardPeriod::Seasonal,
+              Online::LeaderboardPeriod::Weekly,
+              Online::LeaderboardPeriod::Daily};
+          for (size_t i = 0; i < periods.size(); ++i) {
+            if (HitRect(mouse, geo.periodTabRects[i].first,
+                        geo.periodTabRects[i].second)) {
+              SelectRecordPeriod(periods[i]);
+              return;
+            }
           }
         }
         if (mode == GameMode::Sprint) {
@@ -489,36 +1045,114 @@ void MainMenuState::HandleInput(Application *app) {
             }
           }
         }
+        if (!isLocal && mode != GameMode::Zen) {
+          if (HitRect(mouse, geo.refreshRect.first, geo.refreshRect.second)) {
+            app->GetAudioManager()->Play(SFX_ID::MenuClick);
+            RefreshOnlineRecords(true);
+            return;
+          }
+          if (HitRect(mouse, geo.prevPageRect.first,
+                      geo.prevPageRect.second)) {
+            ChangeOnlineRecordsPage(-1);
+            return;
+          }
+          if (HitRect(mouse, geo.nextPageRect.first,
+                      geo.nextPageRect.second)) {
+            ChangeOnlineRecordsPage(1);
+            return;
+          }
+        }
         if (HitRect(mouse, geo.playPillRect.first, geo.playPillRect.second)) {
           LaunchRecordMode();
           return;
         }
-        if (!scores.empty() &&
-            HitRect(mouse, geo.renamePillRect.first,
-                    geo.renamePillRect.second)) {
-          BeginRenameRecord();
-          return;
-        }
-        for (size_t i = 0; i < scores.size(); ++i) {
-          if (HitRect(mouse, geo.rowRects[i].first, geo.rowRects[i].second)) {
-            const int idx = static_cast<int>(i);
-            if (m_selectedRecordRow == idx &&
-                mouse.x >= geo.rowRects[i].first.x + geo.rowRects[i].second.x * 0.14f &&
-                mouse.x <= geo.rowRects[i].first.x + geo.rowRects[i].second.x * 0.36f) {
-              BeginRenameRecord();
-            } else {
-              m_selectedRecordRow = idx;
-              app->GetAudioManager()->Play(SFX_ID::MenuClick);
-            }
+        if (isLocal) {
+          if (!scores.empty() &&
+              HitRect(mouse, geo.renamePillRect.first,
+                      geo.renamePillRect.second)) {
+            BeginRenameRecord();
             return;
+          }
+          for (size_t i = 0; i < rowCount; ++i) {
+            if (HitRect(mouse, geo.rowRects[i].first, geo.rowRects[i].second)) {
+              const int idx = static_cast<int>(i);
+              if (m_selectedRecordRow == idx &&
+                  mouse.x >=
+                      geo.rowRects[i].first.x + geo.rowRects[i].second.x * 0.14f &&
+                  mouse.x <=
+                      geo.rowRects[i].first.x + geo.rowRects[i].second.x * 0.36f) {
+                BeginRenameRecord();
+              } else {
+                m_selectedRecordRow = idx;
+                app->GetAudioManager()->Play(SFX_ID::MenuClick);
+              }
+              return;
+            }
+          }
+        } else if (onlineCount > 0) {
+          const size_t sel = std::min(
+              static_cast<size_t>(std::max(0, m_selectedRecordRow)),
+              onlineCount - 1);
+          const bool hasReplay =
+              !m_onlineRecordsPage->entries[sel].replayId.empty();
+          if (hasReplay &&
+              HitRect(mouse, geo.watchPillRect.first,
+                      geo.watchPillRect.second)) {
+            DownloadAndLaunchRecordReplay(false);
+            return;
+          }
+          if (hasReplay &&
+              HitRect(mouse, geo.raceGhostPillRect.first,
+                      geo.raceGhostPillRect.second)) {
+            DownloadAndLaunchRecordReplay(true);
+            return;
+          }
+          for (size_t i = 0; i < onlineCount; ++i) {
+            if (HitRect(mouse, geo.rowRects[i].first, geo.rowRects[i].second)) {
+              m_selectedRecordRow = static_cast<int>(i);
+              m_replayDownloadError.clear();
+              app->GetAudioManager()->Play(SFX_ID::MenuClick);
+              return;
+            }
           }
         }
       }
-      if ((input->IsKeyJustPressed(SDL_SCANCODE_E) ||
+      if (input->IsKeyJustPressed(SDL_SCANCODE_TAB)) {
+        const int nextScope = (static_cast<int>(m_recordScope) + 1) % 3;
+        SelectRecordScope(static_cast<RecordScope>(nextScope));
+        return;
+      }
+      if (isLocal &&
+          (input->IsKeyJustPressed(SDL_SCANCODE_E) ||
            input->IsKeyJustPressed(SDL_SCANCODE_F2)) &&
           !scores.empty()) {
         BeginRenameRecord();
         return;
+      }
+      if (!isLocal && mode != GameMode::Zen) {
+        if (input->IsKeyJustPressed(SDL_SCANCODE_LEFTBRACKET) ||
+            input->IsKeyJustPressed(SDL_SCANCODE_PAGEUP)) {
+          ChangeOnlineRecordsPage(-1);
+          return;
+        }
+        if (input->IsKeyJustPressed(SDL_SCANCODE_RIGHTBRACKET) ||
+            input->IsKeyJustPressed(SDL_SCANCODE_PAGEDOWN)) {
+          ChangeOnlineRecordsPage(1);
+          return;
+        }
+        if (input->IsKeyJustPressed(SDL_SCANCODE_R)) {
+          app->GetAudioManager()->Play(SFX_ID::MenuClick);
+          RefreshOnlineRecords(true);
+          return;
+        }
+        if (input->IsKeyJustPressed(SDL_SCANCODE_W) && onlineCount > 0) {
+          DownloadAndLaunchRecordReplay(false);
+          return;
+        }
+        if (input->IsKeyJustPressed(SDL_SCANCODE_G) && onlineCount > 0) {
+          DownloadAndLaunchRecordReplay(true);
+          return;
+        }
       }
     } else if (m_page == Page::Achievements && (moved || clicked)) {
       m_hoveredAchCard = -1;
@@ -565,7 +1199,41 @@ void MainMenuState::HandleInput(Application *app) {
 }
 
 void MainMenuState::Update(Application *app, float dt) {
-  (void)app;
+  if (app) {
+    if (m_page == Page::Home) {
+      const auto *online = app->Online();
+      const bool friends = online && online->IsConfigured() && online->IsAuthenticated();
+      if (friends != m_showFriends)
+        Layout();
+    }
+    const uint64_t epoch = app->SyncApplyEpoch();
+    if (epoch != m_observedSyncApplyEpoch) {
+      m_observedSyncApplyEpoch = epoch;
+      m_runs = app->runs.List(app->GetAudioManager());
+      if (m_runs.empty()) {
+        m_slot = 0;
+        if (m_page == Page::Saved || m_page == Page::Replace) {
+          m_page = Page::Home;
+        }
+      } else {
+        m_slot = std::clamp(m_slot, 0, static_cast<int>(m_runs.size()) - 1);
+      }
+      if (m_page == Page::SoloSetup) {
+        RefreshSetupReplays();
+      } else if (m_page == Page::Records) {
+        const auto dir = Paths::HighScores().parent_path();
+        m_bestReplay = ReplayData::Load(
+            ReplayData::BestPath(dir, GameMode(m_record), m_recordSprintTarget));
+      }
+      Layout();
+    } else if (m_page == Page::Saved && !m_runs.empty()) {
+      const bool hasConflict =
+          FindSlotConflict(app, m_runs[m_slot]->Mode()).has_value();
+      if (hasConflict != m_observedSavedSlotConflict) {
+        Layout();
+      }
+    }
+  }
   UpdateButtons(m_buttons, m_selected, dt);
   m_pageAnim =
       Theme::ReducedMotion ? 1.f : std::min(1.f, m_pageAnim + dt / 0.18f);
@@ -583,10 +1251,10 @@ void MainMenuState::Layout() {
   m_buttons.clear();
   if (m_page == Page::Home) {
     const bool saved = !m_runs.empty();
-    const float btnH = saved ? 50.0f : 57.0f;
-    const float step = saved ? 64.0f : 73.0f;
-    float curY = saved ? 20.0f : 2.0f;
-    auto size = glm::vec2(322.0f, btnH) * s;
+    const float btnH = saved ? 48.f : 56.f;
+    const float step = saved ? 61.f : 73.f;
+    float curY = saved ? 28.f : 18.f;
+    auto size = glm::vec2(392.f, btnH) * s;
     auto pushBtn = [&](const char *label, std::function<void()> fn,
                        glm::vec4 accent, const char *icon) {
       m_buttons.emplace_back(label, at(0, curY), size, std::move(fn), accent,
@@ -607,37 +1275,128 @@ void MainMenuState::Layout() {
     pushBtn("Play", [this] { Open(Page::Play); }, saved ? Blue : Lime,
             saved ? ICON_FA_GAMEPAD : ICON_FA_PLAY);
     pushBtn("Records", [this] { Open(Page::Records); }, Pink, ICON_FA_TROPHY);
-    pushBtn(
-        "Settings",
-        [this] {
-          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-          m_app->GetStateManager()->PushState(
-              std::make_unique<SettingsState>());
-        },
-        Blue, ICON_FA_COG);
-    pushBtn("Quit", [this] { m_app->ToggleExitPrompt(); }, Cherry,
-            ICON_FA_POWER_OFF);
+    const auto *online = m_app->Online();
+    const bool friends = online && online->IsConfigured() && online->IsAuthenticated();
+    m_showFriends = friends;
+    pushBtn(friends ? "Friends" : "Account", [this] {
+      m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      m_app->GetStateManager()->PushState(SettingsState::OpenFriends());
+    }, HolidayGold, friends ? ICON_FA_HEART : ICON_FA_USER);
+    const auto small = glm::vec2(189.f, btnH - 4.f) * s;
+    m_buttons.emplace_back("Settings", at(-101.5f, curY), small, [this] {
+      m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      m_app->GetStateManager()->PushState(std::make_unique<SettingsState>());
+    }, Blue, ICON_FA_COG);
+    m_buttons.emplace_back("Quit", at(101.5f, curY), small,
+                           [this] { m_app->ToggleExitPrompt(); }, Cherry,
+                           ICON_FA_POWER_OFF);
+    m_selected = std::min(m_selected, static_cast<int>(m_buttons.size()) - 1);
     return;
   }
   if (m_page == Page::Saved) {
-    m_buttons.emplace_back(
-        "Resume", at(0, -175), glm::vec2(426, 55) * s,
-        [this] {
-          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-          m_app->GetStateManager()->ChangeState(
-              std::make_unique<GameplayState>(m_runs[m_slot]));
-        },
-        Lime, ICON_FA_PLAY);
-    m_buttons.emplace_back(
-        "Start over", at(-111, -247), glm::vec2(204, 49) * s,
-        [this] {
-          m_replaceFailed = false;
-          Open(Page::Replace);
-        },
-        Cherry);
-    m_buttons.emplace_back(
-        "Back", at(111, -247), glm::vec2(204, 49) * s, [this] { Back(); },
-        Pink);
+    const auto conflict = !m_runs.empty()
+                              ? FindSlotConflict(m_app, m_runs[m_slot]->Mode())
+                              : std::nullopt;
+    m_observedSavedSlotConflict = conflict.has_value();
+
+    if (conflict) {
+      const std::string slotKey = conflict->slotKey;
+      auto resolveInline = [this, slotKey](Online::ConflictResolution res,
+                                           std::string busyMsg) {
+        auto *online = m_app ? m_app->Online() : nullptr;
+        if (!online || m_resolvingConflict) {
+          return;
+        }
+        m_resolvingConflict = true;
+        m_conflictNotice = std::move(busyMsg);
+        m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+        online->ResolveConflict(
+            slotKey, res,
+            [this, alive = m_alive](bool ok, Online::OnlineNotice notice) {
+              if (!*alive) {
+                return;
+              }
+              m_resolvingConflict = false;
+              if (ok) {
+                m_conflictNotice.clear();
+                m_runs = m_app->runs.List(m_app->GetAudioManager());
+                if (m_runs.empty()) {
+                  Open(Page::Home, SFX_ID::MenuSelect);
+                  return;
+                }
+                m_slot =
+                    std::clamp(m_slot, 0, static_cast<int>(m_runs.size()) - 1);
+                m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+              } else {
+                m_conflictNotice = notice.message.empty()
+                                       ? "Resolution failed"
+                                       : notice.message;
+                m_app->GetAudioManager()->Play(SFX_ID::Error);
+              }
+              Layout();
+            });
+      };
+
+      m_buttons.emplace_back(
+          "Keep Local", at(-150, -222), glm::vec2(142, 40) * s,
+          [resolveInline] {
+            resolveInline(Online::ConflictResolution::KeepLocal,
+                          "Uploading local checkpoint...");
+          },
+          Lime);
+      m_buttons.emplace_back(
+          "Use Cloud", at(0, -222), glm::vec2(142, 40) * s,
+          [resolveInline] {
+            resolveInline(Online::ConflictResolution::UseCloud,
+                          "Applying cloud checkpoint...");
+          },
+          Blue);
+      m_buttons.emplace_back(
+          "Account", at(150, -222), glm::vec2(142, 40) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->PushState(SettingsState::OpenAccount());
+          },
+          HolidayGold, ICON_FA_USER);
+
+      m_buttons.emplace_back(
+          "Resume", at(-150, -274), glm::vec2(142, 44) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->ChangeState(
+                std::make_unique<GameplayState>(m_runs[m_slot]));
+          },
+          Lime, ICON_FA_PLAY);
+      m_buttons.emplace_back(
+          "Start over", at(0, -274), glm::vec2(142, 44) * s,
+          [this] {
+            m_replaceFailed = false;
+            Open(Page::Replace);
+          },
+          Cherry);
+      m_buttons.emplace_back(
+          "Back", at(150, -274), glm::vec2(142, 44) * s, [this] { Back(); },
+          Pink);
+    } else {
+      m_buttons.emplace_back(
+          "Resume", at(0, -175), glm::vec2(426, 55) * s,
+          [this] {
+            m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+            m_app->GetStateManager()->ChangeState(
+                std::make_unique<GameplayState>(m_runs[m_slot]));
+          },
+          Lime, ICON_FA_PLAY);
+      m_buttons.emplace_back(
+          "Start over", at(-111, -247), glm::vec2(204, 49) * s,
+          [this] {
+            m_replaceFailed = false;
+            Open(Page::Replace);
+          },
+          Cherry);
+      m_buttons.emplace_back(
+          "Back", at(111, -247), glm::vec2(204, 49) * s, [this] { Back(); },
+          Pink);
+    }
     if (m_runs.size() > 1)
       for (int d : {-1, 1})
         m_buttons.emplace_back(
@@ -664,7 +1423,8 @@ void MainMenuState::Layout() {
                           mode == GameMode::Daily
                               ? std::optional<uint32_t>{DailySeed()}
                               : std::nullopt,
-                          true};
+                          true,
+                          mode == GameMode::Daily ? DailySeed() : 0u};
           Open(Page::SoloSetup);
         },
         Cherry);
@@ -707,9 +1467,9 @@ void MainMenuState::Layout() {
           [this] { AdjustSoloSetup(2, 1); }, Blue);
       y -= 58.f;
     } else if (m_soloConfig.mode == GameMode::Daily) {
-      const std::string lbl =
-          "Date: " +
-          FormatDailyDate(m_soloConfig.seed.value_or(DailySeed())) + " UTC";
+      const uint32_t date =
+          m_soloConfig.dailyDate ? m_soloConfig.dailyDate : DailySeed();
+      const std::string lbl = "Date: " + FormatDailyDate(date) + " UTC";
       m_buttons.emplace_back(
           lbl.c_str(), at(0, y), glm::vec2(360, 46) * s,
           [this] { AdjustSoloSetup(1, -1); }, Pink);
@@ -785,7 +1545,8 @@ void MainMenuState::Layout() {
                               mode == GameMode::Daily
                                   ? std::optional<uint32_t>{DailySeed()}
                                   : std::nullopt,
-                              true};
+                              true,
+                              mode == GameMode::Daily ? DailySeed() : 0u};
               Open(Page::SoloSetup);
             }
           },
@@ -826,7 +1587,8 @@ void MainMenuState::Layout() {
           m_app->GetStateManager()->PushState(std::make_unique<GuideState>());
         },
         Lime);
-    if (m_page == Page::Records && m_bestReplay) {
+    if (m_page == Page::Records && m_recordScope == RecordScope::Local &&
+        m_bestReplay) {
       m_buttons.emplace_back(
           "Watch PB", at(-132, -286), glm::vec2(190, 48) * s,
           [this] {
@@ -862,27 +1624,75 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
   ui.Label(board   ? "Leaderboard"
            : stats ? "Statistics"
                    : "Achievements",
-           at(0.f, 336.f), 31.f * s);
+           at(0.f, 342.f), 31.f * s);
 
   if (board) {
-    // Interactive mode selector pills across the top
+    // Scope selector pills: Local | Global | Friends
+    constexpr std::array scopeLabels{"Local", "Global", "Friends"};
+    constexpr std::array scopes{RecordScope::Local, RecordScope::Global,
+                                RecordScope::Friends};
+    const std::array scopeColors{Lime, Blue, Pink};
+    for (size_t i = 0; i < 3; ++i) {
+      const auto &r = geo.scopeTabRects[i];
+      const bool active = (m_recordScope == scopes[i]);
+      const glm::vec4 col = scopeColors[i];
+      const glm::vec4 fill = active ? Tint(col, 0.16f) : Alpha(Raised, 0.68f);
+      const glm::vec4 border = active ? Tint(col, 0.55f) : Alpha(Edge, 0.45f);
+      ui.renderer.DrawRoundedPanel(
+          glm::round(r.first - r.second * 0.5f), glm::round(r.second), fill,
+          8.f * s, std::max(1.f, (active ? 1.6f : 1.0f) * s), border,
+          ui.projection);
+      ui.Label(scopeLabels[i], r.first, (active ? 12.f : 11.f) * s,
+               active ? OnAccent(fill) : Muted, "Title",
+               r.second.x - 10.f * s);
+    }
+
+    // Interactive mode selector pills
     const std::array modeColors{Lime, Blue, Pink, Violet, HolidayGold};
     for (int i = 0; i < 5; ++i) {
       const auto &r = geo.modeTabRects[static_cast<size_t>(i)];
       const bool active = (i == m_record);
-      const glm::vec4 col = modeColors[static_cast<size_t>(i)];
+      const bool zenDisabled =
+          (m_recordScope != RecordScope::Local && GameMode(i) == GameMode::Zen);
+      const glm::vec4 col = zenDisabled ? Edge : modeColors[static_cast<size_t>(i)];
       const glm::vec4 fill =
-          active ? Tint(col, 0.16f) : Alpha(Raised, 0.72f);
+          active ? Tint(col, 0.16f) : Alpha(Raised, zenDisabled ? 0.36f : 0.72f);
       const glm::vec4 border =
-          active ? Tint(col, 0.55f) : Alpha(Edge, 0.55f);
+          active ? Tint(col, 0.55f) : Alpha(Edge, zenDisabled ? 0.25f : 0.55f);
       ui.renderer.DrawRoundedPanel(
           glm::round(r.first - r.second * 0.5f), glm::round(r.second), fill,
           9.f * s, std::max(1.f, (active ? 1.8f : 1.0f) * s), border,
-          ui.projection, active && !ReducedMotion ? 0.45f : 0.f,
+          ui.projection, active && !ReducedMotion && !zenDisabled ? 0.45f : 0.f,
           std::fmod(ticks * 0.35f, 1.f));
-      ui.Label(ModeName(GameMode(i)), r.first, (active ? 13.f : 11.5f) * s,
-               active ? OnAccent(fill) : Muted, "Title",
-               r.second.x - 10.f * s);
+      ui.Label(ModeName(GameMode(i)), r.first, (active ? 12.5f : 11.f) * s,
+               active ? OnAccent(fill)
+                      : (zenDisabled ? Alpha(Muted, 0.45f) : Muted),
+               "Title", r.second.x - 10.f * s);
+    }
+
+    if (m_recordScope != RecordScope::Local) {
+      constexpr std::array periodLabels{"All-Time", "Seasonal", "Weekly",
+                                        "Daily"};
+      constexpr std::array periods{
+          Online::LeaderboardPeriod::AllTime,
+          Online::LeaderboardPeriod::Seasonal,
+          Online::LeaderboardPeriod::Weekly,
+          Online::LeaderboardPeriod::Daily};
+      for (size_t i = 0; i < 4; ++i) {
+        const auto &r = geo.periodTabRects[i];
+        const bool active = (m_recordPeriod == periods[i]);
+        const glm::vec4 fill =
+            active ? Tint(HolidayGold, 0.14f) : Alpha(Raised, 0.60f);
+        const glm::vec4 border =
+            active ? Tint(HolidayGold, 0.52f) : Alpha(Edge, 0.40f);
+        ui.renderer.DrawRoundedPanel(
+            glm::round(r.first - r.second * 0.5f), glm::round(r.second), fill,
+            7.f * s, std::max(1.f, (active ? 1.5f : 0.9f) * s), border,
+            ui.projection);
+        ui.Label(periodLabels[i], r.first, (active ? 11.5f : 10.5f) * s,
+                 active ? OnAccent(fill) : Muted, "Default",
+                 r.second.x - 10.f * s);
+      }
     }
   } else if (stats) {
     ui.Label("Career totals, ratios, and best feats", at(0.f, 266.f),
@@ -894,15 +1704,19 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
 
   if (board) {
     const auto mode = GameMode(m_record);
-    const auto &scores =
-        m_app->GetHighScoreManager(mode, 0, m_recordSprintTarget)->GetScores();
+    const bool isLocal = (m_recordScope == RecordScope::Local);
     const float halfInner = (panelW - 28.f) * 0.5f;
     const float cardLeft = -halfInner;
     const float cardRight = halfInner;
 
     // Header band inside card
-    ui.Icon(ICON_FA_TROPHY, at(cardLeft + 14.f, 191.f), 16.f * s, HolidayGold);
-    ui.Label(ModeName(mode), at(cardLeft + 32.f, 191.f), 17.5f * s, Paper,
+    const std::string modeTitle = ModeName(mode);
+    const float titleScale =
+        17.f * s / std::max(1.f, ui.fonts.MeasureText("Title", "H", 1.f).y);
+    const float titleW = std::min(
+        160.f * s, ui.fonts.MeasureText("Title", modeTitle, titleScale).x);
+    ui.Icon(ICON_FA_TROPHY, at(cardLeft + 14.f, 182.f), 16.f * s, HolidayGold);
+    ui.Label(modeTitle, at(cardLeft + 32.f, 182.f), 17.f * s, Paper,
              "Title", 160.f * s, 0.f);
     if (mode == GameMode::Sprint) {
       for (size_t i = 0; i < kSprintTargets.size(); ++i) {
@@ -912,42 +1726,362 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
                 s, sel ? Blue : Edge, sel ? Paper : Muted);
       }
     } else {
-      ui.Label("Top 10", at(cardLeft + 148.f, 191.f), 11.5f * s, Muted,
-               "Default", 70.f * s, 0.f);
+      const char *subTag =
+          isLocal ? "Top 10"
+                  : (m_recordScope == RecordScope::Friends ? "Friends" : "Global");
+      ui.Label(subTag, at(cardLeft + 32.f + titleW / s + 14.f, 182.f),
+               11.5f * s, Muted, "Default", 76.f * s, 0.f);
     }
 
-    // Right-hand summary chips inside header
+    if (!isLocal) {
+      if (mode != GameMode::Zen) {
+        ui.Pill(geo.refreshRect.first, geo.refreshRect.second,
+                m_onlineRecordsLoading ? "..." : "Refresh", s,
+                m_onlineRecordsLoading ? Blue : Edge,
+                m_onlineRecordsLoading ? Paper : Muted);
+        const bool canPrev = (m_recordOffset > 0) && !m_onlineRecordsLoading;
+        const int totalCount =
+            m_onlineRecordsPage ? m_onlineRecordsPage->totalCount : 0;
+        const bool canNext =
+            m_onlineRecordsPage &&
+            (m_recordOffset + kOnlineRecordsPageSize < totalCount) &&
+            !m_onlineRecordsLoading;
+        ui.Pill(geo.prevPageRect.first, geo.prevPageRect.second, "< Prev", s,
+                canPrev ? Blue : Edge, canPrev ? Paper : Alpha(Muted, 0.45f));
+        const int curPage = (m_recordOffset / kOnlineRecordsPageSize) + 1;
+        const int totalPages =
+            std::max(1, (totalCount + kOnlineRecordsPageSize - 1) /
+                            kOnlineRecordsPageSize);
+        ui.Label(std::to_string(curPage) + "/" + std::to_string(totalPages),
+                 at(cardRight - 68.f, 182.f), 11.f * s, Muted, "Default",
+                 40.f * s);
+        ui.Pill(geo.nextPageRect.first, geo.nextPageRect.second, "Next >", s,
+                canNext ? Blue : Edge, canNext ? Paper : Alpha(Muted, 0.45f));
+      }
+
+      // Column Header Strip
+      const float innerW = panelW - 28.f;
+      auto colX = [&](float frac) { return cardLeft + innerW * frac; };
+      ui.Rect(at(0.f, 153.f), glm::vec2(panelW - 18.f, 20.f) * s,
+              Alpha(Ink, 0.42f));
+      ui.Label("#", at(colX(0.042f), 153.f), 10.5f * s, Muted, "Default");
+      ui.Label(mode == GameMode::Sprint ? "TIME" : "SCORE",
+               at(colX(0.105f), 153.f), 10.5f * s, Muted, "Default", 0.f, 0.f);
+      ui.Label("PACE / STATS", at(colX(0.475f), 153.f), 10.5f * s, Muted,
+               "Default");
+      ui.Label("PLAYER", at(colX(0.742f), 153.f), 10.5f * s, Muted, "Default");
+      ui.Label("DATE", at(colX(0.99f), 153.f), 10.5f * s, Muted, "Default", 0.f,
+               1.f);
+      ui.Rect(at(0.f, 141.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+              Alpha(Edge, 0.50f));
+
+      const Online::OnlineClient *online = m_app ? m_app->Online() : nullptr;
+      const bool configured = online && online->IsConfigured();
+      const bool authed = online && online->IsAuthenticated();
+      const auto currentUser = authed ? online->CurrentUser() : std::nullopt;
+      const std::string myUserId = currentUser ? currentUser->id : std::string{};
+
+      auto drawEmptyBanner = [&](const std::string &title,
+                                 const std::string &sub, glm::vec4 accent) {
+        ui.Label(title, at(0.f, 28.f), 18.f * s, accent, "Title",
+                 (panelW - 60.f) * s);
+        ui.Label(sub, at(0.f, -2.f), 12.f * s, Muted, "Default",
+                 (panelW - 60.f) * s);
+      };
+
+      bool hasRows = false;
+      if (mode == GameMode::Zen) {
+        drawEmptyBanner("Zen is local-only",
+                        "Select Marathon, Sprint, Ultra, or Daily for online leaderboards",
+                        Violet);
+      } else if (!configured) {
+        drawEmptyBanner("Offline",
+                        "Online server is not configured — switch to Local to view saved records",
+                        Muted);
+      } else if (m_recordScope == RecordScope::Friends && !authed) {
+        drawEmptyBanner("Sign in for Friends",
+                        "Open Settings -> Account to sign in and view your Friends leaderboard",
+                        Blue);
+      } else if (m_onlineRecordsLoading && !m_onlineRecordsPage) {
+        drawEmptyBanner("Loading...",
+                        "Fetching verified leaderboard standings", Blue);
+      } else if (m_onlineRecordsNotice && !m_onlineRecordsPage) {
+        if (m_onlineRecordsNotice->IsQuotaShed()) {
+          drawEmptyBanner("Quota Limit (503)",
+                          "Daily free-tier quota reached — please try again later",
+                          HolidayGold);
+        } else {
+          drawEmptyBanner(
+              "Error loading leaderboard",
+              m_onlineRecordsNotice->message.empty()
+                  ? "Unable to reach leaderboard server"
+                  : m_onlineRecordsNotice->message,
+              Cherry);
+        }
+      } else if (!m_onlineRecordsPage || m_onlineRecordsPage->entries.empty()) {
+        drawEmptyBanner("No verified runs yet",
+                        "Finish a ranked run while signed in to claim #1",
+                        Muted);
+      } else {
+        hasRows = true;
+        const auto &entries = m_onlineRecordsPage->entries;
+        const int bestMetric =
+            mode == GameMode::Sprint
+                ? entries.front().durationMs
+                : entries.front().score;
+        const glm::vec4 silverBadge{0.82f, 0.88f, 0.98f, 1.0f};
+        const glm::vec4 bronzeBadge{0.90f, 0.58f, 0.34f, 1.0f};
+
+        for (size_t i = 0; i < 10; ++i) {
+          const auto &rr = geo.rowRects[i];
+          if (i >= entries.size()) {
+            ui.renderer.DrawRoundedPanel(
+                glm::round(rr.first - rr.second * 0.5f), glm::round(rr.second),
+                Alpha(Ink, 0.24f), 6.f * s, std::max(1.f, 0.8f * s),
+                Alpha(Edge, 0.18f), ui.projection);
+            ui.Label(PaddedNumber(m_recordOffset + static_cast<int>(i) + 1, 2),
+                     {at(colX(0.042f), 0.f).x, rr.first.y}, 10.5f * s,
+                     Alpha(Muted, 0.42f), "Default");
+            ui.Label("---", {at(colX(0.105f), 0.f).x, rr.first.y}, 10.5f * s,
+                     Alpha(Muted, 0.35f), "Default", innerW * 0.55f * s, 0.f);
+            continue;
+          }
+
+          const auto &ent = entries[i];
+          const int rankNum = ent.rank > 0
+                                  ? ent.rank
+                                  : (m_recordOffset + static_cast<int>(i) + 1);
+          const bool isTop = (rankNum == 1);
+          const bool isMine = (!myUserId.empty() && ent.userId == myUserId);
+          const bool isSelected = (static_cast<int>(i) == m_selectedRecordRow);
+          const bool isHovered = (static_cast<int>(i) == m_hoveredRecordRow);
+
+          const float rowDelay = static_cast<float>(i) * 0.025f;
+          const float rowT =
+              ReducedMotion
+                  ? 1.f
+                  : std::clamp((m_recordAnim - rowDelay) / 0.24f, 0.f, 1.f);
+          const float invR = 1.f - rowT;
+          const float rowEase = 1.f - invR * invR * invR;
+          const float slidePx = (1.f - rowEase) * 16.f * s;
+
+          const glm::vec4 medalAccent =
+              (rankNum == 1)   ? HolidayGold
+              : (rankNum == 2) ? silverBadge
+              : (rankNum == 3) ? bronzeBadge
+                               : (isMine ? Lime : (isSelected ? Pink : Blue));
+
+          const glm::vec4 rowFill =
+              isTop ? Alpha(glm::mix(Raised, HolidayGold, 0.16f),
+                            isSelected || isHovered ? 0.92f : 0.72f)
+                    : Alpha(Raised,
+                            isSelected ? 0.85f
+                            : isHovered ? 0.70f
+                                        : (i % 2 == 0 ? 0.44f : 0.28f));
+          const glm::vec4 rowBorder =
+              isSelected ? Tint(medalAccent, 0.35f)
+              : isMine   ? Alpha(Lime, 0.70f)
+              : isHovered ? Alpha(medalAccent, 0.65f)
+              : isTop     ? Alpha(HolidayGold, 0.55f)
+                          : Alpha(Edge, 0.28f);
+
+          const glm::vec2 rowCenter = rr.first + glm::vec2(slidePx, 0.f);
+          ui.renderer.DrawRoundedPanel(
+              glm::round(rowCenter - rr.second * 0.5f), glm::round(rr.second),
+              rowFill, 6.5f * s,
+              std::max(1.f, (isSelected || isTop || isMine ? 1.5f : 0.9f) * s),
+              rowBorder, ui.projection,
+              (isTop && !ReducedMotion) ? 0.45f : (isSelected ? 0.25f : 0.f),
+              std::fmod(ticks * 0.32f, 1.f));
+
+          const glm::vec2 badgeCenter{at(colX(0.042f), 0.f).x + slidePx,
+                                      rr.first.y};
+          if (rankNum <= 3) {
+            const glm::vec2 bSz = glm::vec2(34.f, 17.5f) * s;
+            ui.renderer.DrawRoundedPanel(
+                glm::round(badgeCenter - bSz * 0.5f), glm::round(bSz),
+                Alpha(medalAccent, 0.24f), 8.f * s, std::max(1.f, 1.2f * s),
+                medalAccent, ui.projection);
+            ui.Label("#" + std::to_string(rankNum), badgeCenter, 10.5f * s,
+                     medalAccent, "Title", bSz.x - 4.f * s);
+          } else {
+            ui.Label(PaddedNumber(rankNum, 2), badgeCenter, 11.f * s,
+                     isMine ? Lime : (isSelected ? Paper : Muted), "Default");
+          }
+
+          const int rawMetric =
+              (mode == GameMode::Sprint) ? ent.durationMs : ent.score;
+          const std::string valStr =
+              (mode == GameMode::Sprint) ? FormatTime(ent.durationMs)
+                                         : FormatCommaInt(ent.score);
+          const glm::vec4 scoreCol =
+              isTop ? HolidayGold : (isMine || isSelected ? Lime : Paper);
+          ui.Label(valStr, {at(colX(0.105f), 0.f).x + slidePx, rr.first.y},
+                   (isTop ? 14.5f : 13.f) * s, scoreCol,
+                   isTop ? "Title" : "Default", innerW * 0.19f * s, 0.f);
+
+          float ratio = 0.f;
+          if (bestMetric > 0 && rawMetric > 0) {
+            ratio = (mode == GameMode::Sprint)
+                        ? std::clamp(static_cast<float>(bestMetric) /
+                                         static_cast<float>(rawMetric),
+                                     0.08f, 1.0f)
+                        : std::clamp(static_cast<float>(rawMetric) /
+                                         static_cast<float>(bestMetric),
+                                     0.05f, 1.0f);
+          }
+          const float fillRatio = ratio * rowEase;
+          const float barW = innerW * 0.205f * s;
+          const float barH = 7.5f * s;
+          const glm::vec2 trackPos{at(colX(0.32f), 0.f).x + slidePx,
+                                   rr.first.y - barH * 0.5f};
+          ui.renderer.DrawRoundedPanel(glm::round(trackPos),
+                                       glm::round(glm::vec2(barW, barH)),
+                                       Alpha(Ink, 0.58f), barH * 0.5f, 0.f, Ink,
+                                       ui.projection);
+          if (fillRatio > 0.01f) {
+            const float fw = std::max(barH, barW * fillRatio);
+            ui.renderer.DrawRoundedPanel(
+                glm::round(trackPos), glm::round(glm::vec2(fw, barH)),
+                Alpha(rankNum <= 3 ? medalAccent : Pink, 0.88f), barH * 0.5f,
+                0.f, medalAccent, ui.projection);
+          }
+
+          const std::string metaStr = "Lv" + std::to_string(ent.level) +
+                                      " · " + std::to_string(ent.lines) + "L";
+          ui.Label(metaStr, {at(colX(0.54f), 0.f).x + slidePx, rr.first.y},
+                   10.5f * s, isTop ? HolidayGold : Muted, "Default",
+                   innerW * 0.095f * s, 0.f);
+
+          const auto playerStr =
+              HighScoreManager::Nickname(ent.playerName, ent.handle);
+          const glm::vec4 playerCol =
+              isMine ? Lime : (isTop ? HolidayGold : (isSelected ? Paper : Pink));
+          ui.Label(playerStr, {at(colX(0.742f), 0.f).x + slidePx, rr.first.y},
+                   11.5f * s, playerCol, "Title", innerW * 0.19f * s);
+
+          ui.Label(FormatUtcDate(ent.createdAtMs),
+                   {at(colX(0.99f), 0.f).x + slidePx, rr.first.y}, 10.5f * s,
+                   isSelected ? Paper : Muted, "Default", innerW * 0.135f * s,
+                   1.f);
+        }
+      }
+
+      // Online Footer
+      ui.Rect(at(0.f, -124.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+              Alpha(Edge, 0.50f));
+      std::string footerText;
+      glm::vec4 footerCol = Muted;
+      if (m_replayDownloadBusy) {
+        footerText = m_replayDownloadStatus.empty() ? "Downloading replay..."
+                                                    : m_replayDownloadStatus;
+        footerCol = Tint(Blue, 0.35f);
+      } else if (!m_replayDownloadError.empty()) {
+        footerText = m_replayDownloadError;
+        footerCol = Cherry;
+      } else if (m_onlineRecordsPage && m_onlineRecordsPage->myRank &&
+                 m_onlineRecordsPage->myBest) {
+        const auto &my = *m_onlineRecordsPage->myBest;
+        footerText =
+            "You: #" + std::to_string(*m_onlineRecordsPage->myRank) + " · " +
+            (mode == GameMode::Sprint ? FormatTime(my.durationMs)
+                                      : (FormatCommaInt(my.score) + " pts"));
+        if (*m_onlineRecordsPage->myRank > 1 &&
+            !m_onlineRecordsPage->entries.empty() &&
+            m_onlineRecordsPage->entries.front().rank == 1) {
+          const auto &top = m_onlineRecordsPage->entries.front();
+          if (mode == GameMode::Sprint) {
+            footerText += "  (+" +
+                          FormatTime(std::max(0, my.durationMs - top.durationMs)) +
+                          " vs #1)";
+          } else {
+            footerText +=
+                "  (-" + FormatCommaInt(std::max(0, top.score - my.score)) +
+                " vs #1)";
+          }
+        }
+        footerCol = Lime;
+      } else if (mode == GameMode::Zen) {
+        footerText = "Zen runs are stored locally only";
+      } else if (!configured) {
+        footerText = "Offline — switch to Local to view & rename local records";
+      } else if (!authed) {
+        footerText = "Sign in via Settings -> Account to track your rank";
+      } else if (m_onlineRecordsNotice && m_onlineRecordsNotice->IsQuotaShed()) {
+        footerText = "Quota Limit (503) — try again later";
+        footerCol = HolidayGold;
+      } else {
+        footerText = "Select a row to Watch replay or Race Ghost";
+      }
+
+      bool showReplayActions = false;
+      if (hasRows) {
+        const size_t sel = std::min(
+            static_cast<size_t>(std::max(0, m_selectedRecordRow)),
+            m_onlineRecordsPage->entries.size() - 1);
+        const auto &selected = m_onlineRecordsPage->entries[sel];
+        showReplayActions = !selected.replayId.empty();
+        if (!selected.handle.empty() && !m_replayDownloadBusy &&
+            m_replayDownloadError.empty()) {
+          // Keep the selected player's unique ID visible even for duplicate names.
+          ui.Label("Friend ID  @" + selected.handle,
+                   at(cardLeft + 4.f, -138.f), 9.f * s, Muted, "Default",
+                   (panelW - 310.f) * s, 0.f);
+        }
+      }
+      const float footerMaxW =
+          (showReplayActions ? (panelW - 310.f) : (panelW - 130.f)) * s;
+      ui.Label(footerText, at(cardLeft + 4.f, hasRows ? -157.f : -150.f), 11.f * s, footerCol,
+               "Default", footerMaxW, 0.f);
+      if (showReplayActions) {
+        ui.Pill(geo.watchPillRect.first, geo.watchPillRect.second,
+                m_replayDownloadBusy ? "..." : "Watch", s,
+                m_replayDownloadBusy ? Edge : Blue,
+                m_replayDownloadBusy ? Muted : Paper);
+        ui.Pill(geo.raceGhostPillRect.first, geo.raceGhostPillRect.second,
+                "Race Ghost", s, m_replayDownloadBusy ? Edge : Pink,
+                m_replayDownloadBusy ? Muted : Paper);
+      }
+      ui.Pill(geo.playPillRect.first, geo.playPillRect.second, "Play Mode", s,
+              Lime, Paper);
+      return;
+    }
+
+    const auto &scores =
+        m_app->GetHighScoreManager(mode, 0, m_recordSprintTarget)->GetScores();
+
+    // Right-hand summary chips inside header (Local)
     if (!scores.empty()) {
       const std::string bestStr =
           mode == GameMode::Sprint
               ? ("PB " + FormatTime(scores.front().score))
               : ("PB " + FormatCommaInt(scores.front().score));
       const float chipX = m_bestReplay ? (cardRight - 146.f) : (cardRight - 46.f);
-      ui.Pill(at(chipX, 191.f), glm::vec2(108.f, 22.f) * s, bestStr, s,
+      ui.Pill(at(chipX, 182.f), glm::vec2(108.f, 22.f) * s, bestStr, s,
               Lime, Paper);
       if (m_bestReplay) {
-        ui.Pill(at(cardRight - 42.f, 191.f), glm::vec2(84.f, 22.f) * s,
+        ui.Pill(at(cardRight - 42.f, 182.f), glm::vec2(84.f, 22.f) * s,
                 "Replay", s, Blue, Paper);
       }
     } else {
-      ui.Pill(at(cardRight - 48.f, 191.f), glm::vec2(96.f, 22.f) * s,
+      ui.Pill(at(cardRight - 48.f, 182.f), glm::vec2(96.f, 22.f) * s,
               "No runs yet", s, Edge, Muted);
     }
 
     // Column Header Strip
     const float innerW = panelW - 28.f;
     auto colX = [&](float frac) { return cardLeft + innerW * frac; };
-    ui.Rect(at(0.f, 161.f), glm::vec2(panelW - 18.f, 20.f) * s,
+    ui.Rect(at(0.f, 153.f), glm::vec2(panelW - 18.f, 20.f) * s,
             Alpha(Ink, 0.42f));
-    ui.Label("#", at(colX(0.042f), 161.f), 10.5f * s, Muted, "Default");
+    ui.Label("#", at(colX(0.042f), 153.f), 10.5f * s, Muted, "Default");
     ui.Label(mode == GameMode::Sprint ? "TIME" : "SCORE",
-             at(colX(0.105f), 161.f), 10.5f * s, Muted, "Default", 0.f, 0.f);
-    ui.Label("PACE / VS PB", at(colX(0.47f), 161.f), 10.5f * s, Muted,
+             at(colX(0.105f), 153.f), 10.5f * s, Muted, "Default", 0.f, 0.f);
+    ui.Label("PACE / VS PB", at(colX(0.475f), 153.f), 10.5f * s, Muted,
              "Default");
-    ui.Label("PLAYER", at(colX(0.775f), 161.f), 10.5f * s, Muted, "Default");
-    ui.Label("DATE", at(colX(0.99f), 161.f), 10.5f * s, Muted, "Default", 0.f,
+    ui.Label("PLAYER", at(colX(0.742f), 153.f), 10.5f * s, Muted, "Default");
+    ui.Label("DATE", at(colX(0.99f), 153.f), 10.5f * s, Muted, "Default", 0.f,
              1.f);
-    ui.Rect(at(0.f, 149.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+    ui.Rect(at(0.f, 141.f), glm::vec2(panelW - 18.f, 1.2f) * s,
             Alpha(Edge, 0.50f));
 
     const glm::vec4 silverBadge{0.82f, 0.88f, 0.98f, 1.0f};
@@ -1037,7 +2171,7 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
           isFirst ? HolidayGold : (isSelected ? Lime : Paper);
       ui.Label(valStr, {at(colX(0.105f), 0.f).x + slidePx, rr.first.y},
                (isFirst ? 14.5f : 13.f) * s, scoreCol,
-               isFirst ? "Title" : "Default", innerW * 0.21f * s, 0.f);
+               isFirst ? "Title" : "Default", innerW * 0.19f * s, 0.f);
 
       // Relative progress bar + run details (Lv/Lines or % of PB)
       float ratio = 0.f;
@@ -1051,9 +2185,9 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
                                  0.05f, 1.0f);
       }
       const float fillRatio = ratio * rowEase;
-      const float barW = innerW * 0.23f * s;
+      const float barW = innerW * 0.205f * s;
       const float barH = 7.5f * s;
-      const glm::vec2 trackPos{at(colX(0.34f), 0.f).x + slidePx,
+      const glm::vec2 trackPos{at(colX(0.32f), 0.f).x + slidePx,
                                rr.first.y - barH * 0.5f};
       ui.renderer.DrawRoundedPanel(glm::round(trackPos),
                                    glm::round(glm::vec2(barW, barH)),
@@ -1076,42 +2210,46 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
         metaStr = std::to_string(pct) + "%";
       }
       ui.Label(metaStr,
-               {at(colX(0.592f), 0.f).x + slidePx, rr.first.y}, 10.5f * s,
-               isFirst ? HolidayGold : Muted, "Default", innerW * 0.10f * s,
+               {at(colX(0.54f), 0.f).x + slidePx, rr.first.y}, 10.5f * s,
+               isFirst ? HolidayGold : Muted, "Default", innerW * 0.095f * s,
                0.f);
 
       // Player Tag (live editable highlight if currently renaming)
       const bool editingThis =
           m_editingRecordName && isSelected;
+      const std::string resolvedName =
+          (scores[i].name == "YOU") ? m_app->PlayerNickname() : scores[i].name;
       const std::string tagText =
           editingThis
               ? (m_recordNameDraft.empty() ? "_" : m_recordNameDraft + "_")
-              : scores[i].name;
+              : resolvedName;
       const glm::vec4 tagCol =
           editingThis ? Lime
           : isFirst   ? HolidayGold
           : isSelected ? Paper
                        : Pink;
       ui.Label(tagText,
-               {at(colX(0.775f), 0.f).x + slidePx, rr.first.y}, 12.f * s,
-               tagCol, "Title", innerW * 0.165f * s);
+               {at(colX(0.742f), 0.f).x + slidePx, rr.first.y}, 12.f * s,
+               tagCol, "Title", innerW * 0.19f * s);
 
       // Date
       ui.Label(scores[i].date,
                {at(colX(0.99f), 0.f).x + slidePx, rr.first.y}, 11.f * s,
-               isSelected ? Paper : Muted, "Default", innerW * 0.145f * s, 1.f);
+               isSelected ? Paper : Muted, "Default", innerW * 0.135f * s, 1.f);
     }
 
     // Inspector & Quick Actions Footer inside Card
-    ui.Rect(at(0.f, -123.f), glm::vec2(panelW - 18.f, 1.2f) * s,
+    ui.Rect(at(0.f, -124.f), glm::vec2(panelW - 18.f, 1.2f) * s,
             Alpha(Edge, 0.50f));
     if (!scores.empty()) {
       const size_t sel = std::min(
           static_cast<size_t>(std::max(0, m_selectedRecordRow)),
           scores.size() - 1);
       const auto &ent = scores[sel];
+      const std::string footerName =
+          (ent.name == "YOU") ? m_app->PlayerNickname() : ent.name;
       std::string detail = "#" + PaddedNumber(static_cast<int>(sel + 1), 2) +
-                           "  " + ent.name + "  ·  ";
+                           "  " + footerName + "  ·  ";
       detail += (mode == GameMode::Sprint ? FormatTime(ent.score)
                                           : (FormatCommaInt(ent.score) + " pts"));
       if (sel == 0) {
@@ -1131,7 +2269,7 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
       if (m_editingRecordName) {
         detail = "Type name (A-Z / 0-9)   /   Enter saves   /   Esc cancels";
       }
-      ui.Label(detail, at(cardLeft + 4.f, -146.f), 11.2f * s,
+      ui.Label(detail, at(cardLeft + 4.f, -150.f), 11.2f * s,
                m_editingRecordName ? Lime : Muted, "Default",
                (panelW - 246.f) * s, 0.f);
       ui.Pill(geo.renamePillRect.first, geo.renamePillRect.second,
@@ -1139,7 +2277,7 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
               m_editingRecordName ? Lime : Pink, Paper);
     } else {
       ui.Label("Finish a run to record scores & unlock PB ghost replays",
-               at(cardLeft + 4.f, -146.f), 11.5f * s, Muted, "Default",
+               at(cardLeft + 4.f, -150.f), 11.5f * s, Muted, "Default",
                (panelW - 140.f) * s, 0.f);
     }
     ui.Pill(geo.playPillRect.first, geo.playPillRect.second, "Play Mode", s,
@@ -1390,16 +2528,25 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
       *renderer, *app->GetTextRenderer(),
       glm::translate(bgUi.projection, glm::vec3(0.f, slideY, 0.f))};
   if (m_page == Page::Home) {
-    ui.Logo(at(0, 205), 500 * s);
-    auto &scores = app->GetHighScoreManager()->GetScores();
-    ui.Icon(ICON_FA_TROPHY, at(-95, 87), 20 * s, Pink);
-    ui.Label("BEST", at(-47, 87), 13 * s, Muted, "Default");
+    ui.Logo(at(0, 238), 438 * s);
+    const auto status = BuildOnlinePillView(app);
+    const auto [center, size] = ProfileCardRect(screen, s);
+    const auto accent = status.active ? Tint(status.accent, .35f) : Muted;
+    ui.Panel(center, size, s, m_onlinePillHovered ? Raised : Alpha(Surface, .94f),
+             m_onlinePillHovered ? accent : glm::mix(Edge, Blue, .35f));
+    Avatar::Draw(ui, at(-161, 111), 46 * s, app->profile.settings.avatar,
+                 app->profile.settings.avatarFrame);
+    ui.Label(app->PlayerNickname(), at(-123, 123), 17 * s, Paper,
+             "Default", 170 * s, 0);
+    ui.Icon(status.icon, at(-117, 98), 10 * s, accent);
+    ui.Label(status.label, at(-104, 98), 10 * s, accent, "Default", 129 * s, 0);
+    ui.Icon(ICON_FA_EDIT, at(40, 98), 10 * s, Muted);
+    ui.Rect(at(66, 111), {s, 40 * s}, Edge);
+    ui.Icon(ICON_FA_TROPHY, at(103, 124), 11 * s, HolidayGold);
+    ui.Label("BEST", at(139, 124), 10 * s, HolidayGold, "Default");
+    const auto &scores = app->GetHighScoreManager()->GetScores();
     ui.Label(PaddedNumber(scores.empty() ? 0 : scores.front().score, 6),
-             at(50, 87), 16 * s, Paper, "Title", 114 * s);
-    for (int sign : {-1, 1}) {
-      ui.Rect(at(static_cast<float>(sign * 151), 87), {55 * s, 2 * s}, Edge);
-      ui.Rect(at(static_cast<float>(sign * 123), 87), glm::vec2(5 * s), Pink);
-    }
+             at(130, 99), 16 * s, Paper, "Title", 102 * s);
     if (app->GetInputManager()->UsingGamepad()) {
       ui.Key("D-PAD", at(-115, -303), 68, s);
       ui.Label("Navigate", at(-42, -303), 11 * s, Muted, "Default");
@@ -1423,6 +2570,29 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
     ui.Label(m_editingSeed ? "Type digits (0-9)   /   Enter saves (empty = random)"
                            : "Left / right to customize   /   Enter starts",
              at(0, 232), 13 * s, Muted, "Default", 520 * s);
+    if (m_soloConfig.mode == GameMode::Daily) {
+      std::string seedStatus;
+      glm::vec4 statusCol = Muted;
+      const bool isToday =
+          (m_soloConfig.dailyDate == 0 || m_soloConfig.dailyDate == DailySeed());
+      switch (m_dailySeedStatus) {
+      case DailySeedStatus::Loading:
+        seedStatus = "Daily seed: Fetching...";
+        statusCol = Tint(Blue, 0.35f);
+        break;
+      case DailySeedStatus::Verified:
+        seedStatus = isToday ? "Daily seed: Server Verified"
+                             : "Daily seed: Server Verified (Past date · Local only)";
+        statusCol = isToday ? Lime : Tint(Blue, 0.35f);
+        break;
+      case DailySeedStatus::Fallback:
+      case DailySeedStatus::None:
+        seedStatus = "Daily seed: Offline Fallback";
+        statusCol = HolidayGold;
+        break;
+      }
+      ui.Label(seedStatus, at(0, 202), 11.5f * s, statusCol, "Default", 520 * s);
+    }
   } else if (m_page == Page::Saved || m_page == Page::Replace)
     Saved(ui, screen, s);
   else
@@ -1445,18 +2615,35 @@ void MainMenuState::GatherWinterObstacles(Seasonal::WinterWorld &world) const {
   };
   uint32_t id = 1;
   float halfW = (m_page == Page::Home) ? 210.0f * s : 265.0f * s;
-  if (m_page == Page::Saved) {
+  if (m_page == Page::Home) {
+    const auto pillRect = ProfileCardRect(screen, s);
+    world.RegisterObstacle(
+        {pillRect.first, pillRect.second, true, true, false, id++});
+  } else if (m_page == Page::Saved) {
     world.RegisterObstacle({at(0, 34), glm::vec2(452, 300) * s, true, true,
                             false, id++});
+    if (!m_runs.empty() &&
+        FindSlotConflict(m_app, m_runs[m_slot]->Mode()).has_value()) {
+      world.RegisterObstacle({at(0, -159), glm::vec2(452, 72) * s, true, true,
+                              false, id++});
+    }
   } else if (m_page == Page::Records || m_page == Page::Stats ||
              m_page == Page::Achievements) {
     const auto geo = ComputeRecordsGeometry(screen, s);
     world.RegisterObstacle({geo.cardCenter, geo.cardSize, true, true,
                             false, id++});
     if (m_page == Page::Records) {
+      const float scopeW = std::min(geo.panelW, 420.f);
+      world.RegisterObstacle(
+          {at(0.f, 304.f), glm::vec2(scopeW, 26.f) * s, true, true, false, id++});
       const float barW = std::min(geo.panelW, 640.f);
       world.RegisterObstacle(
-          {at(0.f, 266.f), glm::vec2(barW, 34.f) * s, true, true, false, id++});
+          {at(0.f, 268.f), glm::vec2(barW, 32.f) * s, true, true, false, id++});
+      if (m_recordScope != RecordScope::Local) {
+        const float periodW = std::min(geo.panelW, 520.f);
+        world.RegisterObstacle(
+            {at(0.f, 231.f), glm::vec2(periodW, 24.f) * s, true, true, false, id++});
+      }
     }
     halfW = geo.panelW * 0.52f * s;
   }
@@ -1491,9 +2678,12 @@ void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
   ui.Label(ModeName(mode), at(0, 244), 22 * s, Pink, "Title", 302 * s);
   if (mode == GameMode::Daily) {
     auto date = std::to_string(game.Seed());
-    if (date.size() == 8)
-      date = date.substr(0, 4) + "-" + date.substr(4, 2) + "-" + date.substr(6);
-    ui.Label(date + " UTC", at(0, 207), 12 * s, Muted, "Default");
+    if (date.size() == 8 && date.rfind("20", 0) == 0)
+      date = date.substr(0, 4) + "-" + date.substr(4, 2) + "-" +
+             date.substr(6) + " UTC";
+    else
+      date = "Seed #" + date;
+    ui.Label(date, at(0, 207), 12 * s, Muted, "Default");
   } else if (m_runs.size() > 1) {
     for (int i = 0; i < int(m_runs.size()); ++i)
       ui.Rect(at((static_cast<float>(i) -
@@ -1548,7 +2738,31 @@ void MainMenuState::Saved(const Theme::Canvas &ui, glm::vec2 screen,
     RenderUtils::RenderPiecePreview(&ui.renderer, game.GetNextPiece(i),
                                     at(static_cast<float>(50 + 31 * i), -79),
                                     7.4f * s);
-  if (m_runs.size() > 1)
+  if (const auto conflict = FindSlotConflict(m_app, mode)) {
+    const glm::vec2 bannerCenter = at(0, -159);
+    const glm::vec2 bannerSize = glm::vec2(452, 72) * s;
+    ui.renderer.DrawRoundedPanel(
+        glm::round(bannerCenter - bannerSize * 0.5f), glm::round(bannerSize),
+        Alpha(glm::mix(Raised, HolidayGold, 0.14f), 0.92f), 10.f * s,
+        std::max(1.2f, 1.5f * s), Alpha(HolidayGold, 0.85f), ui.projection);
+    ui.Icon(ICON_FA_BELL, at(-204, -139), 13.f * s, HolidayGold);
+    const std::string title =
+        m_conflictNotice.empty()
+            ? "Cloud checkpoint conflict — choose version"
+            : m_conflictNotice;
+    ui.Label(title, at(-186, -139), 12.f * s, HolidayGold, "Title", 392.f * s,
+             0.f);
+    ui.Label("Local: " + FormatConflictSummary(conflict->local),
+             at(-204, -158), 11.2f * s, Lime, "Default", 412.f * s, 0.f);
+    ui.Label("Cloud: " + FormatConflictSummary(conflict->remote),
+             at(-204, -176), 11.2f * s, Tint(Blue, 0.45f), "Default",
+             412.f * s, 0.f);
+    ui.Label(m_runs.size() > 1
+                 ? "Left / right switches runs  ·  Keep Both in Settings -> Account"
+                 : "Keep Both is also available in Settings -> Account",
+             at(0, -322), 11.5f * s, Muted, "Default", 450.f * s);
+  } else if (m_runs.size() > 1) {
     ui.Label("Left / right to switch runs", at(0, -319), 13 * s, Muted,
              "Default", 415 * s);
+  }
 }

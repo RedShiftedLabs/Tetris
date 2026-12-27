@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,10 @@ struct ReplayData {
   [[nodiscard]] bool Save(const std::filesystem::path &file) const;
   [[nodiscard]] static std::optional<ReplayData>
   Load(const std::filesystem::path &file);
+  [[nodiscard]] static std::vector<uint8_t>
+  SerializeBytes(const ReplayData &data, uint64_t savedUnixMs = 0);
+  [[nodiscard]] static std::optional<ReplayData>
+  ParseBytes(std::span<const uint8_t> bytes);
 
   static std::filesystem::path LastPath(const std::filesystem::path &dir);
   static std::filesystem::path BestPath(const std::filesystem::path &dir,

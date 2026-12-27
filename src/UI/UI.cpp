@@ -22,6 +22,20 @@ std::string FormatRate(double val, const char *suffix) {
   oss << std::fixed << std::setprecision(1) << val << suffix;
   return oss.str();
 }
+
+std::string FormatCommaInt(int64_t val) {
+  const bool neg = val < 0;
+  std::string raw = std::to_string(neg ? -val : val);
+  std::string out;
+  out.reserve(raw.size() + raw.size() / 3 + 1);
+  for (size_t i = 0; i < raw.size(); ++i) {
+    if (i > 0 && (raw.size() - i) % 3 == 0) {
+      out.push_back(',');
+    }
+    out.push_back(raw[i]);
+  }
+  return neg ? ("-" + out) : out;
+}
 } // namespace
 
 glm::vec2 UI::At(float x, float y) const {
@@ -151,7 +165,10 @@ void UI::RenderBoard(const Canvas &ui, float danger) const {
 }
 
 void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
-               const TetrisGame *pbGhost, int pbTimeMs) const {
+               const TetrisGame *pbGhost, int pbTimeMs,
+               std::string_view ghostLabel, int ghostTargetScore) const {
+  (void)ghostLabel;
+  (void)ghostTargetScore;
   const float s = m_scale;
   const float h = m_portrait ? 250.f : 348.f;
   const auto center = m_portrait ? At(189, 197) : At(-302, 64);
@@ -211,10 +228,23 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
            faults == 0 ? Lime : Pink, "Default", 64 * s, 1);
 
   if (ultra) {
-    ui.Label("Time left", at(0, -116), label * .92f, Muted, "Default");
-    ui.Label(FormatTime(std::max(0, 120000 - game.ElapsedMs())), at(0, -148),
-             number, game.ElapsedMs() > 110000 ? Cherry : Lime, "Title",
-             166 * s);
+    if (pbGhost) {
+      ui.Label("Time left", at(0, -108), label * .88f, Muted, "Default");
+      ui.Label(FormatTime(std::max(0, 120000 - game.ElapsedMs())), at(0, -131),
+               number * .90f, game.ElapsedMs() > 110000 ? Cherry : Lime,
+               "Title", 166 * s);
+      const int diff = game.GetScore() - pbGhost->GetScore();
+      const std::string pace = (diff >= 0 ? "+" : "-") +
+                               FormatCommaInt(std::abs(diff)) +
+                               " pts vs GHOST";
+      ui.Label(pace, at(0, -155), std::max(9.f, 10.f * s),
+               diff >= 0 ? Lime : Cherry, "Default", 168 * s);
+    } else {
+      ui.Label("Time left", at(0, -116), label * .92f, Muted, "Default");
+      ui.Label(FormatTime(std::max(0, 120000 - game.ElapsedMs())), at(0, -148),
+               number, game.ElapsedMs() > 110000 ? Cherry : Lime, "Title",
+               166 * s);
+    }
     return;
   }
   const int goal = std::max(1, game.GoalLines());
@@ -224,7 +254,7 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
              : linesMod;
   ui.Meter(at(0, -120), glm::vec2(161, 10) * s, segments, Pink);
 
-  if (sprint && pbGhost && pbTimeMs > 0) {
+  if (sprint && pbGhost) {
     const float ghostFrac =
         std::clamp(static_cast<float>(pbGhost->GetLinesCleared()) /
                        static_cast<float>(goal),
@@ -234,9 +264,17 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
     ui.Rect({markerX, at(0, -120).y}, glm::vec2(3.f * s, 15.f * s), Lime);
     const int diff = game.GetLinesCleared() - pbGhost->GetLinesCleared();
     const std::string pace =
-        diff == 0 ? ("PB " + FormatTime(pbTimeMs))
-                  : ((diff > 0 ? "+" : "") + std::to_string(diff) +
-                     "L vs PB");
+        (diff == 0 && pbTimeMs > 0)
+            ? ("PB " + FormatTime(pbTimeMs))
+            : ((diff >= 0 ? "+" : "") + std::to_string(diff) +
+               "L vs GHOST");
+    ui.Label(pace, at(0, -147), std::max(9.f, 10.5f * s),
+             diff >= 0 ? Lime : Cherry, "Default", 168 * s);
+  } else if (!sprint && pbGhost && game.Mode() != GameMode::Zen) {
+    const int diff = game.GetScore() - pbGhost->GetScore();
+    const std::string pace = (diff >= 0 ? "+" : "-") +
+                             FormatCommaInt(std::abs(diff)) +
+                             " pts vs GHOST";
     ui.Label(pace, at(0, -147), std::max(9.f, 10.5f * s),
              diff >= 0 ? Lime : Cherry, "Default", 168 * s);
   } else {
@@ -249,12 +287,14 @@ void UI::Stats(const Canvas &ui, const TetrisGame &game, int best,
   }
 }
 
-void UI::GhostBoard(const Canvas &ui, const TetrisGame &ghost,
-                    int pbTimeMs) const {
+void UI::GhostBoard(const Canvas &ui, const TetrisGame &ghost, int pbTimeMs,
+                    std::string_view ghostLabel, int ghostTargetScore) const {
+  (void)ghostTargetScore;
   const float s = m_scale;
   const auto center = At(-485, 0);
   ui.Panel(center, glm::vec2(138, 286) * s, s, Surface, Pink);
-  ui.Label("PB GHOST", center + glm::vec2(0, 124 * s), 12 * s, Pink, "Title",
+  const std::string header(ghostLabel.empty() ? "PB GHOST" : ghostLabel);
+  ui.Label(header, center + glm::vec2(0, 124 * s), 12 * s, Pink, "Title",
            124 * s);
   ui.Rect(center + glm::vec2(0, -8 * s), glm::vec2(114, 224) * s, BoardWell);
 
@@ -286,10 +326,15 @@ void UI::GhostBoard(const Canvas &ui, const TetrisGame &ghost,
       drawCell(cur.GetX() + b.x, cur.GetY() + b.y, col);
     }
   }
-  ui.Label(std::to_string(ghost.GetLinesCleared()) + "/" +
-               std::to_string(ghost.GoalLines()) +
-               (pbTimeMs > 0 ? ("  " + FormatTime(pbTimeMs)) : ""),
-           center + glm::vec2(0, -129 * s), 10 * s, Muted, "Default", 128 * s);
+  const std::string footer =
+      (ghost.Mode() == GameMode::Sprint)
+          ? (std::to_string(ghost.GetLinesCleared()) + "/" +
+             std::to_string(ghost.GoalLines()) +
+             (pbTimeMs > 0 ? ("  " + FormatTime(pbTimeMs)) : ""))
+          : (FormatCommaInt(ghost.GetScore()) + " pts · " +
+             std::to_string(ghost.GetLinesCleared()) + "L");
+  ui.Label(footer, center + glm::vec2(0, -129 * s), 10 * s, Muted, "Default",
+           128 * s);
 }
 
 void UI::Preview(const Canvas &ui, glm::vec2 center, const TetrisGame &game,
@@ -416,11 +461,12 @@ void UI::Controls(const Canvas &ui, const Bindings &bindings,
 void UI::Render(const Canvas &ui, const TetrisGame &game, int best,
                 const Bindings &bindings, const InputManager *input,
                 bool isReplay, int replaySpeed, const TetrisGame *pbGhost,
-                int pbTimeMs) const {
+                int pbTimeMs, std::string_view ghostLabel,
+                int ghostTargetScore) const {
   ui.Logo(m_portrait ? At(189, 373) : At(-302, 314), Rail * m_scale);
-  Stats(ui, game, best, pbGhost, pbTimeMs);
+  Stats(ui, game, best, pbGhost, pbTimeMs, ghostLabel, ghostTargetScore);
   if (!m_portrait && pbGhost && m_screen.x >= 1140 * m_scale) {
-    GhostBoard(ui, *pbGhost, pbTimeMs);
+    GhostBoard(ui, *pbGhost, pbTimeMs, ghostLabel, ghostTargetScore);
   }
   Preview(ui, m_portrait ? At(189, -10) : At(302, 242), game, false, bindings,
           input);

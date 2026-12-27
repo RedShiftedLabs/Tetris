@@ -1,11 +1,14 @@
 // Application.cpp
 #include "Application.h"
 #include "BinarySave.h"
+#include "FramePacing.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
 #include "HighScoreManager.h"
 #include "Icons.h"
 #include "MainMenuState.h"
+#include "PlayerSetupState.h"
+#include "OnlineClient.h"
 #include "Paths.h"
 #include "Random.h"
 #include "RenderUtils.h"
@@ -62,6 +65,12 @@ Application::~Application() {
   Shutdown();
 }
 
+std::string Application::PlayerNickname() const {
+  const auto user = m_onlineClient ? m_onlineClient->CurrentUser() : std::nullopt;
+  return HighScoreManager::Nickname(profile.settings.playerName,
+                                    user ? user->handle : "");
+}
+
 void Application::Quit() {
   m_isRunning = false;
 }
@@ -85,8 +94,6 @@ bool Application::Initialize() {
     InitializeSDL();
     InitializeGPU();
 
-    m_lastFrameTime = static_cast<double>(SDL_GetTicks()) / 1000.0;
-
     m_renderer = std::make_unique<Renderer>();
     if (!m_renderer->Initialize(m_gpuDevice, m_window)) {
       throw std::runtime_error("Failed to initialize SDL_GPU renderer");
@@ -100,17 +107,78 @@ bool Application::Initialize() {
       SDL_Log("Audio unavailable, continuing without sound");
     }
 
-    const auto saves = Paths::HighScores().parent_path();
+    const auto saves = Paths::SaveDir();
     profile.Load(saves);
     ResetLiveAchievements();
     runs = RunStore(saves);
+    Online::OnlineConfig onlineCfg = Online::LoadOnlineConfigFromEnv();
+    onlineCfg.saveDir = saves;
+    m_onlineClient =
+        std::make_unique<Online::OnlineClient>(std::move(onlineCfg));
+    if (Profile::ValidNickname(profile.settings.playerName)) {
+      if (HighScoreManager::ReplacePlaceholderTag(
+              Paths::HighScores(), profile.settings.playerName) > 0) {
+        m_onlineClient->Sync().NotifyRecordsChanged(false, false);
+      }
+    }
+    m_onlineClient->Sync().SetSlotAppliedCallback(
+        [this](const std::string &slotKey) {
+          ++m_syncApplyEpoch;
+          if (slotKey == "profile") {
+            profile.Load(Paths::SaveDir());
+            m_suppressSyncNotify = true;
+            ApplySettings();
+            m_suppressSyncNotify = false;
+            ResetLiveAchievements();
+          } else if (slotKey == "records") {
+            for (auto &mgr : m_scores) {
+              if (mgr) {
+                mgr->Load();
+              }
+            }
+          } else if (slotKey == "winter") {
+            if (m_winterWorld && m_winterActive) {
+              const auto saveDir = Paths::SaveDir();
+              Seasonal::WinterSaveData data{};
+              Seasonal::WinterSyncState sync{};
+              if (Seasonal::WinterSave::LoadWithSync(saveDir, data, sync)) {
+                const auto prevSeasonYear = data.seasonYear;
+                const auto prevArchivedSeasonYear = data.archivedSeasonYear;
+                const auto prevSnowmenCount = data.snowmen.size();
+                const auto prevArchivedCount = data.archivedSnowmen.size();
+                Seasonal::WinterSave::SyncSeasonArchive(
+                    data, sync,
+                    Seasonal::SeasonalClock::WinterSeasonYear(m_seasonalDate));
+                const bool archiveChanged =
+                    data.seasonYear != prevSeasonYear ||
+                    data.archivedSeasonYear != prevArchivedSeasonYear ||
+                    data.snowmen.size() != prevSnowmenCount ||
+                    data.archivedSnowmen.size() != prevArchivedCount;
+                m_winterWorld->ApplyMergedWinter(std::move(data),
+                                                 std::move(sync),
+                                                 archiveChanged);
+                if (archiveChanged) {
+                  m_onlineClient->Sync().NotifyWinterChanged(false);
+                }
+              } else {
+                m_winterWorld->ReleaseResources();
+                m_winterWorld->EnsureLoaded(saveDir, m_seasonalDate,
+                                            profile.settings.snowIntensity);
+              }
+            }
+          }
+        });
     m_seasonalDate = Seasonal::SeasonalClock::ResolveLocalDate();
     m_targetDisplayHz = m_renderer ? m_renderer->DetectedDisplayHz() : 60.0f;
-    m_perfGovernor.Reset(TargetFrameHz());
+    m_perfGovernor.Reset(FramePacing::For(profile.settings.fpsCap, m_targetDisplayHz,
+                                        profile.settings.vsync).effectsHz);
     m_winterWorld = std::make_unique<Seasonal::WinterWorld>();
     m_seasonalAudio = std::make_unique<Seasonal::SeasonalAudio>();
     ApplySettings();
     m_themeInitialized = true;
+    if (m_onlineClient->IsConfigured() && m_onlineClient->IsAuthenticated()) {
+      m_onlineClient->RequestSyncNow();
+    }
 
     m_inputManager = std::make_unique<InputManager>();
 
@@ -119,8 +187,13 @@ bool Application::Initialize() {
     SetupExitPrompt();
 
     m_gameStateManager = std::make_unique<GameStateManager>(this);
-    m_gameStateManager->PushState(std::make_unique<MainMenuState>());
+    if (profile.SetupComplete()) {
+      m_gameStateManager->PushState(std::make_unique<MainMenuState>());
+    } else {
+      m_gameStateManager->PushState(std::make_unique<PlayerSetupState>());
+    }
 
+    m_lastFrameTime = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
     m_isRunning = true;
     SDL_Log("Tetris initialized with SDL_GPU (%s)",
             SDL_GetGPUDeviceDriver(m_gpuDevice));
@@ -216,18 +289,22 @@ void Application::RunFrame() {
   const Uint64 frameStartNs = SDL_GetTicksNS();
   PumpEventsAndUpdate();
   Render();
-  const float capHz = TargetFrameHz();
-  if (!m_vsyncEnabled && capHz > 0.0f) {
+  // Some swapchains queue frames faster than the screen refreshes. Only
+  // wait for the part of the budget that rendering and presentation left.
+  const float limit = TargetFrameHz();
+  if (limit > 0.f) {
     const auto targetNs =
-        static_cast<uint64_t>(1'000'000'000.0 / static_cast<double>(capHz));
+        static_cast<uint64_t>(1'000'000'000.0 / static_cast<double>(limit));
     const uint64_t elapsedNs = SDL_GetTicksNS() - frameStartNs;
     if (elapsedNs < targetNs) {
-      SDL_DelayNS(targetNs - elapsedNs);
+      SDL_DelayPrecise(targetNs - elapsedNs);
     }
   }
 }
 
 void Application::RunBenchmark(double initMs) {
+  const bool prevSuppress = m_suppressSyncNotify;
+  m_suppressSyncNotify = true;
   SetVSync(false);
   profile.settings.bloom = 0;
   profile.settings.reducedMotion = false;
@@ -419,6 +496,7 @@ void Application::RunBenchmark(double initMs) {
   if (m_winterWorld) {
     m_winterWorld->ClearAll();
   }
+  m_suppressSyncNotify = prevSuppress;
 
 #ifndef _WIN32
   rusage usage{};
@@ -436,12 +514,16 @@ void Application::PumpEventsAndUpdate() {
     HandleSDLEvent(event);
   }
 
+  if (m_onlineClient) {
+    m_onlineClient->DrainCallbacks();
+  }
+
   UpdateTiming();
   Update();
 }
 
 void Application::UpdateTiming() {
-  double currentTime = static_cast<double>(SDL_GetTicks()) / 1000.0;
+  const double currentTime = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
   m_deltaTime = currentTime - m_lastFrameTime;
   m_lastFrameTime = currentTime;
 }
@@ -513,10 +595,12 @@ void Application::Update() {
   }
   Theme::UpdateTransition(static_cast<float>(m_deltaTime));
   m_backgroundColor = Theme::Ink;
-  const float capHz = TargetFrameHz();
-  m_perfGovernor.Update(static_cast<float>(m_deltaTime),
-                        capHz > 0.0f ? capHz : m_targetDisplayHz,
-                        profile.settings.adaptiveQuality);
+  const auto pacing = FramePacing::For(profile.settings.fpsCap, m_targetDisplayHz,
+                                       m_vsyncEnabled);
+  if (windowVisible) {
+    m_perfGovernor.Update(static_cast<float>(m_deltaTime), pacing.effectsHz,
+                          profile.settings.adaptiveQuality);
+  }
 
   if (m_winterWorld && m_winterActive && windowVisible) {
     m_winterWorld->Update(static_cast<float>(m_deltaTime), profile.settings,
@@ -620,6 +704,11 @@ void Application::CheckLiveAchievements(const TetrisGame &game,
   }
   if (unlockedAnyNew) {
     profile.Save();
+    if (m_onlineClient) {
+      Statistics unlockDelta{};
+      unlockDelta.unlockedBits = profile.stats.unlockedBits;
+      m_onlineClient->QueueStatsEvent(unlockDelta, false);
+    }
   }
 }
 
@@ -997,6 +1086,10 @@ void Application::Shutdown() {
     m_winterWorld.reset();
   }
   m_gameStateManager.reset();
+  if (m_onlineClient) {
+    m_onlineClient->Shutdown();
+    m_onlineClient.reset();
+  }
   for (auto &scores : m_scores)
     if (scores) {
       scores->Save();
@@ -1048,8 +1141,13 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       m_focused = true;
       break;
     case SDL_EVENT_SYSTEM_THEME_CHANGED:
+      m_suppressSyncNotify = true;
       ApplySettings();
+      m_suppressSyncNotify = false;
       break;
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
       if (m_renderer) {
         m_targetDisplayHz = m_renderer->DetectedDisplayHz();
@@ -1128,7 +1226,6 @@ void Application::SetBackgroundColor(const glm::vec4 &color) {
 }
 
 void Application::SetVSync(bool enabled) {
-  m_vsyncEnabled = enabled;
   if (!m_gpuDevice || !m_window) {
     return;
   }
@@ -1145,9 +1242,12 @@ void Application::SetVSync(bool enabled) {
   if (SDL_SetGPUSwapchainParameters(m_gpuDevice, m_window,
                                     SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
                                     present)) {
+    m_vsyncEnabled = present == SDL_GPU_PRESENTMODE_VSYNC;
     if (m_renderer) {
       m_renderer->OnSwapchainChanged();
     }
+  } else {
+    SDL_Log("Could not apply VSync setting: %s", SDL_GetError());
   }
 }
 
@@ -1202,7 +1302,11 @@ bool Application::ClearHighScores() {
   for (auto &scores : m_scores) {
     scores.reset();
   }
-  return HighScoreManager::ClearAllBuckets(Paths::HighScores());
+  const bool ok = HighScoreManager::ClearAllBuckets(Paths::HighScores());
+  if (ok && m_onlineClient) {
+    m_onlineClient->Sync().NotifyRecordsChanged(true);
+  }
+  return ok;
 }
 
 bool Application::OpenSaveFileFromUtf8(const char *utf8Path) {
@@ -1260,6 +1364,7 @@ void Application::ApplySettings() {
   m_audioManager->SetEnvSfxVolume(static_cast<float>(s.envSfxVol) * .1f);
   if (s.vsync != m_vsyncEnabled) {
     SetVSync(s.vsync);
+    s.vsync = m_vsyncEnabled;
   }
   bool fullscreen = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) != 0;
   if (fullscreen != s.fullscreen &&
@@ -1322,6 +1427,9 @@ void Application::ApplySettings() {
       }
     }
   }
+  if (m_themeInitialized && !m_suppressSyncNotify && m_onlineClient) {
+    m_onlineClient->Sync().NotifySettingsSaved(profile.settings, false);
+  }
 }
 
 void Application::RenderWinterBackdrop(glm::vec2 screen) const {
@@ -1339,61 +1447,51 @@ void Application::RenderWinterForeground(const Theme::Canvas &ui) const {
 }
 
 float Application::TargetFrameHz() const {
-  switch (profile.settings.fpsCap) {
-  case FpsCapMode::Auto:
-    return m_targetDisplayHz;
-  case FpsCapMode::Fps30:
-    return 30.0f;
-  case FpsCapMode::Fps60:
-    return 60.0f;
-  case FpsCapMode::Fps90:
-    return 90.0f;
-  case FpsCapMode::Fps120:
-    return 120.0f;
-  case FpsCapMode::Fps144:
-    return 144.0f;
-  case FpsCapMode::Fps165:
-    return 165.0f;
-  case FpsCapMode::Fps240:
-    return 240.0f;
-  case FpsCapMode::Unlimited:
-    return 0.0f;
-  }
-  return m_targetDisplayHz;
+  return FramePacing::For(profile.settings.fpsCap, m_targetDisplayHz,
+                          m_vsyncEnabled).limitHz;
 }
 
 bool Application::ResetWinterWorld(WinterResetScope scope) {
-  const auto savesDir = Paths::HighScores().parent_path();
+  const auto savesDir = Paths::SaveDir();
+  bool ok = false;
   if (m_winterWorld && m_winterActive) {
     if (scope == WinterResetScope::Snow) {
       m_winterWorld->ClearSnow();
-      return true;
-    }
-    if (scope == WinterResetScope::Snowmen) {
+      ok = true;
+    } else if (scope == WinterResetScope::Snowmen) {
       m_winterWorld->ClearSnowmen();
-      return true;
+      ok = true;
+    } else {
+      m_winterWorld->ClearAll();
+      ok = true;
     }
-    m_winterWorld->ClearAll();
-    return true;
+  } else if (!savesDir.empty()) {
+    if (scope == WinterResetScope::All) {
+      ok = Seasonal::WinterSave::Remove(savesDir);
+    } else {
+      Seasonal::WinterSaveData data{};
+      Seasonal::WinterSyncState sync{};
+      if (!Seasonal::WinterSave::LoadWithSync(savesDir, data, sync)) {
+        ok = true;
+      } else {
+        std::vector<Seasonal::WinterUuid> deletedSnowmen;
+        if (scope == WinterResetScope::Snow) {
+          data.floorHeightPx.fill(0.0f);
+        } else if (scope == WinterResetScope::Snowmen) {
+          for (const auto &sm : data.snowmen) {
+            if (!Seasonal::IsZeroUuid(sm.syncUuid)) {
+              deletedSnowmen.push_back(sm.syncUuid);
+            }
+          }
+          data.snowmen.clear();
+        }
+        ok = Seasonal::WinterSave::SaveWithSync(savesDir, data, sync,
+                                                deletedSnowmen);
+      }
+    }
   }
-  if (savesDir.empty()) {
-    return false;
+  if (ok && m_onlineClient) {
+    m_onlineClient->Sync().NotifyWinterChanged();
   }
-  if (scope == WinterResetScope::All) {
-    std::error_code ec;
-    const auto winterPath = savesDir / "winter.tsav";
-    std::filesystem::remove(winterPath, ec);
-    std::filesystem::remove(BinarySave::BackupPath(winterPath), ec);
-    return true;
-  }
-  Seasonal::WinterSaveData data{};
-  if (!Seasonal::WinterSave::Load(savesDir, data)) {
-    return true;
-  }
-  if (scope == WinterResetScope::Snow) {
-    data.floorHeightPx.fill(0.0f);
-  } else if (scope == WinterResetScope::Snowmen) {
-    data.snowmen.clear();
-  }
-  return Seasonal::WinterSave::Save(savesDir, data);
+  return ok;
 }

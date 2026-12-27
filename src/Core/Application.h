@@ -31,6 +31,9 @@ class SeasonalAudio;
 namespace Theme {
 struct Canvas;
 }
+namespace Online {
+class OnlineClient;
+}
 
 class Application {
 public:
@@ -98,6 +101,13 @@ public:
   [[nodiscard]] AudioManager *GetAudioManager() const {
     return m_audioManager.get();
   }
+  [[nodiscard]] Online::OnlineClient *Online() const noexcept {
+    return m_onlineClient.get();
+  }
+  [[nodiscard]] uint64_t SyncApplyEpoch() const noexcept {
+    return m_syncApplyEpoch;
+  }
+  [[nodiscard]] std::string PlayerNickname() const;
   Profile profile;
   RunStore runs;
   void ApplySettings();
@@ -153,6 +163,9 @@ private:
   double m_deltaTime;
 
   std::unique_ptr<InputManager> m_inputManager;
+  std::unique_ptr<Online::OnlineClient> m_onlineClient;
+  uint64_t m_syncApplyEpoch = 0;
+  bool m_suppressSyncNotify = false;
 
   bool m_focused = true;
   bool m_isExitPromptActive = false;

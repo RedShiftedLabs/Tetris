@@ -24,7 +24,7 @@ is_tetris_bundle() {
     [ -e "$app_path" ] && [ ! -L "$app_path" ] || return 1
     [ -f "$app_path/Contents/Info.plist" ] || return 1
     id=$(/usr/bin/plutil -extract CFBundleIdentifier raw "$app_path/Contents/Info.plist" 2>/dev/null || true)
-    [ "$id" = "com.redshiftedlabs.Tetris" ]
+    [ "$id" = "${2:-com.redshiftedlabs.Tetris}" ]
 }
 
 lsreg="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -47,34 +47,48 @@ remove_old_apps_in() {
             fi
             continue
         fi
-        if is_tetris_bundle "$candidate"; then
+        [ "$candidate" != "$install_dir/Tetris.app" ] || continue
+        [ ! "$candidate" -ef "$bundle" ] || continue
+        if is_tetris_bundle "$candidate" || is_tetris_bundle "$candidate" com.redshiftedlabs.Tetris.staging; then
             unregister_app "$candidate"
             rm -rf "$candidate"
             echo "Removed older app $candidate"
-        elif [ "$candidate" = "$install_dir/Tetris.app" ]; then
-            echo "Cannot replace unrelated application at $candidate" >&2
-            exit 1
         fi
     done
 }
 
+# Copy and verify on the destination volume before retiring the previous app.
+install_bundle() (
+    target=$1
+    if [ -L "$target" ] || { [ -e "$target" ] && ! is_tetris_bundle "$target"; }; then
+        echo "Cannot replace unrelated application or symlink at $target" >&2
+        exit 1
+    fi
+    work=$(mktemp -d "${target%/*}/.tetris-install.XXXXXXXX")
+    fresh="$work/${target##*/}"
+    trap 'if [ ! -e "$work/previous.app" ]; then rm -rf "$work"; fi' EXIT
+    /usr/bin/ditto "$bundle" "$fresh"
+    is_tetris_bundle "$fresh" || exit 1
+    /usr/bin/codesign --verify --strict "$fresh"
+    /usr/bin/touch "$fresh"
+    if [ -e "$target" ]; then
+        unregister_app "$target"
+        mv "$target" "$work/previous.app"
+    fi
+    if ! mv "$fresh" "$target"; then
+        if [ -e "$work/previous.app" ]; then mv "$work/previous.app" "$target"; fi
+        exit 1
+    fi
+    rm -rf "$work/previous.app"
+    if [ -x "$lsreg" ]; then
+        "$lsreg" -f "$target" >/dev/null 2>&1 || true
+    fi
+    echo "Installed $target"
+)
+
 /usr/bin/codesign --verify --strict "$bundle"
 unregister_app "$bundle"
-
-remove_old_apps_in "$install_dir"
-for extra_dir in "$@"; do
-    if [ "$extra_dir" != "$install_dir" ]; then
-        remove_old_apps_in "$extra_dir"
-    fi
+install_bundle "$install_dir/Tetris.app"
+for location in "$install_dir" "$@"; do
+    remove_old_apps_in "$location"
 done
-
-target="$install_dir/Tetris.app"
-/usr/bin/ditto "$bundle" "$target"
-/usr/bin/touch "$target"
-/usr/bin/codesign --verify --strict "$target"
-
-if [ -x "$lsreg" ]; then
-    "$lsreg" -f "$target" >/dev/null 2>&1 || true
-fi
-
-echo "Installed $target"

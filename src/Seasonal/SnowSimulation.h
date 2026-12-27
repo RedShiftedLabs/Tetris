@@ -34,9 +34,12 @@ struct SnowSplash {
 };
 
 class SnowSimulation {
+  static constexpr float kFlakeCountDivisor = 1.75f;
+
 public:
-  static constexpr size_t kMaxFlakes = 9000;
-  static constexpr size_t kInitialVisibleFlakes = 4;
+  static constexpr size_t kMaxFlakes =
+      static_cast<size_t>(7200.0f / kFlakeCountDivisor + 0.5f);
+  static constexpr size_t kInitialVisibleFlakes = 2;
   static constexpr float kStartupRampDurationSec = 32.0f;
   static constexpr size_t kMaxSplashes = 2400;
   static constexpr size_t kFloorBins = 256;

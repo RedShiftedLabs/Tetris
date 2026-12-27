@@ -210,6 +210,32 @@ namespace {
   void Persistence() {
     auto path = std::filesystem::current_path() / "profile-test";
     std::filesystem::create_directories(path);
+    auto clearWelcome = [&] {
+      std::filesystem::remove(path / "welcome" / "player-setup.local");
+      std::filesystem::remove(path / "welcome" / "profile.tsav");
+      std::filesystem::remove(BinarySave::BackupPath(path / "welcome" / "profile.tsav"));
+      std::filesystem::remove(path / "welcome");
+    };
+    clearWelcome();
+    std::filesystem::create_directories(path / "welcome");
+    Profile welcome;
+    welcome.Load(path / "welcome");
+    Check(!welcome.SetupComplete() && !welcome.CompleteSetup("    ") &&
+              !welcome.CompleteSetup("...") && !welcome.CompleteSetup("you"),
+          "Guest and online setup require a real nickname");
+    welcome.Save();
+    Check(!welcome.SetupComplete(), "Autosave must not dismiss setup");
+    Check(welcome.CompleteSetup("nova 7 "), "Save player setup");
+    Profile returning;
+    returning.Load(path / "welcome");
+    Check(returning.SetupComplete() && returning.settings.playerName == "NOVA 7",
+          "Keep nickname and skip welcome on relaunch");
+    returning.settings.playerName = "RIVER";
+    returning.Save();
+    returning.Load(path / "welcome");
+    Check(returning.SetupComplete(), "Renaming does not restart setup");
+    clearWelcome();
+
     Profile p;
     Check(!p.settings.showDropTrail && p.settings.bloom == 0,
           "Drop trail should default off and bloom default full");

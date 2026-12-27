@@ -4,7 +4,7 @@
 namespace Seasonal {
 
 void SeasonalPerfGovernor::Reset(float targetHz) {
-  const float hz = std::clamp(targetHz, 30.0f, 360.0f);
+  const float hz = std::clamp(targetHz, 24.0f, 480.0f);
   m_snapshot = PerfSnapshot{};
   m_snapshot.targetHz = hz;
   m_snapshot.emaFrameMs = 1000.0f / hz;
@@ -49,10 +49,12 @@ void SeasonalPerfGovernor::ForceTierForTest(QualityTier tier) {
 
 void SeasonalPerfGovernor::Update(float dtSec, float targetHz,
                                   bool adaptiveEnabled) {
-  const float hz = std::clamp(targetHz, 30.0f, 360.0f);
-  m_snapshot.targetHz = hz;
+  const float hz = std::clamp(targetHz, 24.0f, 480.0f);
+  if (hz != m_snapshot.targetHz) {
+    Reset(hz);
+  }
 
-  // Reject huge pause/resize spikes (> 120 ms) from destabilizing the EMA.
+  // Limit the influence of a single slow frame after a resize or pause.
   const float clampedDt = std::clamp(dtSec, 0.0005f, 0.12f);
   const float frameMs = clampedDt * 1000.0f;
   constexpr float kEmaAlpha = 0.08f;

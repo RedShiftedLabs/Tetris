@@ -22,7 +22,13 @@ void LimitPeaks(void *user, float *samples, ma_uint64 frames) {
 
 bool LoadAudio(ma_engine *engine, ma_sound_group *group, ma_sound *sound,
                const std::string &file, ma_uint32 flags) {
-  const auto path = Paths::Asset(file.c_str());
+  auto path = Paths::Asset(file.c_str());
+#ifdef TETRIS_COMPACT_AUDIO
+  // miniaudio decodes packaged tracks on demand, without temporary WAVs.
+  if (path.extension() == ".wav") {
+    path.replace_extension(file.starts_with("Audios/BGM/") ? ".mp3" : ".flac");
+  }
+#endif
 #ifdef _WIN32
   const auto result = ma_sound_init_from_file_w(engine, path.c_str(), flags,
                                                 group, nullptr, sound);

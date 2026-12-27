@@ -8,6 +8,10 @@
 #include <deque>
 #include <vector>
 
+namespace Online {
+struct RoomJoinResponse;
+}
+
 class VersusState : public GameState {
 public:
   explicit VersusState(GameMode mode) : m_mode(mode) {}
@@ -32,7 +36,9 @@ private:
     Setup,
     Lobby,
     Address,
+    RoomCode,
     Waiting,
+    RelayWaiting,
     Playing,
     Paused,
     Finished,
@@ -97,11 +103,43 @@ private:
   int m_seriesDraws = 0;
   std::array<bool, 2> m_rematchReady{};
 
+  // Online WSS Relay state
+  std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+  std::string m_roomCodeInput;
+  std::string m_roomCode;
+  std::string m_relayStatus;
+  std::string m_matchmakeTicketId;
+  std::string m_opponentHandle;
+  std::string m_matchResultNote;
+  bool m_joinSpectator = false;
+  bool m_matchmaking = false;
+  bool m_relayReady = false;
+  bool m_peerReady = false;
+  bool m_peerConnected = false;
+  bool m_peerDisconnectedInGame = false;
+  bool m_desyncDetected = false;
+  bool m_resultClaimSent = false;
+  bool m_relayMatchValidated = false;
+  bool m_relayMatchStarted = false;
+  int m_spectatorCount = 0;
+  float m_matchmakePollTimer = 0.f;
+  float m_matchmakeElapsed = 0.f;
+  uint32_t m_relayTick = 0;
+  std::deque<Online::Mp::PeerInputMsg> m_specInputs0;
+  std::deque<Online::Mp::PeerInputMsg> m_specInputs1;
+
   void Show(Page);
   void Layout();
   void Menu();
   void Connect(bool host, const std::string &ipOverride = "",
                uint16_t portOverride = 0);
+  void CreateRelayRoom();
+  void JoinRelayRoom(const std::string &code, bool spectator);
+  void StartMatchmaking();
+  void CancelMatchmaking();
+  void EnterRelayRoom(const Online::RoomJoinResponse &joined);
+  void ProcessRelayControl();
+  void ResetRelayState(bool disconnect = true);
   void Start(uint32_t seed);
   void Tick(RaceFrame a, RaceFrame b);
   void ProcessBoardEvents(int player);
