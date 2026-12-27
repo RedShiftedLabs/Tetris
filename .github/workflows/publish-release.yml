@@ -1,0 +1,64 @@
+name: Publish release from CI run
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload assets to (e.g. v1.0.2)
+        required: true
+        type: string
+      run_id:
+        description: Successful Desktop builds workflow run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download artifacts from CI run
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: desktop-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify packages and generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          set -eu
+          for pkg in \
+            Tetris-Windows-x64.zip \
+            Tetris-Windows-arm64.zip \
+            Tetris-macOS-universal.zip \
+            Tetris-Linux-x86_64.tar.gz \
+            Tetris-Linux-arm64.tar.gz; do
+            test -s "$pkg"
+          done
+          for tgz in Tetris-Linux-x86_64.tar.gz Tetris-Linux-arm64.tar.gz; do
+            tar -tzf "$tgz" | grep -q '^Tetris/install-linux\.sh$'
+            tar -tzf "$tgz" | grep -q '^Tetris/uninstall-linux\.sh$'
+            tar -tzf "$tgz" | grep -q '^Tetris/bin/Tetris$'
+          done
+          sha256sum Tetris-* > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --generate-notes
+          fi
+          gh release view "$TAG" --json url,tagName,assets --jq '{url, tagName, assets: [.assets[] | {name, size}]}'
