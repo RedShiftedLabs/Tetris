@@ -1,3 +1,6 @@
+import { purgeDrive, saveGrant } from "../drive";
+import { purgeExternalUserData } from "../storage";
+import { beginDeviceApproval, claimDeviceCallback, devicePage } from "./device";
 import {
   isValidPkceChallenge,
   randomBase64Url,
@@ -26,6 +29,7 @@ import {
   exchangeMockToken,
   exchangeProviderCode,
   getMockUserInfo,
+  hasRealProviderConfig,
   isMockOAuthEnabled,
   isValidProvider,
   issueMockAuthorizationCode,
@@ -279,10 +283,10 @@ async function resolveOrLinkOAuthIdentity(
   if (linkUserId) {
     // Verify linkUserId still exists
     const linkUser = await env.DB.prepare(
-      `SELECT id, display_name, is_guest FROM users WHERE id = ?`
+      `SELECT id, handle, display_name, is_guest FROM users WHERE id = ?`
     )
       .bind(linkUserId)
-      .first<{ id: string; display_name: string; is_guest: number }>();
+      .first<{ id: string; handle: string; display_name: string; is_guest: number }>();
     recordQuotaUsage({ d1_reads_est: 1 });
 
     if (!linkUser) {
@@ -300,11 +304,20 @@ async function resolveOrLinkOAuthIdentity(
       return existingLink.user_id;
     }
 
+    if (!existingLink && identity.provider === "google" && await env.DB.prepare(
+      "SELECT 1 FROM oauth_links WHERE user_id=? AND provider='google'"
+    ).bind(linkUserId).first()) {
+      throw new HttpError(409, "drive_identity_mismatch", "Reconnect the original Google account.");
+    }
+
     if (!existingLink) {
       const nextDisplayName =
         linkUser.display_name === "Guest"
           ? sanitizeText(identity.displayName, "Player", 32)
           : linkUser.display_name;
+      const nextHandle = linkUser.handle.startsWith("guest_")
+        ? `player_${randomHex(5)}`
+        : linkUser.handle;
 
       await env.DB.batch([
         env.DB.prepare(
@@ -312,8 +325,8 @@ async function resolveOrLinkOAuthIdentity(
            VALUES (?, ?, ?, ?, ?)`
         ).bind(identity.provider, identity.providerSub, linkUserId, emailHash, nowMs),
         env.DB.prepare(
-          `UPDATE users SET is_guest = 0, display_name = ? WHERE id = ?`
-        ).bind(nextDisplayName, linkUserId),
+          `UPDATE users SET is_guest = 0, handle = ?, display_name = ? WHERE id = ?`
+        ).bind(nextHandle, nextDisplayName, linkUserId),
       ]);
       recordQuotaUsage({ d1_writes_est: 2 });
     }
@@ -344,6 +357,28 @@ async function resolveOrLinkOAuthIdentity(
   return newUserId;
 }
 
+async function getLinkedProviders(
+  env: Env,
+  userId: string
+): Promise<OAuthProvider[]> {
+  const rows = await env.DB.prepare(
+    `SELECT provider FROM oauth_links WHERE user_id = ? ORDER BY linked_at ASC`
+  )
+    .bind(userId)
+    .all<{ provider: string }>();
+  recordQuotaUsage({ d1_reads_est: Math.max(1, rows.results.length) });
+
+  const out: OAuthProvider[] = [];
+  for (const r of rows.results) {
+    if (r.provider === "google" || r.provider === "github" || r.provider === "discord") {
+      if (!out.includes(r.provider)) {
+        out.push(r.provider);
+      }
+    }
+  }
+  return out;
+}
+
 async function getUserDto(env: Env, userId: string): Promise<UserDto> {
   const row = await env.DB.prepare(
     `SELECT id, handle, display_name, is_guest FROM users WHERE id = ?`
@@ -355,26 +390,14 @@ async function getUserDto(env: Env, userId: string): Promise<UserDto> {
   if (!row) {
     throw new HttpError(404, "user_not_found", "User account not found");
   }
+  const linked_providers = await getLinkedProviders(env, row.id);
   return {
     id: row.id,
     handle: row.handle,
     display_name: row.display_name,
     is_guest: row.is_guest !== 0,
+    linked_providers,
   };
-}
-
-async function purgeR2Prefix(bucket: R2Bucket, prefix: string): Promise<void> {
-  let cursor: string | undefined;
-  do {
-    const listed = await bucket.list({ prefix, cursor });
-    recordQuotaUsage({ r2_class_b: 1 });
-    if (listed.objects.length > 0) {
-      const keys = listed.objects.map((obj) => obj.key);
-      await bucket.delete(keys);
-      recordQuotaUsage({ r2_class_a: keys.length });
-    }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
 }
 
 export async function handleAuthRoute(
@@ -385,6 +408,13 @@ export async function handleAuthRoute(
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const ip = getClientIp(request);
+
+  if (path === "/auth/providers" && method === "GET") {
+    const providers: OAuthProvider[] = ["google", "github", "discord"];
+    return authJson({
+      providers: providers.filter(p => hasRealProviderConfig(env, p) || isMockOAuthEnabled(env)),
+    });
+  }
 
   // POST /auth/guest
   if (path === "/auth/guest" && method === "POST") {
@@ -408,7 +438,13 @@ export async function handleAuthRoute(
 
     const session = await createSessionForUser(
       env,
-      { id: userId, handle, display_name: displayName, is_guest: true },
+      {
+        id: userId,
+        handle,
+        display_name: displayName,
+        is_guest: true,
+        linked_providers: [],
+      },
       deviceName,
       platform
     );
@@ -444,6 +480,10 @@ export async function handleAuthRoute(
 
     const state = randomBase64Url(24);
     const expiresAt = Date.now() + OAUTH_STATE_TTL_MS;
+    // Validate provider configuration before allocating any D1 state.
+    const workerOrigin = url.origin;
+    const redirectUri = new URL("/auth/oauth/callback", workerOrigin).toString();
+    const authorizeUrl = buildAuthorizeUrl(env, workerOrigin, provider, state, redirectUri);
 
     await env.DB.prepare(
       `INSERT INTO oauth_states (
@@ -453,10 +493,6 @@ export async function handleAuthRoute(
       .bind(state, provider, body.code_challenge, callbackUri, linkUserId, expiresAt)
       .run();
     recordQuotaUsage({ d1_writes_est: 1 });
-
-    const workerOrigin = url.origin;
-    const redirectUri = new URL("/auth/oauth/callback", workerOrigin).toString();
-    const authorizeUrl = buildAuthorizeUrl(env, workerOrigin, provider, state, redirectUri);
 
     return authJson({
       authorize_url: authorizeUrl,
@@ -510,9 +546,11 @@ export async function handleAuthRoute(
       throw new HttpError(400, "invalid_provider", "Invalid provider in OAuth state");
     }
 
-    const callbackTarget = new URL(validateLoopbackCallbackUri(stateRow.callback_uri));
+    const deviceFlow = stateRow.callback_uri === "urn:ietf:wg:oauth:2.0:oob";
+    const callbackTarget = deviceFlow ? null : new URL(validateLoopbackCallbackUri(stateRow.callback_uri));
 
     if (oauthError) {
+      if (deviceFlow) await claimDeviceCallback(request, env, url, state);
       await env.DB.prepare(
         `UPDATE oauth_states SET consumed_at = ? WHERE state = ? AND consumed_at IS NULL`
       )
@@ -520,6 +558,7 @@ export async function handleAuthRoute(
         .run();
       recordQuotaUsage({ d1_writes_est: 1 });
 
+      if (!callbackTarget) return devicePage(url, "Sign-in cancelled. Return to your device.", state);
       callbackTarget.searchParams.set("error", oauthError.slice(0, 64));
       callbackTarget.searchParams.set("state", state);
       return new Response(null, {
@@ -536,22 +575,25 @@ export async function handleAuthRoute(
       throw new HttpError(400, "missing_code", "Authorization code is required");
     }
 
+    if (deviceFlow) await claimDeviceCallback(request, env, url, state);
     const workerRedirectUri = new URL("/auth/oauth/callback", url.origin).toString();
-    const identity = await exchangeProviderCode(
-      env,
-      stateRow.provider,
-      code,
-      workerRedirectUri
-    );
-
     let authorizedUserId: string;
     try {
+      const identity = await exchangeProviderCode(
+        env,
+        stateRow.provider,
+        code,
+        workerRedirectUri
+      );
       authorizedUserId = await resolveOrLinkOAuthIdentity(
         env,
         identity,
         stateRow.link_user_id,
-        switchAccount
+        deviceFlow ? false : switchAccount
       );
+      if (identity.provider === "google" && identity.driveRefresh) {
+        await saveGrant(env, authorizedUserId, identity.providerSub, identity.driveRefresh);
+      }
     } catch (err) {
       await env.DB.prepare(
         `UPDATE oauth_states SET consumed_at = ? WHERE state = ? AND consumed_at IS NULL`
@@ -560,6 +602,18 @@ export async function handleAuthRoute(
         .run();
       recordQuotaUsage({ d1_writes_est: 1 });
       throw err;
+    }
+
+    if (!callbackTarget) {
+      const approval = await env.DB.prepare(
+        `UPDATE oauth_states SET authorized_user_id = ? WHERE state = ?
+         AND consumed_at IS NULL AND authorized_user_id IS NULL AND expires_at > ?`
+      ).bind(authorizedUserId, state, Date.now()).run();
+      recordQuotaUsage({ d1_writes_est: 1 });
+      if (approval.meta.changes !== 1) {
+        throw new HttpError(400, "invalid_state", "Device authorization expired");
+      }
+      return devicePage(url, "Device approved. Return to the game to finish signing in.", state);
     }
 
     const exchangeCode = randomBase64Url(32);
@@ -658,6 +712,11 @@ export async function handleAuthRoute(
     return authJson(session, 200);
   }
 
+  if (path === "/auth/device/verify" && (method === "GET" || method === "POST")) {
+    enforceRateLimit(`auth:verify:${ip}`, 15, 60_000);
+    return method === "GET" ? devicePage(url) : beginDeviceApproval(request, env, url);
+  }
+
   // POST /auth/device/start
   if (path === "/auth/device/start" && method === "POST") {
     enforceRateLimit(`auth:ip:${ip}`, 15, 60_000);
@@ -673,6 +732,9 @@ export async function handleAuthRoute(
       throw new HttpError(400, "invalid_provider", "provider must be google, github, or discord");
     }
 
+    if (!isMockOAuthEnabled(env) && !hasRealProviderConfig(env, body.provider)) {
+      throw new HttpError(503, "provider_not_configured", `OAuth provider '${body.provider}' is not configured`);
+    }
     const state = randomBase64Url(24);
     const deviceCode = randomBase64Url(32);
     const deviceCodeHash = await sha256Hex(deviceCode);
@@ -689,9 +751,7 @@ export async function handleAuthRoute(
       .run();
     recordQuotaUsage({ d1_writes_est: 1 });
 
-    const verificationUri = isMockOAuthEnabled(env)
-      ? new URL("/auth/mock/device-approve", url.origin).toString()
-      : new URL("/auth/device/verify", url.origin).toString();
+    const verificationUri = new URL("/auth/device/verify", url.origin).toString();
 
     return authJson({
       device_code: deviceCode,
@@ -831,6 +891,7 @@ export async function handleAuthRoute(
       ACCESS_TOKEN_TTL_SEC
     );
 
+    const linkedProviders = await getLinkedProviders(env, row.user_id);
     return authJson({
       access_token: jwt.token,
       token_type: "Bearer",
@@ -841,6 +902,7 @@ export async function handleAuthRoute(
         handle: row.handle,
         display_name: row.display_name,
         is_guest: row.is_guest !== 0,
+        linked_providers: linkedProviders,
       },
       device: {
         id: row.device_id,
@@ -848,6 +910,14 @@ export async function handleAuthRoute(
         platform: row.platform,
       },
     });
+  }
+
+  // GET /auth/me (read route -> in-isolate rate limiting only)
+  if (path === "/auth/me" && method === "GET") {
+    enforceRateLimit(`read:ip:${ip}`, 60, 60_000);
+    const auth = await authenticateRequest(request, env);
+    const user = await getUserDto(env, auth.userId);
+    return authJson({ user });
   }
 
   // POST /auth/logout
@@ -941,16 +1011,16 @@ export async function handleAuthRoute(
     enforceRateLimit(`auth:ip:${ip}`, 15, 60_000);
     const auth = await authenticateRequest(request, env);
 
-    if (env.SAVES_BUCKET) {
-      await purgeR2Prefix(env.SAVES_BUCKET, `saves/${auth.userId}/`);
-      await purgeR2Prefix(env.SAVES_BUCKET, `replays/${auth.userId}/`);
-    }
+    await purgeDrive(env, auth.userId);
+    await purgeExternalUserData(env, auth.userId);
 
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM oauth_states WHERE authorized_user_id = ?`).bind(auth.userId),
+      // Explicit deletion must leave nothing for the inactivity archive trigger.
+      env.DB.prepare(`DELETE FROM leaderboard_entries WHERE user_id = ?`).bind(auth.userId),
       env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(auth.userId),
     ]);
-    recordQuotaUsage({ d1_writes_est: 2 });
+    recordQuotaUsage({ d1_writes_est: 3 });
 
     return authJson({ ok: true, deleted_user_id: auth.userId });
   }

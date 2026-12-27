@@ -20,6 +20,12 @@ public:
     return std::make_unique<SettingsState>(SettingsUI::Category::Account);
   }
 
+  [[nodiscard]] static std::unique_ptr<SettingsState> OpenFriends() {
+    auto state = OpenAccount();
+    state->m_openFriends = true;
+    return state;
+  }
+
   void OnEnter(Application *) override;
   void OnExit() override;
   void HandleInput(Application *) override;
@@ -46,6 +52,10 @@ private:
   std::array<float, kCatCount> m_targetScrollY{};
   int m_footerIndex = 1; // 0 = Reset tab, 1 = Back
 
+  float m_sampleSeconds = 0.f;
+  int m_sampleFrames = 0;
+  float m_measuredFrameMs = 0.f;
+
   int m_controlsPlayer = 0; // 0 or 1 inside Controls category
   bool m_capture = false;
   bool m_editingTag = false;
@@ -66,11 +76,15 @@ private:
   int m_selectedFriendIdx = 0;
   int m_selectedIncomingIdx = 0;
   bool m_friendsLoading = false;
+  enum class AccountGroup { None, SignIn, Friends, Devices, Manage };
+  bool m_openFriends = false;
+  AccountGroup m_accountGroup = AccountGroup::None;
   bool m_accountBusy = false;
   bool m_useDeviceFlow = false;
   bool m_accountNeedsRebuild = false;
   bool m_settingsDirty = false;
   std::string m_accountFeedback;
+  float m_feedbackTime = 0;
 
   Online::OnlineStatus m_observedOnlineStatus = Online::OnlineStatus::Offline;
   bool m_observedAuth = false;
@@ -78,7 +92,9 @@ private:
   bool m_observedPendingDeviceFlow = false;
   std::string m_observedPendingCode;
   std::string m_observedUserId;
+  std::string m_observedUserHandle;
   bool m_observedIsGuest = true;
+  std::vector<Online::OAuthProvider> m_observedLinkedProviders;
   std::string m_observedErrorMsg;
   Online::SyncPhase m_observedSyncPhase = Online::SyncPhase::Idle;
   bool m_observedSyncing = false;
@@ -97,6 +113,11 @@ private:
   float m_rowHeight = 47.0f;
   float m_rowGap = 9.0f;
 
+  void DrawAccountHeader(const Theme::Canvas &ui) const;
+  [[nodiscard]] float RowAreaHeight() const;
+  [[nodiscard]] float RowWidth(int idx) const;
+  void OpenGroup(AccountGroup group);
+  void DrawProfileHeader(const Theme::Canvas &ui) const;
   void RebuildItems();
   void RebuildChrome();
   void RebuildAccountPreservingSelection();

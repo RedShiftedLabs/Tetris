@@ -1,11 +1,13 @@
 // Application.cpp
 #include "Application.h"
 #include "BinarySave.h"
+#include "FramePacing.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
 #include "HighScoreManager.h"
 #include "Icons.h"
 #include "MainMenuState.h"
+#include "PlayerSetupState.h"
 #include "OnlineClient.h"
 #include "Paths.h"
 #include "Random.h"
@@ -63,6 +65,12 @@ Application::~Application() {
   Shutdown();
 }
 
+std::string Application::PlayerNickname() const {
+  const auto user = m_onlineClient ? m_onlineClient->CurrentUser() : std::nullopt;
+  return HighScoreManager::Nickname(profile.settings.playerName,
+                                    user ? user->handle : "");
+}
+
 void Application::Quit() {
   m_isRunning = false;
 }
@@ -86,8 +94,6 @@ bool Application::Initialize() {
     InitializeSDL();
     InitializeGPU();
 
-    m_lastFrameTime = static_cast<double>(SDL_GetTicks()) / 1000.0;
-
     m_renderer = std::make_unique<Renderer>();
     if (!m_renderer->Initialize(m_gpuDevice, m_window)) {
       throw std::runtime_error("Failed to initialize SDL_GPU renderer");
@@ -109,6 +115,12 @@ bool Application::Initialize() {
     onlineCfg.saveDir = saves;
     m_onlineClient =
         std::make_unique<Online::OnlineClient>(std::move(onlineCfg));
+    if (Profile::ValidNickname(profile.settings.playerName)) {
+      if (HighScoreManager::ReplacePlaceholderTag(
+              Paths::HighScores(), profile.settings.playerName) > 0) {
+        m_onlineClient->Sync().NotifyRecordsChanged(false, false);
+      }
+    }
     m_onlineClient->Sync().SetSlotAppliedCallback(
         [this](const std::string &slotKey) {
           ++m_syncApplyEpoch;
@@ -158,7 +170,8 @@ bool Application::Initialize() {
         });
     m_seasonalDate = Seasonal::SeasonalClock::ResolveLocalDate();
     m_targetDisplayHz = m_renderer ? m_renderer->DetectedDisplayHz() : 60.0f;
-    m_perfGovernor.Reset(TargetFrameHz());
+    m_perfGovernor.Reset(FramePacing::For(profile.settings.fpsCap, m_targetDisplayHz,
+                                        profile.settings.vsync).effectsHz);
     m_winterWorld = std::make_unique<Seasonal::WinterWorld>();
     m_seasonalAudio = std::make_unique<Seasonal::SeasonalAudio>();
     ApplySettings();
@@ -174,8 +187,13 @@ bool Application::Initialize() {
     SetupExitPrompt();
 
     m_gameStateManager = std::make_unique<GameStateManager>(this);
-    m_gameStateManager->PushState(std::make_unique<MainMenuState>());
+    if (profile.SetupComplete()) {
+      m_gameStateManager->PushState(std::make_unique<MainMenuState>());
+    } else {
+      m_gameStateManager->PushState(std::make_unique<PlayerSetupState>());
+    }
 
+    m_lastFrameTime = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
     m_isRunning = true;
     SDL_Log("Tetris initialized with SDL_GPU (%s)",
             SDL_GetGPUDeviceDriver(m_gpuDevice));
@@ -271,13 +289,15 @@ void Application::RunFrame() {
   const Uint64 frameStartNs = SDL_GetTicksNS();
   PumpEventsAndUpdate();
   Render();
-  const float capHz = TargetFrameHz();
-  if (!m_vsyncEnabled && capHz > 0.0f) {
+  // Some swapchains queue frames faster than the screen refreshes. Only
+  // wait for the part of the budget that rendering and presentation left.
+  const float limit = TargetFrameHz();
+  if (limit > 0.f) {
     const auto targetNs =
-        static_cast<uint64_t>(1'000'000'000.0 / static_cast<double>(capHz));
+        static_cast<uint64_t>(1'000'000'000.0 / static_cast<double>(limit));
     const uint64_t elapsedNs = SDL_GetTicksNS() - frameStartNs;
     if (elapsedNs < targetNs) {
-      SDL_DelayNS(targetNs - elapsedNs);
+      SDL_DelayPrecise(targetNs - elapsedNs);
     }
   }
 }
@@ -503,7 +523,7 @@ void Application::PumpEventsAndUpdate() {
 }
 
 void Application::UpdateTiming() {
-  double currentTime = static_cast<double>(SDL_GetTicks()) / 1000.0;
+  const double currentTime = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
   m_deltaTime = currentTime - m_lastFrameTime;
   m_lastFrameTime = currentTime;
 }
@@ -575,10 +595,12 @@ void Application::Update() {
   }
   Theme::UpdateTransition(static_cast<float>(m_deltaTime));
   m_backgroundColor = Theme::Ink;
-  const float capHz = TargetFrameHz();
-  m_perfGovernor.Update(static_cast<float>(m_deltaTime),
-                        capHz > 0.0f ? capHz : m_targetDisplayHz,
-                        profile.settings.adaptiveQuality);
+  const auto pacing = FramePacing::For(profile.settings.fpsCap, m_targetDisplayHz,
+                                       m_vsyncEnabled);
+  if (windowVisible) {
+    m_perfGovernor.Update(static_cast<float>(m_deltaTime), pacing.effectsHz,
+                          profile.settings.adaptiveQuality);
+  }
 
   if (m_winterWorld && m_winterActive && windowVisible) {
     m_winterWorld->Update(static_cast<float>(m_deltaTime), profile.settings,
@@ -1123,6 +1145,9 @@ void Application::HandleSDLEvent(const SDL_Event &event) {
       ApplySettings();
       m_suppressSyncNotify = false;
       break;
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
       if (m_renderer) {
         m_targetDisplayHz = m_renderer->DetectedDisplayHz();
@@ -1201,7 +1226,6 @@ void Application::SetBackgroundColor(const glm::vec4 &color) {
 }
 
 void Application::SetVSync(bool enabled) {
-  m_vsyncEnabled = enabled;
   if (!m_gpuDevice || !m_window) {
     return;
   }
@@ -1218,9 +1242,12 @@ void Application::SetVSync(bool enabled) {
   if (SDL_SetGPUSwapchainParameters(m_gpuDevice, m_window,
                                     SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
                                     present)) {
+    m_vsyncEnabled = present == SDL_GPU_PRESENTMODE_VSYNC;
     if (m_renderer) {
       m_renderer->OnSwapchainChanged();
     }
+  } else {
+    SDL_Log("Could not apply VSync setting: %s", SDL_GetError());
   }
 }
 
@@ -1337,6 +1364,7 @@ void Application::ApplySettings() {
   m_audioManager->SetEnvSfxVolume(static_cast<float>(s.envSfxVol) * .1f);
   if (s.vsync != m_vsyncEnabled) {
     SetVSync(s.vsync);
+    s.vsync = m_vsyncEnabled;
   }
   bool fullscreen = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) != 0;
   if (fullscreen != s.fullscreen &&
@@ -1419,27 +1447,8 @@ void Application::RenderWinterForeground(const Theme::Canvas &ui) const {
 }
 
 float Application::TargetFrameHz() const {
-  switch (profile.settings.fpsCap) {
-  case FpsCapMode::Auto:
-    return m_targetDisplayHz;
-  case FpsCapMode::Fps30:
-    return 30.0f;
-  case FpsCapMode::Fps60:
-    return 60.0f;
-  case FpsCapMode::Fps90:
-    return 90.0f;
-  case FpsCapMode::Fps120:
-    return 120.0f;
-  case FpsCapMode::Fps144:
-    return 144.0f;
-  case FpsCapMode::Fps165:
-    return 165.0f;
-  case FpsCapMode::Fps240:
-    return 240.0f;
-  case FpsCapMode::Unlimited:
-    return 0.0f;
-  }
-  return m_targetDisplayHz;
+  return FramePacing::For(profile.settings.fpsCap, m_targetDisplayHz,
+                          m_vsyncEnabled).limitHz;
 }
 
 bool Application::ResetWinterWorld(WinterResetScope scope) {

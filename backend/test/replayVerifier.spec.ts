@@ -1,3 +1,5 @@
+import { packReplay, unpackReplay } from "../src/replayPacking";
+import { sha256Hex } from "../src/crypto";
 import { describe, expect, it } from "vitest";
 import {
   MAX_RANKED_REPLAY_BYTES,
@@ -280,6 +282,109 @@ function expectHttpError(fn: () => unknown, status: number, code?: string): void
     expect(he.code).toBe(code);
   }
 }
+
+describe("D1 replay packing v1", () => {
+  function restore(original: Uint8Array, packed: Uint8Array) {
+    const result = new Uint8Array(original.length);
+    result.set(original.subarray(0, 12));
+    unpackReplay(packed, result);
+    return result;
+  }
+
+  it("preserves every C++ golden fixture and locks the r1 format", async () => {
+    for (const fixture of Object.values(CPP_FIXTURES)) {
+      const bytes = decodeBase64(fixture.b64);
+      const packed = packReplay(bytes, bytes.length)!;
+      expect(packed.length).toBeLessThan(bytes.length);
+      expect(restore(bytes, packed)).toEqual(bytes);
+      if (fixture === CPP_FIXTURES.marathon_rich) {
+        // A format change must use a new key prefix and keep the old decoder.
+        expect(await sha256Hex(packed)).toBe("68ba55113eacb8e169f77967cc88bd81c0cf48223a9e7c87cdbe630ea64b5208");
+      }
+    }
+  });
+
+  it("rescales the model without losing chords, long waits, or high action bits", async () => {
+    const bytes = buildSyntheticReplay({
+      playerName: "A".repeat(32),
+      usePayloadOnlyCrc: true,
+      spans: Array.from({ length: 12000 }, (_, i) => ({
+        ticks: [1, 2, 127, 128, 16383, 16384, 3600000][i % 7]!,
+        pressed: [513, 0, 0, 32, 0, 1023][i % 6]!,
+        held: [513, 513, 0, 32, 64, 1022][i % 6]!,
+      })),
+    });
+    const packed = packReplay(bytes, bytes.length)!;
+    // Skip the metadata, which includes a variable save timestamp.
+    expect(await sha256Hex(packed.subarray(44 + 32))).toBe("9946285fed6c7b2e54a81fd5be3746ef7efba0fa20af82e17aa8c497f305e3fa");
+    expect(await sha256Hex(restore(bytes, packed))).toBe(await sha256Hex(bytes));
+    expect(packReplay(bytes, packed.length)).toBeNull();
+    expect(() => restore(bytes, packed.slice(0, -1))).toThrow();
+    expect(() => restore(bytes, new Uint8Array([...packed, 0]))).toThrow();
+  });
+
+  it("leaves unsupported sync layouts and excessive span counts to the fallback", () => {
+    const span = { ticks: 1, pressed: 0, held: 0 };
+    for (const bytes of [
+      buildSyntheticReplay({ spans: Array(16385).fill(span) }),
+      buildSyntheticReplay({ spans: Array(20).fill({ ...span, held: 1024 }) }),
+      buildSyntheticReplay({ spans: Array(20).fill(span), trailingBytes: new Uint8Array([9]) }),
+      buildSyntheticReplay({ overrideSpanCount: 2000 }),
+    ]) expect(packReplay(bytes, bytes.length)).toBeNull();
+  });
+});
+
+describe("D1 replay packing v2", () => {
+  function restore(original: Uint8Array, packed: Uint8Array) {
+    const result = new Uint8Array(original.length);
+    result.set(original.subarray(0, 12));
+    unpackReplay(packed, result, 2);
+    return result;
+  }
+
+  it("beats v1 on all C++ fixtures and preserves the exact replay files", async () => {
+    for (const fixture of Object.values(CPP_FIXTURES)) {
+      const bytes = decodeBase64(fixture.b64);
+      const old = packReplay(bytes, bytes.length)!;
+      const packed = packReplay(bytes, old.length, 2)!;
+      expect(packed.length).toBeLessThan(old.length);
+      expect(restore(bytes, packed)).toEqual(bytes);
+      if (fixture === CPP_FIXTURES.marathon_rich) {
+        expect(await sha256Hex(packed)).toBe("e3990004d73a0fa0068cfbe295e422938c63c9a48e8551fb44f4ac198b52f8a1");
+      }
+    }
+  });
+
+  it("preserves both CRC variants, explicit settings, long waits and simultaneous actions", async () => {
+    for (const usePayloadOnlyCrc of [true, false]) {
+      const bytes = buildSyntheticReplay({
+        playerName: "A".repeat(32), usePayloadOnlyCrc, delay: 209, targetLines: 1000,
+        finalLines: 65535, finalScore: 0xffffff, elapsedMs: 0xffffff,
+        spans: Array.from({ length: 12000 }, (_, i) => ({
+          ticks: [1, 127, 128, 16383, 16384, 3600000][i % 6]!,
+          pressed: [513, 0, 0, 32, 0, 1023][i % 6]!,
+          held: [513, 513, 0, 32, 64, 1022][i % 6]!,
+        })),
+      });
+      const packed = packReplay(bytes, bytes.length, 2)!;
+      expect(await sha256Hex(restore(bytes, packed))).toBe(await sha256Hex(bytes));
+      expect(packReplay(bytes, packed.length, 2)).toBeNull();
+      expect(() => restore(bytes, packed.slice(0, -1))).toThrow();
+      expect(() => restore(bytes, new Uint8Array([...packed, 0]))).toThrow();
+    }
+  });
+
+  it("declines wide fields and unknown checksums instead of truncating them", () => {
+    const original = decodeBase64(CPP_FIXTURES.marathon_rich.b64);
+    for (const index of [22, 23, 41, 44, 45, 49]) {
+      const wide = original.slice();
+      wide[index] = 1;
+      expect(packReplay(recomputeCrc(wide), wide.length, 2)).toBeNull();
+    }
+    original[12] = original[12]! ^ 1;
+    expect(packReplay(original, original.length, 2)).toBeNull();
+  });
+});
 
 describe("Phase 3 Deterministic TS Replay Verifier", () => {
   describe("C++ golden .tsav fixture parity", () => {

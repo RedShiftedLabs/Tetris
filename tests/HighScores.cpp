@@ -23,6 +23,20 @@ namespace {
 } // namespace
 
 int main() {
+  const std::string guest = "guest_12345abcde";
+  if (HighScoreManager::Nickname("YOU", guest) != "GUEST ABCDE" ||
+      HighScoreManager::Nickname("YOU", "player_0123456789") != "PLAYER 56789" ||
+      HighScoreManager::Nickname("", "rival_9") != "RIVAL_9" ||
+      HighScoreManager::Nickname("YOU", "") != "YOU" ||
+      HighScoreManager::Nickname("rocket-7", guest) != "ROCKET-7" ||
+      HighScoreManager::Nickname("rocket-7", "") != "ROCKET-7" ||
+      HighScoreManager::Nickname("A LONG NAME FOR THE PLAYER", guest) !=
+          "A LONG NAME FOR THE" ||
+      HighScoreManager::Nickname("123456789012345678901", guest) !=
+          "12345678901234567890") {
+    std::cerr << "Profile nickname or friend ID fallback failed\n";
+    return 1;
+  }
   namespace fs = std::filesystem;
   const fs::path path = u8"score test \u2605.tsav";
   const fs::path bak = BinarySave::BackupPath(path);
@@ -98,6 +112,33 @@ int main() {
     fs::remove(path);
     fs::remove(bak);
     std::cerr << "Backup recovery failed on corrupted primary records.tsav\n";
+    return 1;
+  }
+
+  // ReplacePlaceholderTag updates only legacy "YOU" entries across all buckets.
+  sprintReloaded.AddScore(35000, "YOU", 40, 5, 35000);
+  sprintReloaded.Save();
+  recovered.AddScore(2000, "YOU", 20, 3, 20000);
+  recovered.Save();
+  if (HighScoreManager::ReplacePlaceholderTag(path, "YOU") != 0 ||
+      HighScoreManager::ReplacePlaceholderTag(path, "   ") != 0 ||
+      HighScoreManager::ReplacePlaceholderTag(path, "redshifted") != 2) {
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "ReplacePlaceholderTag did not update expected entries\n";
+    return 1;
+  }
+  HighScoreManager marAfter(path, false, 0, 0);
+  marAfter.Load();
+  HighScoreManager sprAfter(path, true, 1, 40);
+  sprAfter.Load();
+  if (marAfter.GetScores().front().name != "REDSHIFTED" ||
+      marAfter.GetScores()[1].name != "AAA" ||
+      sprAfter.GetScores().front().name != "ACE" ||
+      sprAfter.GetScores().back().name != "REDSHIFTED") {
+    fs::remove(path);
+    fs::remove(bak);
+    std::cerr << "ReplacePlaceholderTag corrupted custom tags or missed YOU\n";
     return 1;
   }
 

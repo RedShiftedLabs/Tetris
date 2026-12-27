@@ -15,8 +15,6 @@ namespace Platform {
 
 namespace {
 
-constexpr std::string_view kServiceName = "com.redshiftedlabs.Tetris.online";
-
 template <typename T> struct CFScoped {
   T ref = nullptr;
   CFScoped() = default;
@@ -122,7 +120,7 @@ public:
     }
     std::scoped_lock lock(m_mutex);
 
-    auto service = ToCFString(kServiceName);
+    auto service = ToCFString(kCredentialService);
     auto account = ToCFString(key);
     CFScoped<CFDataRef> data(CFDataCreate(
         kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(value.data()),
@@ -179,7 +177,7 @@ public:
     }
     std::scoped_lock lock(m_mutex);
 
-    auto service = ToCFString(kServiceName);
+    auto service = ToCFString(kCredentialService);
     auto account = ToCFString(key);
     if (!service || !account) {
       return std::nullopt;
@@ -226,7 +224,7 @@ public:
     }
     std::scoped_lock lock(m_mutex);
 
-    auto service = ToCFString(kServiceName);
+    auto service = ToCFString(kCredentialService);
     auto account = ToCFString(key);
     if (!service || !account) {
       return false;
@@ -257,7 +255,7 @@ public:
   bool ClearPrefix(std::string_view prefix) override {
     std::scoped_lock lock(m_mutex);
 
-    auto service = ToCFString(kServiceName);
+    auto service = ToCFString(kCredentialService);
     if (!service) {
       return false;
     }

@@ -1,4 +1,5 @@
 #include "MainMenuState.h"
+#include "UI/Avatar.h"
 #include "GameStateManager.h"
 #include "GameplayState.h"
 #include "GuideState.h"
@@ -242,6 +243,11 @@ OnlinePillView BuildOnlinePillView(const Application *app) {
     return view;
   }
 
+  if (!online->IsAuthenticated()) {
+    view.label = "Offline";
+    view.icon = ICON_FA_GAMEPAD;
+    return view;
+  }
   const auto status = online->Status();
   const auto sync = online->SyncStatus();
   const auto conflicts = online->PendingConflicts();
@@ -263,7 +269,7 @@ OnlinePillView BuildOnlinePillView(const Application *app) {
   }
   if (!conflicts.empty() || sync.conflictCount > 0 ||
       sync.phase == Online::SyncPhase::Conflict) {
-    view.label = "Conflict!";
+    view.label = "Review saves";
     view.icon = ICON_FA_BELL;
     view.accent = Theme::HolidayGold;
     view.active = true;
@@ -271,7 +277,7 @@ OnlinePillView BuildOnlinePillView(const Application *app) {
   }
   if (status == Online::OnlineStatus::QuotaShed ||
       sync.phase == Online::SyncPhase::QuotaShed) {
-    view.label = "Quota limit";
+    view.label = "Sync paused";
     view.icon = ICON_FA_WIFI;
     view.accent = Theme::HolidayGold;
     view.active = true;
@@ -279,48 +285,22 @@ OnlinePillView BuildOnlinePillView(const Application *app) {
   }
   if (status == Online::OnlineStatus::Error ||
       sync.phase == Online::SyncPhase::Error) {
-    view.label = "Online error";
+    view.label = "Check connection";
     view.icon = ICON_FA_WIFI;
     view.accent = Theme::Cherry;
     view.active = true;
     return view;
   }
-  if (online->IsAuthenticated()) {
-    const auto user = online->CurrentUser();
-    view.label = user ? ("@" + user->handle) : std::string("Online");
-    view.icon = ICON_FA_USER;
-    view.accent = Theme::Lime;
-    view.active = true;
-    return view;
-  }
-
-  view.label = "Offline · Sign in";
-  view.icon = ICON_FA_USER;
-  view.accent = Theme::Blue;
-  view.active = false;
+  view.label = "Online";
+  view.icon = ICON_FA_WIFI;
+  view.accent = Theme::Lime;
+  view.active = true;
   return view;
 }
 
 std::pair<glm::vec2, glm::vec2>
-ComputeOnlineStatusPillRect(const Application *app, glm::vec2 screen,
-                            float s) {
-  const auto view = BuildOnlinePillView(app);
-  const float textH = 12.f * s;
-  float textPx = 68.f * s;
-  if (app && app->GetTextRenderer()) {
-    const float capH =
-        std::max(1.f, app->GetTextRenderer()->MeasureText("Default", "H", 1.f).y);
-    const float fontScale = textH / capH;
-    textPx =
-        app->GetTextRenderer()->MeasureText("Default", view.label, fontScale).x;
-  }
-  const float pillW = std::clamp(textPx + 48.f * s, 118.f * s, 218.f * s);
-  const float pillH = 30.f * s;
-  const float marginX = 20.f * s;
-  const float marginY = 18.f * s;
-  const glm::vec2 center{screen.x - marginX - pillW * 0.5f,
-                         screen.y - marginY - pillH * 0.5f};
-  return {center, glm::vec2(pillW, pillH)};
+ProfileCardRect(glm::vec2 screen, float s) {
+  return {screen * .5f + glm::vec2(0, 111) * s, glm::vec2(392, 70) * s};
 }
 } // namespace
 
@@ -755,13 +735,8 @@ void MainMenuState::DownloadAndLaunchRecordReplay(bool asGhost) {
               std::make_unique<GameplayState>(std::move(*replay)));
           return;
         }
-        std::string ghostLabel =
-            !entry.handle.empty()
-                ? ("@" + entry.handle)
-                : (!entry.playerName.empty() ? entry.playerName : "GHOST");
-        if (ghostLabel.size() > 16) {
-          ghostLabel.resize(16);
-        }
+        auto ghostLabel =
+            HighScoreManager::Nickname(entry.playerName, entry.handle);
         uint32_t dailyDate = 0;
         bool dailyServerVerified = false;
         if (replay->mode == GameMode::Daily) {
@@ -795,7 +770,8 @@ void MainMenuState::BeginRenameRecord() {
   const size_t sel = std::min(static_cast<size_t>(std::max(0, m_selectedRecordRow)),
                               scores.size() - 1);
   m_selectedRecordRow = static_cast<int>(sel);
-  m_recordNameDraft = scores[sel].name;
+  m_recordNameDraft =
+      (scores[sel].name == "YOU") ? m_app->PlayerNickname() : scores[sel].name;
   m_editingRecordName = true;
   SDL_StartTextInput(m_app->GetWindow());
   m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
@@ -986,7 +962,7 @@ void MainMenuState::HandleInput(Application *app) {
     const glm::vec2 fb = app->GetFramebufferDimensions();
     const float s = MenuScale(fb);
     const glm::vec2 mouse = input->GetMousePositionInFramebuffer(win, fb);
-    const auto pillRect = ComputeOnlineStatusPillRect(app, fb, s);
+    const auto pillRect = ProfileCardRect(fb, s);
     if (input->MouseMoved() ||
         input->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
       m_onlinePillHovered = HitRect(mouse, pillRect.first, pillRect.second);
@@ -994,7 +970,8 @@ void MainMenuState::HandleInput(Application *app) {
     if (input->IsMouseButtonJustPressed(MouseButtons::LEFT) &&
         HitRect(mouse, pillRect.first, pillRect.second)) {
       app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-      app->GetStateManager()->PushState(SettingsState::OpenAccount());
+      app->GetStateManager()->PushState(
+          std::make_unique<SettingsState>(SettingsUI::Category::Profile));
       return;
     }
   }
@@ -1223,6 +1200,12 @@ void MainMenuState::HandleInput(Application *app) {
 
 void MainMenuState::Update(Application *app, float dt) {
   if (app) {
+    if (m_page == Page::Home) {
+      const auto *online = app->Online();
+      const bool friends = online && online->IsConfigured() && online->IsAuthenticated();
+      if (friends != m_showFriends)
+        Layout();
+    }
     const uint64_t epoch = app->SyncApplyEpoch();
     if (epoch != m_observedSyncApplyEpoch) {
       m_observedSyncApplyEpoch = epoch;
@@ -1268,10 +1251,10 @@ void MainMenuState::Layout() {
   m_buttons.clear();
   if (m_page == Page::Home) {
     const bool saved = !m_runs.empty();
-    const float btnH = saved ? 50.0f : 57.0f;
-    const float step = saved ? 64.0f : 73.0f;
-    float curY = saved ? 20.0f : 2.0f;
-    auto size = glm::vec2(322.0f, btnH) * s;
+    const float btnH = saved ? 48.f : 56.f;
+    const float step = saved ? 61.f : 73.f;
+    float curY = saved ? 28.f : 18.f;
+    auto size = glm::vec2(392.f, btnH) * s;
     auto pushBtn = [&](const char *label, std::function<void()> fn,
                        glm::vec4 accent, const char *icon) {
       m_buttons.emplace_back(label, at(0, curY), size, std::move(fn), accent,
@@ -1292,16 +1275,22 @@ void MainMenuState::Layout() {
     pushBtn("Play", [this] { Open(Page::Play); }, saved ? Blue : Lime,
             saved ? ICON_FA_GAMEPAD : ICON_FA_PLAY);
     pushBtn("Records", [this] { Open(Page::Records); }, Pink, ICON_FA_TROPHY);
-    pushBtn(
-        "Settings",
-        [this] {
-          m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-          m_app->GetStateManager()->PushState(
-              std::make_unique<SettingsState>());
-        },
-        Blue, ICON_FA_COG);
-    pushBtn("Quit", [this] { m_app->ToggleExitPrompt(); }, Cherry,
-            ICON_FA_POWER_OFF);
+    const auto *online = m_app->Online();
+    const bool friends = online && online->IsConfigured() && online->IsAuthenticated();
+    m_showFriends = friends;
+    pushBtn(friends ? "Friends" : "Account", [this] {
+      m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      m_app->GetStateManager()->PushState(SettingsState::OpenFriends());
+    }, HolidayGold, friends ? ICON_FA_HEART : ICON_FA_USER);
+    const auto small = glm::vec2(189.f, btnH - 4.f) * s;
+    m_buttons.emplace_back("Settings", at(-101.5f, curY), small, [this] {
+      m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+      m_app->GetStateManager()->PushState(std::make_unique<SettingsState>());
+    }, Blue, ICON_FA_COG);
+    m_buttons.emplace_back("Quit", at(101.5f, curY), small,
+                           [this] { m_app->ToggleExitPrompt(); }, Cherry,
+                           ICON_FA_POWER_OFF);
+    m_selected = std::min(m_selected, static_cast<int>(m_buttons.size()) - 1);
     return;
   }
   if (m_page == Page::Saved) {
@@ -1721,9 +1710,14 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
     const float cardRight = halfInner;
 
     // Header band inside card
+    const std::string modeTitle = ModeName(mode);
+    const float titleScale =
+        17.f * s / std::max(1.f, ui.fonts.MeasureText("Title", "H", 1.f).y);
+    const float titleW = std::min(
+        160.f * s, ui.fonts.MeasureText("Title", modeTitle, titleScale).x);
     ui.Icon(ICON_FA_TROPHY, at(cardLeft + 14.f, 182.f), 16.f * s, HolidayGold);
-    ui.Label(ModeName(mode), at(cardLeft + 32.f, 182.f), 17.f * s, Paper,
-             "Title", 145.f * s, 0.f);
+    ui.Label(modeTitle, at(cardLeft + 32.f, 182.f), 17.f * s, Paper,
+             "Title", 160.f * s, 0.f);
     if (mode == GameMode::Sprint) {
       for (size_t i = 0; i < kSprintTargets.size(); ++i) {
         const auto &tr = geo.sprintTargetRects[i];
@@ -1735,8 +1729,8 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
       const char *subTag =
           isLocal ? "Top 10"
                   : (m_recordScope == RecordScope::Friends ? "Friends" : "Global");
-      ui.Label(subTag, at(cardLeft + 144.f, 182.f), 11.5f * s, Muted, "Default",
-               70.f * s, 0.f);
+      ui.Label(subTag, at(cardLeft + 32.f + titleW / s + 14.f, 182.f),
+               11.5f * s, Muted, "Default", 76.f * s, 0.f);
     }
 
     if (!isLocal) {
@@ -1773,9 +1767,9 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
       ui.Label("#", at(colX(0.042f), 153.f), 10.5f * s, Muted, "Default");
       ui.Label(mode == GameMode::Sprint ? "TIME" : "SCORE",
                at(colX(0.105f), 153.f), 10.5f * s, Muted, "Default", 0.f, 0.f);
-      ui.Label("PACE / STATS", at(colX(0.47f), 153.f), 10.5f * s, Muted,
+      ui.Label("PACE / STATS", at(colX(0.475f), 153.f), 10.5f * s, Muted,
                "Default");
-      ui.Label("PLAYER", at(colX(0.775f), 153.f), 10.5f * s, Muted, "Default");
+      ui.Label("PLAYER", at(colX(0.742f), 153.f), 10.5f * s, Muted, "Default");
       ui.Label("DATE", at(colX(0.99f), 153.f), 10.5f * s, Muted, "Default", 0.f,
                1.f);
       ui.Rect(at(0.f, 141.f), glm::vec2(panelW - 18.f, 1.2f) * s,
@@ -1924,7 +1918,7 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
               isTop ? HolidayGold : (isMine || isSelected ? Lime : Paper);
           ui.Label(valStr, {at(colX(0.105f), 0.f).x + slidePx, rr.first.y},
                    (isTop ? 14.5f : 13.f) * s, scoreCol,
-                   isTop ? "Title" : "Default", innerW * 0.21f * s, 0.f);
+                   isTop ? "Title" : "Default", innerW * 0.19f * s, 0.f);
 
           float ratio = 0.f;
           if (bestMetric > 0 && rawMetric > 0) {
@@ -1937,9 +1931,9 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
                                      0.05f, 1.0f);
           }
           const float fillRatio = ratio * rowEase;
-          const float barW = innerW * 0.23f * s;
+          const float barW = innerW * 0.205f * s;
           const float barH = 7.5f * s;
-          const glm::vec2 trackPos{at(colX(0.34f), 0.f).x + slidePx,
+          const glm::vec2 trackPos{at(colX(0.32f), 0.f).x + slidePx,
                                    rr.first.y - barH * 0.5f};
           ui.renderer.DrawRoundedPanel(glm::round(trackPos),
                                        glm::round(glm::vec2(barW, barH)),
@@ -1955,22 +1949,20 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
 
           const std::string metaStr = "Lv" + std::to_string(ent.level) +
                                       " · " + std::to_string(ent.lines) + "L";
-          ui.Label(metaStr, {at(colX(0.592f), 0.f).x + slidePx, rr.first.y},
+          ui.Label(metaStr, {at(colX(0.54f), 0.f).x + slidePx, rr.first.y},
                    10.5f * s, isTop ? HolidayGold : Muted, "Default",
-                   innerW * 0.10f * s, 0.f);
+                   innerW * 0.095f * s, 0.f);
 
-          const std::string playerStr =
-              !ent.handle.empty()
-                  ? ("@" + ent.handle)
-                  : (!ent.playerName.empty() ? ent.playerName : "PLAYER");
+          const auto playerStr =
+              HighScoreManager::Nickname(ent.playerName, ent.handle);
           const glm::vec4 playerCol =
               isMine ? Lime : (isTop ? HolidayGold : (isSelected ? Paper : Pink));
-          ui.Label(playerStr, {at(colX(0.775f), 0.f).x + slidePx, rr.first.y},
-                   11.5f * s, playerCol, "Title", innerW * 0.165f * s);
+          ui.Label(playerStr, {at(colX(0.742f), 0.f).x + slidePx, rr.first.y},
+                   11.5f * s, playerCol, "Title", innerW * 0.19f * s);
 
           ui.Label(FormatUtcDate(ent.createdAtMs),
                    {at(colX(0.99f), 0.f).x + slidePx, rr.first.y}, 10.5f * s,
-                   isSelected ? Paper : Muted, "Default", innerW * 0.145f * s,
+                   isSelected ? Paper : Muted, "Default", innerW * 0.135f * s,
                    1.f);
         }
       }
@@ -2027,11 +2019,19 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
         const size_t sel = std::min(
             static_cast<size_t>(std::max(0, m_selectedRecordRow)),
             m_onlineRecordsPage->entries.size() - 1);
-        showReplayActions = !m_onlineRecordsPage->entries[sel].replayId.empty();
+        const auto &selected = m_onlineRecordsPage->entries[sel];
+        showReplayActions = !selected.replayId.empty();
+        if (!selected.handle.empty() && !m_replayDownloadBusy &&
+            m_replayDownloadError.empty()) {
+          // Keep the selected player's unique ID visible even for duplicate names.
+          ui.Label("Friend ID  @" + selected.handle,
+                   at(cardLeft + 4.f, -138.f), 9.f * s, Muted, "Default",
+                   (panelW - 310.f) * s, 0.f);
+        }
       }
       const float footerMaxW =
           (showReplayActions ? (panelW - 310.f) : (panelW - 130.f)) * s;
-      ui.Label(footerText, at(cardLeft + 4.f, -150.f), 11.f * s, footerCol,
+      ui.Label(footerText, at(cardLeft + 4.f, hasRows ? -157.f : -150.f), 11.f * s, footerCol,
                "Default", footerMaxW, 0.f);
       if (showReplayActions) {
         ui.Pill(geo.watchPillRect.first, geo.watchPillRect.second,
@@ -2076,9 +2076,9 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
     ui.Label("#", at(colX(0.042f), 153.f), 10.5f * s, Muted, "Default");
     ui.Label(mode == GameMode::Sprint ? "TIME" : "SCORE",
              at(colX(0.105f), 153.f), 10.5f * s, Muted, "Default", 0.f, 0.f);
-    ui.Label("PACE / VS PB", at(colX(0.47f), 153.f), 10.5f * s, Muted,
+    ui.Label("PACE / VS PB", at(colX(0.475f), 153.f), 10.5f * s, Muted,
              "Default");
-    ui.Label("PLAYER", at(colX(0.775f), 153.f), 10.5f * s, Muted, "Default");
+    ui.Label("PLAYER", at(colX(0.742f), 153.f), 10.5f * s, Muted, "Default");
     ui.Label("DATE", at(colX(0.99f), 153.f), 10.5f * s, Muted, "Default", 0.f,
              1.f);
     ui.Rect(at(0.f, 141.f), glm::vec2(panelW - 18.f, 1.2f) * s,
@@ -2171,7 +2171,7 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
           isFirst ? HolidayGold : (isSelected ? Lime : Paper);
       ui.Label(valStr, {at(colX(0.105f), 0.f).x + slidePx, rr.first.y},
                (isFirst ? 14.5f : 13.f) * s, scoreCol,
-               isFirst ? "Title" : "Default", innerW * 0.21f * s, 0.f);
+               isFirst ? "Title" : "Default", innerW * 0.19f * s, 0.f);
 
       // Relative progress bar + run details (Lv/Lines or % of PB)
       float ratio = 0.f;
@@ -2185,9 +2185,9 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
                                  0.05f, 1.0f);
       }
       const float fillRatio = ratio * rowEase;
-      const float barW = innerW * 0.23f * s;
+      const float barW = innerW * 0.205f * s;
       const float barH = 7.5f * s;
-      const glm::vec2 trackPos{at(colX(0.34f), 0.f).x + slidePx,
+      const glm::vec2 trackPos{at(colX(0.32f), 0.f).x + slidePx,
                                rr.first.y - barH * 0.5f};
       ui.renderer.DrawRoundedPanel(glm::round(trackPos),
                                    glm::round(glm::vec2(barW, barH)),
@@ -2210,30 +2210,32 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
         metaStr = std::to_string(pct) + "%";
       }
       ui.Label(metaStr,
-               {at(colX(0.592f), 0.f).x + slidePx, rr.first.y}, 10.5f * s,
-               isFirst ? HolidayGold : Muted, "Default", innerW * 0.10f * s,
+               {at(colX(0.54f), 0.f).x + slidePx, rr.first.y}, 10.5f * s,
+               isFirst ? HolidayGold : Muted, "Default", innerW * 0.095f * s,
                0.f);
 
       // Player Tag (live editable highlight if currently renaming)
       const bool editingThis =
           m_editingRecordName && isSelected;
+      const std::string resolvedName =
+          (scores[i].name == "YOU") ? m_app->PlayerNickname() : scores[i].name;
       const std::string tagText =
           editingThis
               ? (m_recordNameDraft.empty() ? "_" : m_recordNameDraft + "_")
-              : scores[i].name;
+              : resolvedName;
       const glm::vec4 tagCol =
           editingThis ? Lime
           : isFirst   ? HolidayGold
           : isSelected ? Paper
                        : Pink;
       ui.Label(tagText,
-               {at(colX(0.775f), 0.f).x + slidePx, rr.first.y}, 12.f * s,
-               tagCol, "Title", innerW * 0.165f * s);
+               {at(colX(0.742f), 0.f).x + slidePx, rr.first.y}, 12.f * s,
+               tagCol, "Title", innerW * 0.19f * s);
 
       // Date
       ui.Label(scores[i].date,
                {at(colX(0.99f), 0.f).x + slidePx, rr.first.y}, 11.f * s,
-               isSelected ? Paper : Muted, "Default", innerW * 0.145f * s, 1.f);
+               isSelected ? Paper : Muted, "Default", innerW * 0.135f * s, 1.f);
     }
 
     // Inspector & Quick Actions Footer inside Card
@@ -2244,8 +2246,10 @@ void MainMenuState::Records(const Theme::Canvas &ui, glm::vec2 screen,
           static_cast<size_t>(std::max(0, m_selectedRecordRow)),
           scores.size() - 1);
       const auto &ent = scores[sel];
+      const std::string footerName =
+          (ent.name == "YOU") ? m_app->PlayerNickname() : ent.name;
       std::string detail = "#" + PaddedNumber(static_cast<int>(sel + 1), 2) +
-                           "  " + ent.name + "  ·  ";
+                           "  " + footerName + "  ·  ";
       detail += (mode == GameMode::Sprint ? FormatTime(ent.score)
                                           : (FormatCommaInt(ent.score) + " pts"));
       if (sel == 0) {
@@ -2524,45 +2528,25 @@ void MainMenuState::Render(Application *app, Renderer *renderer) {
       *renderer, *app->GetTextRenderer(),
       glm::translate(bgUi.projection, glm::vec3(0.f, slideY, 0.f))};
   if (m_page == Page::Home) {
-    {
-      const auto pillView = BuildOnlinePillView(app);
-      const auto pillRect = ComputeOnlineStatusPillRect(app, screen, s);
-      const glm::vec2 pos = glm::round(pillRect.first - pillRect.second * 0.5f);
-      const glm::vec2 sz = glm::round(pillRect.second);
-      const glm::vec4 fill =
-          m_onlinePillHovered
-              ? Alpha(glm::mix(Raised, pillView.accent, 0.22f), 0.94f)
-              : Alpha(Surface, 0.84f);
-      const glm::vec4 border =
-          m_onlinePillHovered
-              ? Tint(pillView.accent, 0.32f)
-              : Alpha(pillView.accent, pillView.active ? 0.86f : 0.62f);
-      ui.renderer.DrawRoundedPanel(
-          pos, sz, fill, sz.y * 0.5f,
-          std::max(1.f, (m_onlinePillHovered ? 1.6f : 1.2f) * s), border,
-          ui.projection);
-      const float iconX = pos.x + 17.f * s;
-      const glm::vec4 iconCol =
-          pillView.active ? pillView.accent
-                          : (m_onlinePillHovered ? Paper : Muted);
-      ui.Icon(pillView.icon, {iconX, pillRect.first.y}, 13.f * s, iconCol);
-      const float textLeft = pos.x + 31.f * s;
-      const float textMaxW = std::max(40.f * s, sz.x - 42.f * s);
-      const glm::vec4 textCol =
-          (m_onlinePillHovered || pillView.active) ? Paper : Muted;
-      ui.Label(pillView.label, {textLeft, pillRect.first.y}, 12.f * s, textCol,
-               "Default", textMaxW, 0.0f);
-    }
-    ui.Logo(at(0, 205), 500 * s);
-    auto &scores = app->GetHighScoreManager()->GetScores();
-    ui.Icon(ICON_FA_TROPHY, at(-95, 87), 20 * s, Pink);
-    ui.Label("BEST", at(-47, 87), 13 * s, Muted, "Default");
+    ui.Logo(at(0, 238), 438 * s);
+    const auto status = BuildOnlinePillView(app);
+    const auto [center, size] = ProfileCardRect(screen, s);
+    const auto accent = status.active ? Tint(status.accent, .35f) : Muted;
+    ui.Panel(center, size, s, m_onlinePillHovered ? Raised : Alpha(Surface, .94f),
+             m_onlinePillHovered ? accent : glm::mix(Edge, Blue, .35f));
+    Avatar::Draw(ui, at(-161, 111), 46 * s, app->profile.settings.avatar,
+                 app->profile.settings.avatarFrame);
+    ui.Label(app->PlayerNickname(), at(-123, 123), 17 * s, Paper,
+             "Default", 170 * s, 0);
+    ui.Icon(status.icon, at(-117, 98), 10 * s, accent);
+    ui.Label(status.label, at(-104, 98), 10 * s, accent, "Default", 129 * s, 0);
+    ui.Icon(ICON_FA_EDIT, at(40, 98), 10 * s, Muted);
+    ui.Rect(at(66, 111), {s, 40 * s}, Edge);
+    ui.Icon(ICON_FA_TROPHY, at(103, 124), 11 * s, HolidayGold);
+    ui.Label("BEST", at(139, 124), 10 * s, HolidayGold, "Default");
+    const auto &scores = app->GetHighScoreManager()->GetScores();
     ui.Label(PaddedNumber(scores.empty() ? 0 : scores.front().score, 6),
-             at(50, 87), 16 * s, Paper, "Title", 114 * s);
-    for (int sign : {-1, 1}) {
-      ui.Rect(at(static_cast<float>(sign * 151), 87), {55 * s, 2 * s}, Edge);
-      ui.Rect(at(static_cast<float>(sign * 123), 87), glm::vec2(5 * s), Pink);
-    }
+             at(130, 99), 16 * s, Paper, "Title", 102 * s);
     if (app->GetInputManager()->UsingGamepad()) {
       ui.Key("D-PAD", at(-115, -303), 68, s);
       ui.Label("Navigate", at(-42, -303), 11 * s, Muted, "Default");
@@ -2632,7 +2616,7 @@ void MainMenuState::GatherWinterObstacles(Seasonal::WinterWorld &world) const {
   uint32_t id = 1;
   float halfW = (m_page == Page::Home) ? 210.0f * s : 265.0f * s;
   if (m_page == Page::Home) {
-    const auto pillRect = ComputeOnlineStatusPillRect(m_app, screen, s);
+    const auto pillRect = ProfileCardRect(screen, s);
     world.RegisterObstacle(
         {pillRect.first, pillRect.second, true, true, false, id++});
   } else if (m_page == Page::Saved) {

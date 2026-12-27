@@ -21,7 +21,7 @@ namespace {
 
 #ifdef TETRIS_HAVE_LIBSECRET
 const SecretSchema kTetrisSecretSchema = {
-    "com.redshiftedlabs.Tetris.online",
+    kCredentialService,
     SECRET_SCHEMA_NONE,
     {
         {"account", SECRET_SCHEMA_ATTRIBUTE_STRING},

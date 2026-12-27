@@ -24,7 +24,7 @@ constexpr size_t kTsavHeaderSize = 24;
 
 constexpr uint32_t kMaxProfileBytes = 16u * 1024u;
 constexpr uint32_t kProfileExtMagic = 0x574E5431u; // "WNT1"
-constexpr uint16_t kProfileExtVersion = 1u;
+constexpr uint16_t kProfileExtVersion = 2u;
 
 constexpr uint32_t kMaxRecordsBytes = 512u * 1024u;
 constexpr uint16_t kRecordsV2Marker = 0xFF02u;
@@ -137,6 +137,8 @@ void WriteProfileExt(BinarySave::Writer &w, const Settings &s) {
   w.WriteU8(static_cast<uint8_t>(std::clamp(s.ambienceVol, 0, 10)));
   w.WriteU8(static_cast<uint8_t>(std::clamp(s.envSfxVol, 0, 10)));
   w.WriteU8(static_cast<uint8_t>(std::clamp(s.uiScalePct, 85, 125)));
+  w.WriteU8(s.avatar);
+  w.WriteU8(s.avatarFrame);
 }
 
 bool ReadProfileCoreSettings(BinarySave::Reader &r, Settings &s) {
@@ -205,12 +207,15 @@ bool ReadProfileExt(BinarySave::Reader &r, Settings &s) {
   uint8_t musicMode = 0, fpsCap = 0, winterFlags = 0, ambienceVol = 0;
   uint8_t envSfxVol = 0, uiScalePct = 100;
   if (!r.ReadU32(extMagic) || extMagic != kProfileExtMagic ||
-      !r.ReadU16(extVer) || extVer != kProfileExtVersion ||
+      !r.ReadU16(extVer) || (extVer != 1 && extVer != kProfileExtVersion) ||
       !r.ReadU8(appearance) || !r.ReadU8(boardStyle) ||
       !r.ReadU8(seasonalMode) || !r.ReadU8(snowIntensity) ||
       !r.ReadU8(musicMode) || !r.ReadU8(fpsCap) ||
       !r.ReadU8(winterFlags) || !r.ReadU8(ambienceVol) ||
-      !r.ReadU8(envSfxVol) || !r.ReadU8(uiScalePct)) {
+      !r.ReadU8(envSfxVol) || !r.ReadU8(uiScalePct) ||
+      (extVer >= 2 && (!r.ReadU8(s.avatar) || !r.ReadU8(s.avatarFrame) ||
+                       s.avatar >= Settings::kAvatarCount ||
+                       s.avatarFrame >= Settings::kFrameCount))) {
     return false;
   }
   if (appearance > 2 || boardStyle > 2 || seasonalMode > 2 ||
@@ -865,6 +870,8 @@ void SaveMerge::ObserveSettingsChanges(const Settings &current,
   touch("spatialAudio", prev.spatialAudio, current.spatialAudio);
   touch("adaptiveQuality", prev.adaptiveQuality, current.adaptiveQuality);
   touch("uiScalePct", prev.uiScalePct, current.uiScalePct);
+  touch("avatar", prev.avatar, current.avatar);
+  touch("avatarFrame", prev.avatarFrame, current.avatarFrame);
   touch("playerName", HighScoreManager::SanitizeTag(prev.playerName),
         HighScoreManager::SanitizeTag(current.playerName));
 
@@ -1026,6 +1033,8 @@ std::optional<MergedProfileResult> SaveMerge::MergeProfile(
   mergeField("spatialAudio", ms.spatialAudio, rs.spatialAudio);
   mergeField("adaptiveQuality", ms.adaptiveQuality, rs.adaptiveQuality);
   mergeField("uiScalePct", ms.uiScalePct, rs.uiScalePct);
+  mergeField("avatar", ms.avatar, rs.avatar);
+  mergeField("avatarFrame", ms.avatarFrame, rs.avatarFrame);
   mergeField("playerName", ms.playerName, rs.playerName);
   ms.playerName = HighScoreManager::SanitizeTag(ms.playerName);
 

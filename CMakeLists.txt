@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.26)
-project(Tetris LANGUAGES C CXX)
+project(Tetris VERSION 1.0.0 LANGUAGES C CXX)
 
 include(cmake/Dependencies.cmake)
 include(cmake/GameAssets.cmake)
+include(cmake/Signing.cmake)
 find_package(Threads REQUIRED)
 
 if(APPLE)
@@ -56,9 +57,11 @@ add_library(tetris_core STATIC
     src/States/GameplayState.cpp
     src/States/GuideState.cpp
     src/States/MainMenuState.cpp
+    src/States/PlayerSetupState.cpp
     src/States/SettingsState.cpp
     src/States/VersusState.cpp
     src/UI/Button.cpp
+    src/UI/Avatar.cpp
     src/UI/SettingsWidgets.cpp
     src/UI/Theme.cpp
     src/UI/UI.cpp
@@ -142,6 +145,8 @@ if(APPLE)
         CXX_EXTENSIONS OFF
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bundle.noindex"
         MACOSX_BUNDLE_BUNDLE_NAME Tetris
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_GUI_IDENTIFIER com.redshiftedlabs.Tetris
         MACOSX_BUNDLE_ICON_FILE Tetris.icns
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in"
@@ -149,14 +154,8 @@ if(APPLE)
     set_source_files_properties(packaging/Tetris.icns packaging/TetrisSave.icns
         PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # SDL_GetBasePath() points to Contents/Resources in a macOS bundle.
-    file(GLOB_RECURSE bundle_assets CONFIGURE_DEPENDS "data/*")
-    list(FILTER bundle_assets INCLUDE REGEX "${game_asset_pattern}")
-    foreach(asset IN LISTS bundle_assets)
-        file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}" "${asset}")
-        get_filename_component(dir "${relative}" DIRECTORY)
-        set_source_files_properties("${asset}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/${dir}")
-    endforeach()
-    target_sources(TetrisApp PRIVATE ${bundle_assets})
+    add_dependencies(TetrisApp tetris_audio_assets)
+    target_sources(TetrisApp PRIVATE ${game_assets})
     if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
         # The linker's ad hoc signature covers only the executable. Sync clean
         # assets and sign the complete bundle whenever its icon or data changes.
@@ -164,24 +163,13 @@ if(APPLE)
             "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.icns"
             "${CMAKE_CURRENT_SOURCE_DIR}/packaging/TetrisSave.icns"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in"
-            ${bundle_assets})
+            "${asset_manifest}" ${game_assets})
         add_custom_command(TARGET TetrisApp POST_BUILD
             COMMAND "${CMAKE_COMMAND}" "-Ddestination=$<TARGET_BUNDLE_DIR:TetrisApp>/Contents/Resources"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GameAssets.cmake"
-            COMMAND /usr/bin/codesign --force --sign - "$<TARGET_BUNDLE_DIR:TetrisApp>"
+                    "-Dmanifest=${asset_manifest}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GameAssets.cmake"
             VERBATIM)
     endif()
     install(TARGETS TetrisApp BUNDLE DESTINATION .)
-
-    option(TETRIS_INSTALL_MACOS_APP "Install Tetris.app in /Applications after each build" ON)
-    if(TETRIS_INSTALL_MACOS_APP)
-        add_dependencies(Tetris TetrisApp)
-        add_custom_command(TARGET TetrisApp POST_BUILD
-            COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallMacApp.sh"
-                    "$<TARGET_BUNDLE_DIR:TetrisApp>" "/Applications" "$ENV{HOME}/Applications"
-            COMMENT "Removing older builds and installing Tetris.app in /Applications"
-            VERBATIM)
-    endif()
 
     # Keep the linker's signature intact by avoiding install-time RPATH edits.
     set_target_properties(Tetris TetrisApp PROPERTIES
@@ -196,7 +184,8 @@ elseif(WIN32)
         OBJECT_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.ico;${CMAKE_CURRENT_SOURCE_DIR}/packaging/TetrisSave.ico")
     target_link_libraries(tetris_core PUBLIC ws2_32)
-    target_compile_definitions(tetris_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+    # The client and test fixtures use the standard read-only std::getenv API.
+    target_compile_definitions(tetris_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES packaging/com.redshiftedlabs.Tetris.desktop DESTINATION share/applications)
     install(FILES packaging/com.redshiftedlabs.Tetris.xml DESTINATION share/mime/packages)
@@ -210,12 +199,36 @@ if(MINGW AND NOT TETRIS_USE_SYSTEM_LIBS)
     target_link_options(Tetris PRIVATE -static)
 endif()
 
+if(TETRIS_COMPACT_AUDIO)
+    target_compile_definitions(tetris_core PRIVATE TETRIS_COMPACT_AUDIO=1)
+endif()
+
+option(TETRIS_OPTIMIZE_SIZE "Optimize release game binaries for size" ON)
+if(TETRIS_OPTIMIZE_SIZE)
+    set(release "$<CONFIG:Release,MinSizeRel>")
+    if(MSVC)
+        target_compile_options(tetris_core PRIVATE "$<${release}:/O1;/Gy;/Gw>")
+        target_link_options(Tetris PRIVATE "$<${release}:/OPT:REF;/OPT:ICF>")
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(tetris_core PRIVATE
+            "$<${release}:-Os;-ffunction-sections;-fdata-sections>")
+        if(APPLE)
+            foreach(game IN ITEMS Tetris TetrisApp)
+                target_link_options(${game} PRIVATE "$<${release}:-Wl,-dead_strip,-x>")
+            endforeach()
+        else()
+            target_link_options(Tetris PRIVATE "$<${release}:-Wl,--gc-sections;-s>")
+        endif()
+    endif()
+endif()
+
 # Run even on asset-only changes, including for multi-config generators.
 add_custom_target(tetris_data
     COMMAND "${CMAKE_COMMAND}" "-Ddestination=$<TARGET_FILE_DIR:Tetris>"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GameAssets.cmake"
+            "-Dmanifest=${asset_manifest}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GameAssets.cmake"
     VERBATIM
 )
+add_dependencies(tetris_data tetris_audio_assets)
 add_dependencies(Tetris tetris_data)
 if(TARGET tetris_shaders)
     add_dependencies(tetris_data tetris_shaders)
@@ -224,11 +237,30 @@ if(TARGET tetris_shaders)
     endif()
 endif()
 
+# Sign after asset staging and before replacing any installed copy.
+tetris_sign_desktop()
+if(APPLE)
+    option(TETRIS_INSTALL_MACOS_APP "Install Tetris.app in /Applications after each build" ON)
+    if(TETRIS_INSTALL_MACOS_APP)
+        add_dependencies(Tetris TetrisApp)
+        add_custom_command(TARGET TetrisApp POST_BUILD
+            COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallMacApp.sh"
+                    "$<TARGET_BUNDLE_DIR:TetrisApp>" "/Applications" "$ENV{HOME}/Applications"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/dist"
+            COMMENT "Removing older builds and installing Tetris.app in /Applications"
+            VERBATIM)
+    endif()
+endif()
+
 install(TARGETS Tetris RUNTIME DESTINATION bin)
-install(DIRECTORY data DESTINATION bin FILES_MATCHING REGEX "${game_asset_pattern}")
 
 include(CTest)
 if(BUILD_TESTING)
+    if(APPLE AND TETRIS_SIGNING_IDENTITY)
+        add_test(NAME mac_signing COMMAND "${CMAKE_COMMAND}"
+            "-Dapp=$<TARGET_BUNDLE_DIR:TetrisApp>" "-Dcli=$<TARGET_FILE:Tetris>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/MacSigning.cmake")
+    endif()
     add_executable(score_tests tests/HighScores.cpp src/Core/HighScoreManager.cpp src/Core/BinarySave.cpp)
     target_compile_features(score_tests PRIVATE cxx_std_20)
     target_include_directories(score_tests PRIVATE src/Core)
@@ -318,6 +350,7 @@ if(BUILD_TESTING)
         list(APPEND startup_tests bundle_startup)
     endif()
     set_tests_properties(${startup_tests} PROPERTIES LABELS display TIMEOUT 30
+        ENVIRONMENT "TETRIS_ONLINE_URL="
         FAIL_REGULAR_EXPRESSION "Failed to load Audios/;Failed to load window icon;SDL_CreateGPUShader failed;SDL_CreateGPUDevice failed")
 endif()
 

@@ -5,12 +5,13 @@
 #include "TetrisGame.h"
 #include <algorithm>
 #include <bit>
+#include <fstream>
 #include <set>
 
 namespace {
 constexpr uint32_t kMaxProfileBytes = 16u * 1024u;
 constexpr uint32_t kProfileExtMagic = 0x574E5431u; // "WNT1"
-constexpr uint16_t kProfileExtVersion = 1u;
+constexpr uint16_t kProfileExtVersion = 2u;
 
 bool ValidBinding(int n, bool controller) {
   if (controller) {
@@ -390,12 +391,15 @@ void Profile::Load(const std::filesystem::path &directory) {
     uint8_t musicMode = 0, fpsCap = 0, winterFlags = 0, ambienceVol = 0;
     uint8_t envSfxVol = 0, uiScalePct = 100;
     if (!r.ReadU32(extMagic) || extMagic != kProfileExtMagic ||
-        !r.ReadU16(extVer) || extVer != kProfileExtVersion ||
+        !r.ReadU16(extVer) || (extVer != 1 && extVer != kProfileExtVersion) ||
         !r.ReadU8(appearance) || !r.ReadU8(boardStyle) ||
         !r.ReadU8(seasonalMode) || !r.ReadU8(snowIntensity) ||
         !r.ReadU8(musicMode) || !r.ReadU8(fpsCap) ||
         !r.ReadU8(winterFlags) || !r.ReadU8(ambienceVol) ||
-        !r.ReadU8(envSfxVol) || !r.ReadU8(uiScalePct) || !r.AtEnd()) {
+        !r.ReadU8(envSfxVol) || !r.ReadU8(uiScalePct) ||
+        (extVer >= 2 && (!r.ReadU8(s.avatar) || !r.ReadU8(s.avatarFrame) ||
+                         s.avatar >= Settings::kAvatarCount ||
+                         s.avatarFrame >= Settings::kFrameCount)) || !r.AtEnd()) {
       return;
     }
     if (appearance > 2 || boardStyle > 2 || seasonalMode > 2 ||
@@ -455,9 +459,40 @@ void Profile::Load(const std::filesystem::path &directory) {
   stats = t;
 }
 
-void Profile::Save() const {
+bool Profile::ValidNickname(const std::string &name) {
+  const auto tag = HighScoreManager::SanitizeTag(name);
+  return tag != "YOU" &&
+         tag.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") !=
+             std::string::npos;
+}
+
+// The welcome screen belongs to this installation, outside synced save slots.
+bool Profile::SetupComplete() const {
+  if (m_file.empty() || !ValidNickname(settings.playerName))
+    return false;
+  std::ifstream marker(m_file.parent_path() / "player-setup.local");
+  std::string version;
+  return std::getline(marker, version) && version == "v1";
+}
+
+bool Profile::CompleteSetup(const std::string &name) {
+  if (m_file.empty() || !ValidNickname(name))
+    return false;
+  const auto previous = settings.playerName;
+  settings.playerName = HighScoreManager::SanitizeTag(name);
+  if (!Save()) {
+    settings.playerName = previous;
+    return false;
+  }
+  std::ofstream marker(m_file.parent_path() / "player-setup.local");
+  marker << "v1\n";
+  marker.close();
+  return marker.good();
+}
+
+bool Profile::Save() const {
   if (m_file.empty()) {
-    return;
+    return false;
   }
   BinarySave::Writer w;
   w.Reserve(320);
@@ -523,11 +558,15 @@ void Profile::Save() const {
   w.WriteU8(static_cast<uint8_t>(std::clamp(s.ambienceVol, 0, 10)));
   w.WriteU8(static_cast<uint8_t>(std::clamp(s.envSfxVol, 0, 10)));
   w.WriteU8(static_cast<uint8_t>(std::clamp(s.uiScalePct, 85, 125)));
+  w.WriteU8(s.avatar);
+  w.WriteU8(s.avatarFrame);
 
   if (!BinarySave::WriteFile(m_file, BinarySave::SaveKind::Profile, w.Data(),
                              true)) {
     SDL_Log("Could not save profile");
+    return false;
   }
+  return true;
 }
 
 void Profile::Finish(const TetrisGame &game, bool won,

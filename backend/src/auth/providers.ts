@@ -1,8 +1,10 @@
+import { DRIVE_SCOPE } from "../drive";
 import { base64UrlDecode, randomBase64Url } from "../crypto";
 import { Env, HttpError, OAuthProvider } from "../types";
 
 export interface VerifiedOAuthIdentity {
   provider: OAuthProvider;
+  driveRefresh?: string;
   providerSub: string;
   email: string | null;
   emailVerified: boolean;
@@ -32,7 +34,8 @@ export function isValidProvider(value: unknown): value is OAuthProvider {
 }
 
 export function isMockOAuthEnabled(env: Env): boolean {
-  return env.MOCK_OAUTH_ENABLED === "true";
+  return (env.ENVIRONMENT === "development" || env.ENVIRONMENT === "test") &&
+    env.MOCK_OAUTH_ENABLED === "true";
 }
 
 function getProviderCredentials(
@@ -84,9 +87,10 @@ export function buildAuthorizeUrl(
       url.searchParams.set("client_id", clientId);
       url.searchParams.set("redirect_uri", redirectUri);
       url.searchParams.set("response_type", "code");
-      url.searchParams.set("scope", "openid email profile");
+      url.searchParams.set("scope", env.DRIVE_TOKEN_KEY ? "openid email profile " + DRIVE_SCOPE : "openid email profile");
+      if (env.DRIVE_TOKEN_KEY) url.searchParams.set("access_type", "offline");
       url.searchParams.set("state", state);
-      url.searchParams.set("prompt", "select_account");
+      url.searchParams.set("prompt", env.DRIVE_TOKEN_KEY ? "consent select_account" : "select_account");
       return url.toString();
     }
     case "github": {
@@ -237,6 +241,8 @@ export async function exchangeProviderCode(
       const tokenJson = (await tokenRes.json()) as {
         access_token?: string;
         id_token?: string;
+        scope?: string;
+        refresh_token?: string;
       };
       if (!tokenJson.id_token || !tokenJson.access_token) {
         throw new HttpError(401, "oauth_exchange_failed", "Google token response incomplete");
@@ -273,6 +279,8 @@ export async function exchangeProviderCode(
       }
       return {
         provider: "google",
+        driveRefresh: env.DRIVE_TOKEN_KEY && tokenJson.scope?.split(" ").includes(DRIVE_SCOPE)
+          ? tokenJson.refresh_token : undefined,
         providerSub: userJson.sub,
         email: userJson.email ?? null,
         emailVerified: true,

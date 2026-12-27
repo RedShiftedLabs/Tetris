@@ -1,7 +1,7 @@
+import { commitObject, prepareObject, readObject, deleteExternalObjects } from "../storage";
 import { authenticateRequest } from "../auth/routes";
 import { sha256Hex } from "../crypto";
 import { checkSlidingRateLimit, getClientIp, recordQuotaUsage } from "../rateLimit";
-import { MAX_USER_STORAGE_BYTES } from "../sync/routes";
 import { AuthContext, Env, HttpError } from "../types";
 import {
   MAX_RANKED_REPLAY_BYTES,
@@ -79,13 +79,6 @@ function enforceRateLimit(key: string, limit: number, windowMs: number): void {
       { "Retry-After": String(res.retryAfterSec) }
     );
   }
-}
-
-function requireSavesBucket(env: Env): R2Bucket {
-  if (!env.SAVES_BUCKET) {
-    throw new HttpError(500, "server_misconfigured", "SAVES_BUCKET is not configured");
-  }
-  return env.SAVES_BUCKET;
 }
 
 function getDailySeedSecret(env: Env): string {
@@ -236,21 +229,6 @@ async function getOrCreateDailyChallenge(
   return row;
 }
 
-async function getUserTotalStorageBytes(env: Env, userId: string): Promise<number> {
-  const manifestRow = await env.DB.prepare(
-    `SELECT COALESCE(SUM(size_bytes), 0) AS total FROM sync_manifests WHERE user_id = ?`
-  )
-    .bind(userId)
-    .first<{ total: number }>();
-  const replayRow = await env.DB.prepare(
-    `SELECT COALESCE(SUM(size_bytes), 0) AS total FROM replays WHERE user_id = ?`
-  )
-    .bind(userId)
-    .first<{ total: number }>();
-  recordQuotaUsage({ d1_reads_est: 2 });
-  return Number(manifestRow?.total ?? 0) + Number(replayRow?.total ?? 0);
-}
-
 interface RawEntryRow {
   entry_id: string;
   user_id: string;
@@ -353,7 +331,7 @@ async function computeGlobalUserRank(
   const countSql =
     params.mode === RankedGameMode.Sprint
       ? `SELECT COUNT(*) AS ahead
-         FROM leaderboard_entries
+         FROM global_scores
          WHERE mode = ? AND sub_key = ? AND difficulty = ? AND ruleset = ?
            AND game_version = ? AND period_type = ? AND period_key = ?
            AND (
@@ -362,7 +340,7 @@ async function computeGlobalUserRank(
              OR (duration_ms = ? AND score = ? AND created_at < ?)
            )`
       : `SELECT COUNT(*) AS ahead
-         FROM leaderboard_entries
+         FROM global_scores
          WHERE mode = ? AND sub_key = ? AND difficulty = ? AND ruleset = ?
            AND game_version = ? AND period_type = ? AND period_key = ?
            AND (
@@ -519,7 +497,6 @@ export async function handleLeaderboardRoute(
     const auth = await authenticateRequest(request, env);
     enforceRateLimit(`lb:submit:user:${auth.userId}`, 10, 60_000);
 
-    const bucket = requireSavesBucket(env);
     const contentLengthHeader = request.headers.get("content-length");
     if (contentLengthHeader !== null) {
       const len = Number(contentLengthHeader);
@@ -640,19 +617,9 @@ export async function handleLeaderboardRoute(
       );
     }
 
-    // Check 25 MB/user storage quota across sync_manifests + replays
-    const usedBytes = await getUserTotalStorageBytes(env, auth.userId);
-    const projectedBytes = usedBytes + bytes.byteLength;
-    if (projectedBytes > MAX_USER_STORAGE_BYTES) {
-      throw new HttpError(
-        413,
-        "storage_quota_exceeded",
-        `Storage quota exceeded (${projectedBytes} > ${MAX_USER_STORAGE_BYTES} bytes)`
-      );
-    }
-
     const replayId = crypto.randomUUID();
-    const r2Key = `replays/${auth.userId}/${replayId}.tsav`;
+    const ref = { userId: auth.userId, replayId };
+    const object = await prepareObject(env, ref, bytes);
     const replaySubKey =
       verified.mode === RankedGameMode.Daily
         ? dayKeyToYyyymmdd(todayKey)
@@ -727,7 +694,7 @@ export async function handleLeaderboardRoute(
         verified.durationMs,
         replaySha256,
         bytes.byteLength,
-        r2Key,
+        object.key,
         nowMs
       ),
     ];
@@ -796,25 +763,7 @@ export async function handleLeaderboardRoute(
       }
     }
 
-    // Write R2 object first, then commit D1 atomically; clean up R2 object if D1 fails
-    await bucket.put(r2Key, bytes, {
-      httpMetadata: { contentType: "application/octet-stream" },
-      customMetadata: {
-        userId: auth.userId,
-        replayId,
-        sha256: replaySha256,
-      },
-    });
-    recordQuotaUsage({ r2_class_a: 1 });
-
-    try {
-      await env.DB.batch(stmts);
-      recordQuotaUsage({ d1_writes_est: stmts.length });
-    } catch (err) {
-      await bucket.delete(r2Key).catch(() => undefined);
-      recordQuotaUsage({ r2_class_a: 1 });
-      throw err;
-    }
+    await commitObject(env, ref, object, stmts);
 
     // Atomically prune excess unreferenced replays beyond latest 20
     const pruned = await env.DB.prepare(
@@ -830,8 +779,7 @@ export async function handleLeaderboardRoute(
 
     if (pruned.results.length > 0) {
       const keysToDelete = pruned.results.map((r) => r.r2_key);
-      await bucket.delete(keysToDelete);
-      recordQuotaUsage({ r2_class_a: keysToDelete.length });
+      await deleteExternalObjects(env, keysToDelete);
     }
 
     invalidateLeaderboardCache();
@@ -1012,18 +960,18 @@ export async function handleLeaderboardRoute(
         const [countRow, rows] = await Promise.all([
           env.DB.prepare(
             `SELECT COUNT(*) AS total
-             FROM leaderboard_entries
+             FROM global_scores
              WHERE mode = ? AND sub_key = ? AND difficulty = ? AND ruleset = ?
                AND game_version = ? AND period_type = ? AND period_key = ?`
           )
             .bind(mode, subKey, difficulty, ruleset, gameVersion, period, periodKey)
             .first<{ total: number }>(),
           env.DB.prepare(
-            `SELECT le.id AS entry_id, le.user_id, u.handle, u.display_name, le.player_name,
+            `SELECT le.id AS entry_id, le.user_id, coalesce(u.handle, '') AS handle, coalesce(u.display_name, le.player_name) AS display_name, le.player_name,
                     le.score, le.lines, le.level, le.start_level, le.duration_ms,
                     le.replay_id, le.replay_sha256, le.created_at
-             FROM leaderboard_entries le
-             JOIN users u ON u.id = le.user_id
+             FROM global_scores le
+             LEFT JOIN users u ON u.id = le.user_id
              WHERE le.mode = ? AND le.sub_key = ? AND le.difficulty = ? AND le.ruleset = ?
                AND le.game_version = ? AND le.period_type = ? AND le.period_key = ?
              ORDER BY ${orderSql}
@@ -1182,9 +1130,7 @@ export async function handleLeaderboardRoute(
       });
     }
 
-    const bucket = requireSavesBucket(env);
-    const obj = await bucket.get(row.r2_key);
-    recordQuotaUsage({ r2_class_b: 1 });
+    const obj = await readObject(env, row);
     if (!obj) {
       throw new HttpError(404, "replay_not_found", "Replay data missing from storage");
     }

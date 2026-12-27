@@ -1,4 +1,5 @@
 #include "Profile.h"
+#include "FramePacing.h"
 #include "BinarySave.h"
 #include "Seasonal/SeasonalClock.h"
 #include "Seasonal/SeasonalPerfGovernor.h"
@@ -41,6 +42,31 @@ void TestCalendarBoundary() {
   Check(SeasonalClock::ParseIsoDate("2026-12-25", parsed) &&
             parsed.year == 2026 && parsed.month == 12 && parsed.day == 25,
         "Parse valid ISO date");
+}
+
+void TestFramePacing() {
+  const auto fast = FramePacing::For(FpsCapMode::Fps240, 60.f, false);
+  Check(fast.limitHz == 240.f && fast.effectsHz == 60.f,
+        "Rendering can exceed refresh without lowering seasonal quality");
+  const auto slow = FramePacing::For(FpsCapMode::Fps30, 60.f, true);
+  Check(slow.limitHz == 30.f && slow.effectsHz == 30.f,
+        "VSync respects a lower FPS cap");
+  const auto synced = FramePacing::For(FpsCapMode::Fps240, 60.f, true);
+  Check(synced.limitHz == 60.f && synced.effectsHz == 60.f,
+        "VSync enforces the display ceiling even on a faster swapchain");
+  const auto unlimited = FramePacing::For(FpsCapMode::Unlimited, 120.f, false);
+  Check(unlimited.limitHz == 0.f && unlimited.effectsHz == 120.f &&
+            FramePacing::For(FpsCapMode::Unlimited, 120.f, true).limitHz == 120.f,
+        "Uncapped mode keeps the display budget and respects VSync");
+  Check(FramePacing::For(FpsCapMode::Auto, 59.94f, false).limitHz == 59.94f,
+        "Auto uses the fractional display refresh rate");
+
+  Seasonal::SeasonalPerfGovernor gov;
+  gov.Reset(fast.effectsHz);
+  for (int i = 0; i < 180; ++i)
+    gov.Update(1.f / 60.f, fast.effectsHz, true);
+  Check(gov.Current().tier == Seasonal::QualityTier::Ultra,
+        "Smooth 60 Hz display should keep Ultra quality with a 240 FPS cap");
 }
 
 void TestPerfGovernorHysteresis() {
@@ -105,6 +131,20 @@ void TestProfileV1CompatAndV2RoundTrip() {
           "v1 defaults new appearance field cleanly");
     Check(loaded.settings.seasonalMode == SeasonalMode::Automatic,
           "v1 defaults seasonalMode cleanly");
+
+    // The previous winter extension ended at UI scale and had no avatar.
+    w.WriteU32(0x574E5431u);
+    w.WriteU16(1);
+    for (uint8_t value : std::array<uint8_t, 10>{1, 1, 1, 2, 0, 0, 127, 6, 7, 110})
+      w.WriteU8(value);
+    Check(BinarySave::WriteFile(dir / "profile.tsav",
+                                BinarySave::SaveKind::Profile, w.Data(), true),
+          "Write profile from before avatars");
+    Profile prior;
+    prior.Load(dir);
+    Check(prior.settings.playerName == "LEGACY" && prior.settings.uiScalePct == 110 &&
+          prior.settings.avatar == 0 && prior.settings.avatarFrame == 0,
+          "Old winter profiles keep their nickname and receive the default avatar");
   }
 
   // 2) Save and reload full WNT1 extended fields.
@@ -126,12 +166,15 @@ void TestProfileV1CompatAndV2RoundTrip() {
     p.settings.adaptiveQuality = false;
     p.settings.ambienceVol = 4;
     p.settings.envSfxVol = 5;
+    p.settings.avatar = 7;
+    p.settings.avatarFrame = 6;
     p.settings.uiScalePct = 115;
     p.Save();
 
     Profile reload;
     reload.Load(dir);
     const auto &s = reload.settings;
+    Check(s.avatar == 7 && s.avatarFrame == 6, "Avatar and frame saved");
     Check(s.appearance == AppearanceMode::FrostLight, "Appearance saved");
     Check(s.boardStyle == BoardStyle::FrostSlate, "BoardStyle saved");
     Check(s.seasonalMode == SeasonalMode::AlwaysOn, "SeasonalMode saved");
@@ -167,6 +210,7 @@ void TestThemeTransitions() {
 int main() {
   try {
     TestCalendarBoundary();
+    TestFramePacing();
     TestPerfGovernorHysteresis();
     TestProfileV1CompatAndV2RoundTrip();
     TestThemeTransitions();

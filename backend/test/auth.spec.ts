@@ -42,7 +42,13 @@ async function createGuestSession(
   access_token: string;
   refresh_token: string;
   expires_in: number;
-  user: { id: string; handle: string; display_name: string; is_guest: boolean };
+  user: {
+    id: string;
+    handle: string;
+    display_name: string;
+    is_guest: boolean;
+    linked_providers?: string[];
+  };
   device: { id: string; device_name: string; platform: string };
 }> {
   const res = await SELF.fetch("https://example.com/auth/guest", {
@@ -428,6 +434,9 @@ describe("Phase 1 Backend Auth & Core Worker", () => {
 
     it("links guest -> OAuth preserving userId and rejects linking an already-linked provider to another account with 409", async () => {
       const guest1 = await createGuestSession("Guest", "Guest Mac", "198.51.100.41");
+      expect(guest1.user.handle.startsWith("guest_")).toBe(true);
+      expect(guest1.user.linked_providers ?? []).toEqual([]);
+
       const linkFlow = await runMockOAuthFlow({
         provider: "discord",
         sub: "discord_unique_42",
@@ -437,11 +446,55 @@ describe("Phase 1 Backend Auth & Core Worker", () => {
       });
       expect(linkFlow.exchangeRes.status).toBe(200);
       const linkedSession = (await linkFlow.exchangeRes.json()) as {
-        user: { id: string; is_guest: boolean; display_name: string };
+        access_token: string;
+        refresh_token: string;
+        user: {
+          id: string;
+          handle: string;
+          is_guest: boolean;
+          display_name: string;
+          linked_providers?: string[];
+        };
       };
       expect(linkedSession.user.id).toBe(guest1.user.id);
       expect(linkedSession.user.is_guest).toBe(false);
+      expect(linkedSession.user.handle.startsWith("player_")).toBe(true);
       expect(linkedSession.user.display_name).toBe("LinkedPlayer");
+      expect(linkedSession.user.linked_providers).toEqual(["discord"]);
+
+      // GET /auth/me requires auth and returns linked_providers + upgraded handle
+      const unauthMe = await SELF.fetch("https://example.com/auth/me", {
+        headers: { "CF-Connecting-IP": "198.51.100.42" },
+      });
+      expect(unauthMe.status).toBe(401);
+
+      const meRes = await SELF.fetch("https://example.com/auth/me", {
+        headers: {
+          Authorization: `Bearer ${linkedSession.access_token}`,
+          "CF-Connecting-IP": "198.51.100.42",
+        },
+      });
+      expect(meRes.status).toBe(200);
+      const meJson = (await meRes.json()) as {
+        user: { id: string; handle: string; is_guest: boolean; linked_providers?: string[] };
+      };
+      expect(meJson.user.id).toBe(guest1.user.id);
+      expect(meJson.user.handle).toBe(linkedSession.user.handle);
+      expect(meJson.user.is_guest).toBe(false);
+      expect(meJson.user.linked_providers).toEqual(["discord"]);
+
+      // /auth/refresh preserves linked_providers
+      const refreshRes = await SELF.fetch("https://example.com/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.42" },
+        body: JSON.stringify({ refresh_token: linkedSession.refresh_token }),
+      });
+      expect(refreshRes.status).toBe(200);
+      const refreshed = (await refreshRes.json()) as {
+        user: { handle: string; linked_providers?: string[] };
+      };
+      expect(refreshed.user.handle).toBe(linkedSession.user.handle);
+      expect(refreshed.user.linked_providers).toEqual(["discord"]);
 
       // Second guest tries to link the SAME discord_unique_42 provider identity -> 409 account_already_linked
       const guest2 = await createGuestSession("Guest2", "Guest2 PC", "198.51.100.43");
@@ -456,6 +509,38 @@ describe("Phase 1 Backend Auth & Core Worker", () => {
       expect(errBody.error).toBe("account_already_linked");
     });
 
+    it("advertises only usable sign-ins without disclosing credentials", async () => {
+      const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
+      const url = "https://example.com/auth/providers";
+      const result = await worker.fetch(new Request(url), {
+        ...env, ENVIRONMENT: "staging", MOCK_OAUTH_ENABLED: "true",
+        GOOGLE_CLIENT_ID: "incomplete",
+        GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "secret",
+      }, ctx);
+      expect(await result.json()).toEqual({ providers: ["github"] });
+      expect(await (await SELF.fetch(url)).json()).toEqual({
+        providers: ["google", "github", "discord"],
+      });
+    });
+
+    it("keeps guest-only staging free of unusable OAuth and device state", async () => {
+      const staging = { ...env, ENVIRONMENT: "staging", MOCK_OAUTH_ENABLED: "false" };
+      const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
+      for (const flow of ["oauth", "device"]) {
+        const request = new Request(`https://example.com/auth/${flow}/start`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            provider: "github", code_challenge: "a".repeat(43),
+            callback_uri: "http://127.0.0.1:39801/callback",
+          }),
+        });
+        const result = await worker.fetch(request, staging, ctx);
+        expect(await result.json()).toMatchObject({ error: "provider_not_configured" });
+        expect(result.status).toBe(503);
+      }
+      expect(await env.DB.prepare("SELECT count(*) AS n FROM oauth_states").first("n")).toBe(0);
+    });
+
     it("disables mock OAuth endpoints when MOCK_OAUTH_ENABLED is not 'true'", async () => {
       const req = new Request(
         "https://example.com/auth/mock/authorize?provider=google&state=abc&redirect_uri=https://example.com/auth/oauth/callback"
@@ -467,10 +552,57 @@ describe("Phase 1 Backend Auth & Core Worker", () => {
       } as unknown as ExecutionContext;
       const res = await worker.fetch(req, prodEnv, ctx);
       expect(res.status).toBe(404);
+      for (const ENVIRONMENT of ["staging", "production"]) {
+        const deployed = await worker.fetch(req, { ...env, ENVIRONMENT, MOCK_OAUTH_ENABLED: "true" }, ctx);
+        expect(deployed.status).toBe(404);
+      }
     });
   });
 
   describe("Device authorization flow", () => {
+    it("binds device verification to the browser and issues a session only to the polling client", async () => {
+      const start = await SELF.fetch("https://example.com/auth/device/start", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "github" }),
+      });
+      const { verification_uri, device_code, user_code } = await start.json<{
+        verification_uri: string; device_code: string; user_code: string;
+      }>();
+      expect(verification_uri).toBe("https://example.com/auth/device/verify");
+      const page = await SELF.fetch(verification_uri);
+      const html = await page.text();
+      expect(html).not.toContain(device_code);
+      const nonce = html.match(/name="nonce" value="([^"]+)"/)![1]!;
+      const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
+      const submit = (code: string, token = nonce) => SELF.fetch(verification_uri, {
+        method: "POST", redirect: "manual",
+        headers: { Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ user_code: code, nonce: token }).toString(),
+      });
+      expect((await submit(user_code, "wrong")).status).toBe(403);
+      expect((await submit("bad")).status).toBe(400);
+      const redirect = await submit(user_code.toLowerCase().replace("-", ""));
+      expect(redirect.status).toBe(303);
+      expect((await submit(user_code)).status).toBe(400);
+      const binding = redirect.headers.get("set-cookie")!.split(";")[0]!;
+      const provider = await SELF.fetch(redirect.headers.get("location")!, { redirect: "manual" });
+      expect(provider.status).toBe(302);
+      const callback = provider.headers.get("location")!;
+      expect(callback).not.toContain(device_code);
+      expect((await SELF.fetch(callback)).status).toBe(403);
+      const finish = () => SELF.fetch(callback, { headers: { Cookie: binding }, redirect: "manual" });
+      const result = await finish();
+      expect(result.status).toBe(200);
+      expect(await result.text()).toContain("Device approved");
+      expect((await finish()).status).toBe(400);
+      const poll = () => SELF.fetch("https://example.com/auth/device/poll", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_code }),
+      });
+      expect(await (await poll()).json()).toMatchObject({ access_token: expect.any(String) });
+      expect((await poll()).status).toBe(400);
+    });
+
     it("supports /auth/device/start, pending poll, mock approval, token issuance, and guest linking", async () => {
       const guest = await createGuestSession("GuestDev", "Steam Deck", "198.51.100.50");
 
@@ -503,7 +635,7 @@ describe("Phase 1 Backend Auth & Core Worker", () => {
       expect(((await pendingRes.json()) as { error: string }).error).toBe("authorization_pending");
 
       // Approve via mock device endpoint
-      const approveRes = await SELF.fetch(startJson.verification_uri, {
+      const approveRes = await SELF.fetch("https://example.com/auth/mock/device-approve", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.50" },
         body: JSON.stringify({
@@ -515,7 +647,7 @@ describe("Phase 1 Backend Auth & Core Worker", () => {
       expect(approveRes.status).toBe(200);
 
       // Second approval attempt rejected
-      const doubleApproveRes = await SELF.fetch(startJson.verification_uri, {
+      const doubleApproveRes = await SELF.fetch("https://example.com/auth/mock/device-approve", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.50" },
         body: JSON.stringify({ user_code: startJson.user_code }),

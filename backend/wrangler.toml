@@ -3,6 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2025-03-01"
 
 [vars]
+SAVE_STORAGE = "d1"
 ENVIRONMENT = "development"
 MOCK_OAUTH_ENABLED = "true"
 ALLOWED_ORIGINS = "http://127.0.0.1,http://[::1]"
@@ -12,10 +13,6 @@ binding = "DB"
 database_name = "tetris-online-local"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
-
-[[r2_buckets]]
-binding = "SAVES_BUCKET"
-bucket_name = "tetris-saves-local"
 
 [durable_objects]
 bindings = [
@@ -29,21 +26,23 @@ new_sqlite_classes = ["RoomDO", "MatchmakerDO"]
 
 [env.staging]
 name = "tetris-online-backend-staging"
+workers_dev = true
+preview_urls = false
+
+[env.staging.triggers]
+crons = ["*/5 * * * *"]
 
 [env.staging.vars]
+SAVE_STORAGE = "d1"
 ENVIRONMENT = "staging"
 MOCK_OAUTH_ENABLED = "false"
-ALLOWED_ORIGINS = "https://staging.tetris.example"
+ALLOWED_ORIGINS = "https://tetris-online-backend-staging.redshiftedlabs.workers.dev"
 
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "tetris-online-staging"
-database_id = "REPLACE_ON_DEPLOY"
+database_id = "ca2f44da-77b9-4aa9-ac72-90d26e29ff51"
 migrations_dir = "migrations"
-
-[[env.staging.r2_buckets]]
-binding = "SAVES_BUCKET"
-bucket_name = "tetris-saves-staging"
 
 [env.staging.durable_objects]
 bindings = [
@@ -55,6 +54,7 @@ bindings = [
 name = "tetris-online-backend-production"
 
 [env.production.vars]
+SAVE_STORAGE = "d1"
 ENVIRONMENT = "production"
 MOCK_OAUTH_ENABLED = "false"
 ALLOWED_ORIGINS = "https://tetris.example"
@@ -64,10 +64,6 @@ binding = "DB"
 database_name = "tetris-online-production"
 database_id = "REPLACE_ON_DEPLOY"
 migrations_dir = "migrations"
-
-[[env.production.r2_buckets]]
-binding = "SAVES_BUCKET"
-bucket_name = "tetris-saves-production"
 
 [env.production.durable_objects]
 bindings = [

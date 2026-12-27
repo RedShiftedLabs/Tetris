@@ -2,17 +2,20 @@ export type OAuthProvider = "google" | "github" | "discord";
 
 export interface Env {
   DB: D1Database;
+  SAVE_STORAGE?: "d1" | "r2";
   SAVES_BUCKET?: R2Bucket;
   ROOM_DO?: DurableObjectNamespace;
   MATCHMAKER_DO?: DurableObjectNamespace;
 
   ENVIRONMENT: string;
+  PUBLIC_CONTACT?: string;
   MOCK_OAUTH_ENABLED?: string;
   ALLOWED_ORIGINS?: string;
 
   JWT_SIGNING_KEY?: string;
   OPS_ADMIN_TOKEN?: string;
 
+  DRIVE_TOKEN_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
@@ -60,6 +63,7 @@ export interface UserDto {
   handle: string;
   display_name: string;
   is_guest: boolean;
+  linked_providers?: OAuthProvider[];
 }
 
 export interface DeviceDto {

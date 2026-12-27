@@ -283,6 +283,20 @@ public:
   std::atomic<bool> holdGuest{false};
   std::atomic<bool> guestInServer{false};
 
+  void ForceLinkProvider(const std::string &userId, const std::string &provider,
+                         const std::string &newHandle) {
+    std::scoped_lock lock(stateMutex);
+    auto it = users.find(userId);
+    if (it != users.end()) {
+      it->second.isGuest = false;
+      it->second.handle = newHandle;
+      if (std::ranges::find(it->second.linkedProviders, provider) ==
+          it->second.linkedProviders.end()) {
+        it->second.linkedProviders.push_back(provider);
+      }
+    }
+  }
+
   void ApproveDeviceCode(const std::string &userCode) {
     std::scoped_lock lock(stateMutex);
     approvedUserCodes[userCode] = true;
@@ -311,6 +325,7 @@ private:
     std::string handle;
     std::string displayName;
     bool isGuest = true;
+    std::vector<std::string> linkedProviders;
   };
   struct DeviceRec {
     std::string id;
@@ -381,7 +396,8 @@ private:
          {{"id", u.id},
           {"handle", u.handle},
           {"display_name", u.displayName},
-          {"is_guest", u.isGuest}}},
+          {"is_guest", u.isGuest},
+          {"linked_providers", u.linkedProviders}}},
         {"device",
          {{"id", devId},
           {"device_name", deviceName},
@@ -452,6 +468,10 @@ private:
       return JsonResp(200, {{"stalled", false}});
     }
 
+    if (req.path == "/auth/providers" && req.method == "GET") {
+      return JsonResp(200, {{"providers", {"google", "github", "future"}}});
+    }
+
     if (req.path == "/auth/guest" && req.method == "POST") {
       if (holdGuest.load()) {
         guestInServer = true;
@@ -465,7 +485,7 @@ private:
       const std::string devName = j.value("device_name", "Desktop Client");
       const std::string platform = j.value("platform", "unknown");
       const std::string uid = NextId("user");
-      users[uid] = UserRec{uid, "guest_" + uid, display, true};
+      users[uid] = UserRec{uid, "guest_" + uid, display, true, {}};
       return JsonResp(201, CreateSessionLocked(uid, devName, platform));
     }
 
@@ -519,7 +539,8 @@ private:
                                 {{"id", u.id},
                                  {"handle", u.handle},
                                  {"display_name", u.displayName},
-                                 {"is_guest", u.isGuest}}},
+                                 {"is_guest", u.isGuest},
+                                 {"linked_providers", u.linkedProviders}}},
                                {"device",
                                 {{"id", d.id},
                                  {"device_name", d.deviceName},
@@ -569,10 +590,18 @@ private:
       std::string uid = rec.linkUserId;
       if (uid.empty()) {
         uid = NextId("user");
-        users[uid] = UserRec{uid, "player_" + uid, "OAuth Player", false};
+        users[uid] = UserRec{uid, "player_" + uid, "OAuth Player", false,
+                             {rec.provider}};
       } else {
         users[uid].isGuest = false;
         users[uid].displayName = "LinkedPlayer";
+        if (users[uid].handle.starts_with("guest_")) {
+          users[uid].handle = "player_" + uid;
+        }
+        if (std::ranges::find(users[uid].linkedProviders, rec.provider) ==
+            users[uid].linkedProviders.end()) {
+          users[uid].linkedProviders.push_back(rec.provider);
+        }
       }
       rec.authorizedUserId = uid;
       rec.exchangeCode = NextId("exch_code_0123456789");
@@ -633,14 +662,16 @@ private:
                                {"device_code", devCode},
                                {"user_code", userCode},
                                {"verification_uri",
-                                BaseUrl() + "/auth/mock/device-approve"},
+                                BaseUrl() + "/auth/device/verify"},
                                {"expires_in", 600},
                                {"interval", 1},
                            });
     }
 
     if (req.path == "/auth/device/poll" && req.method == "POST") {
-      ++devicePollCount;
+      if (++devicePollCount == 1) {
+        return JsonResp(429, {{"error", "rate_limited"}, {"retryAfterSec", 1}});
+      }
       const auto j = nlohmann::json::parse(req.body, nullptr, false);
       const std::string devCode = j.value("device_code", "");
       const std::string devName = j.value("device_name", "Desktop Client");
@@ -657,11 +688,33 @@ private:
       std::string uid = it->second.linkUserId;
       if (uid.empty()) {
         uid = NextId("user");
-        users[uid] = UserRec{uid, "devuser_" + uid, "Device User", false};
+        users[uid] = UserRec{uid, "devuser_" + uid, "Device User", false,
+                             {it->second.provider}};
       } else {
         users[uid].isGuest = false;
+        if (users[uid].handle.starts_with("guest_")) {
+          users[uid].handle = "player_" + uid;
+        }
+        if (std::ranges::find(users[uid].linkedProviders, it->second.provider) ==
+            users[uid].linkedProviders.end()) {
+          users[uid].linkedProviders.push_back(it->second.provider);
+        }
       }
       return JsonResp(200, CreateSessionLocked(uid, devName, platform));
+    }
+
+    if (req.path == "/auth/me" && req.method == "GET") {
+      auto auth = AuthenticateLocked(req);
+      if (!auth) {
+        return JsonResp(401, {{"error", "unauthorized"}});
+      }
+      const auto &u = users.at(auth->userId);
+      return JsonResp(200, {{"user",
+                             {{"id", u.id},
+                              {"handle", u.handle},
+                              {"display_name", u.displayName},
+                              {"is_guest", u.isGuest},
+                              {"linked_providers", u.linkedProviders}}}});
     }
 
     if (req.path == "/auth/logout" && req.method == "POST") {
@@ -1260,9 +1313,28 @@ bool TestGuestPersistenceAndLink(MockAuthTestServer &server) {
     if (!sawPending || !oauthDone || !oauthOk ||
         !restored.CurrentUser() ||
         restored.CurrentUser()->id != guestUserId ||
-        restored.CurrentUser()->isGuest) {
+        restored.CurrentUser()->isGuest ||
+        restored.CurrentUser()->handle.starts_with("guest_") ||
+        !restored.Auth().IsProviderLinked(Online::OAuthProvider::Discord) ||
+        restored.Auth().IsProviderLinked(Online::OAuthProvider::Google)) {
       std::cerr << "Guest->OAuth linking failed (sawPending=" << sawPending
                 << ", done=" << oauthDone << ", ok=" << oauthOk << ")\n";
+      return false;
+    }
+
+    // Verify GET /auth/me (RefreshCurrentUser) updates linked providers & handle
+    server.ForceLinkProvider(guestUserId, "google", "player_refreshed");
+    bool meDone = false;
+    bool meOk = false;
+    restored.Auth().RefreshCurrentUser([&](bool ok, Online::OnlineNotice) {
+      meOk = ok;
+      meDone = true;
+    });
+    if (!WaitUntil(restored, [&] { return meDone; }) || !meOk ||
+        !restored.Auth().IsProviderLinked(Online::OAuthProvider::Google) ||
+        !restored.Auth().IsProviderLinked(Online::OAuthProvider::Discord) ||
+        restored.CurrentUser()->handle != "player_refreshed") {
+      std::cerr << "RefreshCurrentUser (/auth/me) did not update linkedProviders/handle\n";
       return false;
     }
   }
@@ -1275,6 +1347,20 @@ bool TestFullPkceOAuthAndDeviceFlow(MockAuthTestServer &server) {
   Online::OnlineConfig cfg;
   cfg.baseUrl = server.BaseUrl();
   cfg.allowInsecureLoopbackHttp = true;
+
+  {
+    Online::OnlineClient client(
+        cfg, std::make_unique<Platform::MemoryCredentialStore>());
+    auto &auth = client.Auth();
+    auth.RefreshProviders();
+    using Online::OAuthProvider;
+    if (!WaitUntil(client, [&] { return !auth.ProviderAvailable(OAuthProvider::Discord); }) ||
+        !auth.ProviderAvailable(OAuthProvider::Google) ||
+        !auth.ProviderAvailable(OAuthProvider::GitHub) || client.IsAuthenticated()) {
+      std::cerr << "Provider discovery must respect the configured list without signing in\n";
+      return false;
+    }
+  }
 
   // Standalone PKCE OAuth (Google)
   {
@@ -1349,7 +1435,7 @@ bool TestFullPkceOAuthAndDeviceFlow(MockAuthTestServer &server) {
           done = true;
         });
 
-    if (!WaitUntil(client, [&] { return pendingSeen && server.devicePollCount.load() >= 1; })) {
+    if (!WaitUntil(client, [&] { return pendingSeen && server.devicePollCount.load() >= 2; })) {
       std::cerr << "Device flow did not reach pending poll state\n";
       return false;
     }
@@ -1819,6 +1905,29 @@ bool TestOptionalLiveWranglerSmoke() {
 } // namespace
 
 int main() {
+#ifndef _WIN32
+  {
+    const char *value = std::getenv("TETRIS_ONLINE_URL");
+    const std::string original = value ? value : "";
+    const bool hadOverride = value != nullptr;
+    unsetenv("TETRIS_ONLINE_URL");
+    const auto defaults = Online::LoadOnlineConfigFromEnv();
+    setenv("TETRIS_ONLINE_URL", "", 1);
+    const auto offline = Online::LoadOnlineConfigFromEnv();
+    setenv("TETRIS_ONLINE_URL", "https://example.org/", 1);
+    const auto custom = Online::LoadOnlineConfigFromEnv();
+    if (hadOverride) {
+      setenv("TETRIS_ONLINE_URL", original.c_str(), 1);
+    } else {
+      unsetenv("TETRIS_ONLINE_URL");
+    }
+    if (defaults.baseUrl != "https://tetris-online-backend-staging.redshiftedlabs.workers.dev" ||
+        offline.IsConfigured() || custom.baseUrl != "https://example.org") {
+      std::cerr << "Unexpected desktop online configuration\n";
+      return 1;
+    }
+  }
+#endif
   MockAuthTestServer server;
   if (!server.Start()) {
     std::cerr << "Failed to start in-process MockAuthTestServer\n";

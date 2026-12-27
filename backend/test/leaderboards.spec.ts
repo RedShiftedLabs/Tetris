@@ -1,3 +1,4 @@
+import { GUEST_LIFETIME, maintainAccounts } from "../src/maintenance";
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -257,6 +258,58 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
       expect(replayRow?.sub_key).toBe(Number(todayKey.replaceAll("-", "")));
     });
 
+    it("shares one body across sync and ranked copies, isolates players and survives pruning", async () => {
+      const alice = await createGuestUser("AliceShare", "198.51.100.145");
+      const bob = await createGuestUser("BobShare", "198.51.100.146");
+      const base = decodeBase64(MARATHON_RICH_B64);
+      const headers = { Authorization: `Bearer ${alice.access_token}` };
+      const sync = async (revision: number, body: Uint8Array) => {
+        const res = await SELF.fetch("https://example.com/sync/upload/replay-best-marathon", {
+          method: "PUT", headers: { ...headers, "If-Match": String(revision) }, body,
+        });
+        expect(res.status).toBe(200);
+      };
+      const submit = async (token: string, body: Uint8Array) => {
+        const res = await SELF.fetch("https://example.com/leaderboards/submit", {
+          method: "POST", headers: { Authorization: `Bearer ${token}` }, body,
+        });
+        expect(res.status).toBe(201);
+        return ((await res.json()) as { replay_id: string }).replay_id;
+      };
+      const sizes = async (user: string) => (await env.DB.prepare(
+        "SELECT length(payload) AS bytes FROM object_chunks WHERE user_id = ? ORDER BY bytes"
+      ).bind(user).all<{ bytes: number }>()).results.map(r => r.bytes);
+      const check = async (url: string, expected: Uint8Array) => {
+        const res = await SELF.fetch("https://example.com" + url, { headers });
+        expect(res.status).toBe(200);
+        expect(new Uint8Array(await res.arrayBuffer())).toEqual(expected);
+      };
+      await sync(0, base);
+      const [size] = await sizes(alice.user.id);
+      expect(size).toBeGreaterThan(256);
+      const ranked = withSavedUnixMs(base, 1712345678901n);
+      const replayId = await submit(alice.access_token, ranked);
+      const otherId = await submit(bob.access_token, ranked);
+      expect(await sizes(alice.user.id)).toEqual([6, size]);
+      expect(await sizes(bob.user.id)).toEqual([size]);
+      await check(`/replays/${replayId}`, ranked);
+      await check("/sync/download/replay-best-marathon", base);
+
+      // Evict the original revision, then delete another owner via the replay FK.
+      const next = withSavedUnixMs(base, 1712345678902n);
+      await sync(1, next);
+      await sync(2, next);
+      expect(await sizes(alice.user.id)).toEqual([6, 6, size]);
+      await check(`/replays/${replayId}`, ranked);
+      await check("/sync/download/replay-best-marathon", next);
+      await env.DB.prepare("DELETE FROM replays WHERE id = ?").bind(replayId).run();
+      expect(await sizes(alice.user.id)).toEqual([6, size]);
+      await check("/sync/download/replay-best-marathon", next);
+      await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(alice.user.id).run();
+      expect(await sizes(alice.user.id)).toEqual([]);
+      await check(`/replays/${otherId}`, ranked);
+    });
+
     it("upserts PB across 4 period buckets, deduplicates identical sha256, and keeps best score", async () => {
       const alice = await createGuestUser("AlicePB", "198.51.100.123");
       const lowRun = decodeBase64(MARATHON_20G_B64); // score = 41025
@@ -276,6 +329,9 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
         ranks: { all_time: number; daily: number };
       };
       expect(j1.duplicate).toBe(false);
+      const storedKey = await env.DB.prepare("SELECT r2_key FROM replays WHERE id = ?")
+        .bind(j1.replay_id).first<string>("r2_key");
+      expect(storedKey).toMatch(/^d1:r2:/);
       expect(j1.personal_best).toEqual({
         daily: true,
         weekly: true,
@@ -387,7 +443,7 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
       expect(blocked.headers.get("Retry-After")).toBeTruthy();
     });
 
-    it("prunes excess unreferenced replays beyond 20 while preserving PB replays, and cleans orphaned R2 on D1 failure", async () => {
+    it("prunes excess unreferenced replays beyond 20 while preserving PB replays, and keeps blob writes atomic on D1 failure", async () => {
       const alice = await createGuestUser("AlicePrune", "198.51.100.125");
       const highRun = decodeBase64(MARATHON_RICH_B64); // PB = 49435 (submitted first!)
       const lowRun = decodeBase64(MARATHON_20G_B64); // 41025
@@ -424,14 +480,16 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
       expect(replayRows.results.length).toBeLessThanOrEqual(21);
       expect(replayRows.results.length).toBeGreaterThanOrEqual(20);
 
-      const r2Listed = await env.SAVES_BUCKET!.list({
-        prefix: `replays/${alice.user.id}/`,
-      });
-      expect(r2Listed.objects).toHaveLength(replayRows.results.length);
+      const storedKeys = async () => {
+        const chunks = await env.DB.prepare(
+          "SELECT DISTINCT object_key FROM object_chunks WHERE user_id = ?"
+        ).bind(alice.user.id).all<{ object_key: string }>();
+        return new Set(chunks.results.map(r => r.object_key));
+      };
+      const beforeKeys = await storedKeys();
+      expect(beforeKeys).toEqual(new Set(replayRows.results.map(r => r.r2_key)));
 
-      // Test R2 orphan cleanup when D1 batch throws
       resetIsolateRateLimitAndQuotaCache();
-      const beforeKeys = new Set(r2Listed.objects.map((o) => o.key));
       const failingDb = {
         prepare: env.DB.prepare.bind(env.DB),
         dump: env.DB.dump.bind(env.DB),
@@ -451,15 +509,17 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
         },
         body: withSavedUnixMs(lowRun, BigInt(1_700_009_999_999)),
       });
+      const externalReq = req.clone();
       await expect(
         handleLeaderboardRoute(req, failingEnv, new URL(req.url))
       ).rejects.toThrow("simulated D1 batch failure");
+      expect(await storedKeys()).toEqual(beforeKeys);
 
-      const afterListed = await env.SAVES_BUCKET!.list({
-        prefix: `replays/${alice.user.id}/`,
-      });
-      const afterKeys = new Set(afterListed.objects.map((o) => o.key));
-      expect(afterKeys).toEqual(beforeKeys);
+      await expect(
+        handleLeaderboardRoute(externalReq, { ...failingEnv, SAVE_STORAGE: "r2" }, new URL(req.url))
+      ).rejects.toThrow("simulated D1 batch failure");
+      const external = await env.SAVES_BUCKET!.list({ prefix: `replays/${alice.user.id}/` });
+      expect(external.objects).toHaveLength(0);
     });
   });
 
@@ -499,7 +559,7 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
       expect(anonRes.headers.get("Cache-Control")).toBe("public, max-age=15");
       const anonJson = (await anonRes.json()) as {
         total_count: number;
-        entries: Array<{ rank: number; user_id: string; score: number }>;
+        entries: Array<{ rank: number; user_id: string; player_name: string; score: number }>;
         my_best: { score: number } | null;
         my_rank: number | null;
       };
@@ -585,14 +645,14 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
       );
       expect(replay304.status).toBe(304);
 
-      // Account deletion invalidates cache & deletes replays/entries/R2
+      // Explicit deletion removes scores before the guest archive trigger runs.
       const delRes = await SELF.fetch("https://example.com/auth/account", {
         method: "DELETE",
         headers: { Authorization: `Bearer ${alice.access_token}` },
       });
       expect(delRes.status).toBe(200);
 
-      // Old anon/Bob ETag is invalidated after DELETE /auth/account (returns 200 with updated count=1)
+      // Old anon/Bob ETag is invalidated after DELETE /auth/account
       const afterDel = await SELF.fetch(
         "https://example.com/leaderboards?scope=global&mode=0&period=all_time&limit=1&offset=0",
         {
@@ -606,6 +666,18 @@ describe("Phase 3 Backend Leaderboards, Daily Challenges & Replays", () => {
       const afterDelJson = (await afterDel.json()) as typeof anonJson;
       expect(afterDelJson.total_count).toBe(1);
       expect(afterDelJson.my_rank).toBe(1);
+      expect(afterDelJson.entries[0]!.user_id).toBe(bob.user.id);
+      expect(await env.DB.prepare("SELECT count(*) FROM retired_scores").first("count(*)")).toBe(0);
+
+      // Inactivity archives only the remaining guest's verified ranking.
+      await maintainAccounts({ DB: env.DB, ENVIRONMENT: "test", SAVE_STORAGE: "d1" }, Date.now() + GUEST_LIFETIME + 1000);
+      const expired = await SELF.fetch("https://example.com/leaderboards?scope=global&mode=0&period=all_time&limit=1&offset=0");
+      const archived = await expired.json<typeof anonJson>();
+      expect(archived.total_count).toBe(1);
+      expect(archived.entries[0]).toMatchObject({
+        user_id: "", handle: "", replay_id: "", replay_sha256: "",
+        player_name: afterDelJson.entries[0]!.player_name,
+      });
 
       const deletedReplay = await SELF.fetch(
         `https://example.com/replays/${sprintJson.replay_id}`

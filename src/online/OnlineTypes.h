@@ -88,6 +88,7 @@ namespace Online {
     std::string handle;
     std::string displayName;
     bool isGuest = true;
+    std::vector<OAuthProvider> linkedProviders;
   };
 
   struct DeviceInfo {
@@ -331,6 +332,9 @@ namespace Online {
     std::optional<int> rankDaily;
   };
 
+  inline constexpr char kGuestServer[] =
+      "https://tetris-online-backend-staging.redshiftedlabs.workers.dev";
+
   struct OnlineConfig {
     std::string baseUrl;
     bool allowInsecureLoopbackHttp = false;
@@ -382,6 +386,8 @@ namespace Online {
     cfg.platformName = DefaultPlatformName();
     cfg.deviceName = DefaultDeviceName();
 
+    // An explicit empty override still allows fully offline launches.
+    cfg.baseUrl = kGuestServer;
     if (const char *envUrl = std::getenv("TETRIS_ONLINE_URL")) {
       cfg.baseUrl = envUrl;
       while (!cfg.baseUrl.empty() && cfg.baseUrl.back() == '/') {

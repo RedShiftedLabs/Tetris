@@ -896,6 +896,8 @@ namespace {
     Profile prof;
     prof.Load(dirA.path);
     prof.settings.playerName = "ACE";
+    prof.settings.avatar = 6;
+    prof.settings.avatarFrame = 4;
     prof.settings.master = 7;
     prof.stats.runs = 3;
     prof.stats.combo = 5;
@@ -970,6 +972,7 @@ namespace {
     Profile profB;
     profB.Load(dirB.path);
     Check(profB.settings.playerName == "ACE" && profB.settings.master == 7 &&
+          profB.settings.avatar == 6 && profB.settings.avatarFrame == 4 &&
           profB.stats.HasAchievement(12),
           "Client B received profile.tsav");
 
@@ -1825,18 +1828,36 @@ void OptionalLiveBackendSmokeTest() {
     p.Save();
 
     Online::OnlineConfig cfg = MakeConfig(envUrl, dir.path);
-    cfg.allowInsecureLoopbackHttp = true;
+    cfg.allowInsecureLoopbackHttp = cfg.baseUrl.starts_with("http://127.0.0.1:") ||
+                                    cfg.baseUrl.starts_with("http://[::1]:");
     Online::OnlineClient client(
       cfg, std::make_unique<Platform::MemoryCredentialStore>());
     SignInGuestBlocking(client);
-    Statistics delta{};
-    delta.runs = 1;
-    delta.lines = 10;
-    delta.combo = 2;
-    client.QueueStatsEvent(delta, false);
-    SyncNowBlocking(client);
-    Check(client.Sync().State().outboxEvents.empty(),
-          "Live wrangler dev backend accepted sync_events and profile.tsav");
+    auto deleteTestGuest = [&] {
+      bool done = false;
+      bool deleted = false;
+      client.Auth().DeleteAccount([&](bool ok, Online::OnlineNotice) {
+        deleted = ok;
+        done = true;
+      });
+      WaitUntil(client, [&] { return done; });
+      Check(deleted, "Deleted temporary sync guest");
+    };
+    try {
+      Statistics delta{};
+      delta.runs = 1;
+      delta.lines = 10;
+      delta.combo = 2;
+      client.QueueStatsEvent(delta, false);
+      SyncNowBlocking(client);
+      Check(client.Sync().State().outboxEvents.empty() &&
+                client.Sync().State().slots.contains("profile"),
+            "Live Worker accepted sync_events and profile.tsav");
+    } catch (...) {
+      deleteTestGuest();
+      throw;
+    }
+    deleteTestGuest();
   }
 
 } // namespace

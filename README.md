@@ -7,6 +7,8 @@ A cross-platform falling-block game written in C++20 and powered natively by **S
   <img src="docs/screenshots/game.png" alt="Marathon board with the score, hold slot, five upcoming pieces and current controls" width="48%">
 </p>
 
+[Download Tetris for Windows, macOS or Linux](https://github.com/RedShiftedLabs/Tetris/releases/latest)
+
 ## Game Modes
 
 | Mode | Description |
@@ -76,7 +78,7 @@ Press **F11** to toggle fullscreen anytime, and **Esc** to navigate back or paus
 
 ## Settings & Architecture Highlights
 
-- **7 Categorized Settings Tabs:** `Gameplay`, `Appearance` (`Dark Cosmic` / `Frost Light` / `System`, `Dark Obsidian` / `Frost Slate` well, dual-stage HDR `Bloom`, `85%–125%` UI scale), `Winter` (season override, intensity, physics, drifts, snowplow, decor, crystal Tetrominoes), `Audio` (Master / Music / Gameplay SFX / Winter Ambience / Environmental SFX / Spatial Audio / Music Mode), `Controls`, `Performance` (live refresh/frame-time telemetry, VSync, `Auto` / `30–240` / `Unlimited` FPS cap, Adaptive Quality, Reduce Motion), and `Saves & Reset`.
+- **8 Categorized Settings Tabs:** `Gameplay`, `Appearance` (`Dark Cosmic` / `Frost Light` / `System`, `Dark Obsidian` / `Frost Slate` well, dual-stage HDR `Bloom`, `85%–125%` UI scale), `Winter` (season override, intensity, physics, drifts, snowplow, decor, crystal Tetrominoes), `Audio` (Master / Music / Gameplay SFX / Winter Ambience / Environmental SFX / Spatial Audio / Music Mode), `Controls`, `Performance` (measured FPS and frame time, display refresh, VSync, `Auto` / `30–240` / `Unlimited` FPS cap, Adaptive Quality, Reduce Motion), `Account`, and `Saves & Reset`.
 - **Native SDL_GPU Shaders (`shaders/`):** Portable GLSL 450 vertex/fragment sources in [shaders/](shaders/) (sprite, solid, text, textured, UI shape, star-table backdrop, bloom extract/blur/combine, crystal snowflakes, corner frost, pixel-art atlas, and save icon artwork) are compiled by [scripts/CompileShaders.py](scripts/CompileShaders.py) (`glslangValidator` + `spirv-cross` / `dxc`) into SPIR-V, MSL, and HLSL/DXIL targets under `data/shaders/`.
 - **Offline Audio Asset Generator:** Sound effects and BGM cues can be regenerated deterministically with Python stdlib via `python3 tools/RenderSounds.py`.
 
@@ -98,24 +100,89 @@ All persistence uses a compact binary container format (`TSAV` magic, `uint16` k
 | **Windows** | `%APPDATA%\RedShiftedLabs\Tetris\` |
 | **Linux** | `$XDG_DATA_HOME/RedShiftedLabs/Tetris/` (usually `~/.local/share/RedShiftedLabs/Tetris/`) |
 
+## Frame rate and snow
+
+**Settings → Performance** shows the measured frame rate separately from screen refresh. The FPS limit is a ceiling. With VSync on, a lower limit still applies. With VSync off, a high limit allows faster rendering when the hardware supports it. Adaptive quality budgets winter effects for the display refresh or a lower selected limit.
+
+Snowfall starts gently and scales with window size and quality. At 960 × 800 and Ultra quality, Low targets 206 flakes, Medium 526, High 1,097 and Blizzard 1,920. The maximum across all resolutions is 4,114. Each landing deposits extra snow so ground and panel drifts build up at about 2.5 times the original rate despite the lower flake count.
+
+## Your first game
+
+Pick a nickname once on this device. Use the shuffle button for a suggestion. Your current nickname carries over if you already have one.
+
+- **Play as guest** keeps progress on this device. You can go online later from **Account**.
+- **Sign in or create** opens the sign-in chooser. Choose Google or GitHub to open your browser. Return to the game after approval.
+- **Create guest profile** and **Create & sync** give you cloud saves, friends and online scores without a provider. Link your guest before signing out or changing devices to keep access.
+- **Save & continue** keeps an existing online account and its friend ID.
+
+Online players can copy their own ID or add a friend before entering Home. This step is optional. Choose **Friends** on Home to return to those controls. Click your player card to open **Profile**. The local completion marker stays in the save directory across app updates.
+
+## Profile and friend ID
+
+Open **Settings → Profile** to choose a pixel portrait and frame color. Click a tile or use the arrow keys or D-pad. Your choices save automatically and appear on Home and Account. Online players can sync these choices across devices.
+
+Change your nickname in **Settings → Profile → Nickname**. Press Enter to save or Esc to cancel. Include at least one letter or digit. The placeholder `YOU` is reserved. Nicknames use up to 20 uppercase letters, digits, spaces, periods, hyphens and underscores.
+
+New scores and replays use your nickname. Previously submitted runs keep their recorded names. For friend requests, use **Account → Friends → Copy friend ID**. This unique ID stays the same when your nickname changes.
+
+## Online saves and replays
+
+| Guest action | Cloud saves | Leaderboard |
+| --- | --- | --- |
+| Uninstall the game | Kept until inactivity expiry | Kept |
+| Stay inactive for 90 days | Deleted | Verified scores kept under the submitted nickname |
+| Delete guest account in Settings | Deleted immediately | Deleted immediately |
+| Link Google | Moved to Drive after verification | Kept |
+
+Uninstalling does not notify the server. Local saves can remain on the device.
+
+Google users can grant access to the game's hidden Drive folder. Private save files move from D1 only after the server verifies the copy in Drive. Existing Google users can choose **Reconnect Google Drive** under sign-in options. Ranked replays stay on the server while the account is active.
+
+If you already have a cloud guest, open **Settings → Account → Link account**. Choose **Link Google** or **Link GitHub** to keep the same player ID and saves. Choose **Another device** under **Sign-in method** to use a device code. Friends, devices and account management each have their own page.
+
+The default desktop [Worker](https://tetris-online-backend-staging.redshiftedlabs.workers.dev/health) runs in staging. Its [provider list](https://tetris-online-backend-staging.redshiftedlabs.workers.dev/auth/providers) controls which options are available. Google is configured for testing. Discord still needs a registration. The old test profile remains separate and accessible through [PlayStaging.command](scripts/PlayStaging.command).
+
+The desktop client uses the same `.tsav` format locally and over the network. Set `TETRIS_ONLINE_URL` to override the server on any desktop platform. To launch offline on macOS, run `TETRIS_ONLINE_URL= /Applications/Tetris.app/Contents/MacOS/Tetris`.
+
+The [Worker](backend/src/storage.ts) stores saves and replays in D1 by default. It compares the original bytes, DEFLATE and compact encodings for supported saves and [replay inputs](backend/src/replayPacking.ts). It keeps the smallest result and verifies each download against the original file's length and SHA-256. Matching sync and leaderboard replays can share a body within one account and retain separate timestamps. No R2 subscription is needed. See the [deployment runbook](docs/DEPLOYMENT_RUNBOOK.md) for migrations through 0010 and the optional R2 adapter.
+
 ## Build & Run
 
 Requires **CMake 3.26+** and a **C++20 compiler**. CMake looks for system **SDL3 (3.2+)** and **FreeType** on macOS/Linux (falling back cleanly to pinned `FetchContent` sources with `-DTETRIS_USE_SYSTEM_LIBS=OFF`); Windows defaults to fetching & linking both statically (`deps/` bundles `glm` and `miniaudio`).
 
+### Smaller builds and offline audio
+
+All music and effects ship with the game. With FFmpeg (libmp3lame and FLAC encoders) installed at configure time, CMake defaults to `TETRIS_COMPACT_AUDIO=ON`. The build converts WAV music to variable-bitrate MP3, keeps existing MP3s and encodes effects as lossless FLAC. The source WAVs stay unchanged. miniaudio decodes the assets locally without a network connection, temporary files or a runtime FFmpeg dependency.
+
+Use `-DTETRIS_COMPACT_AUDIO=ON` to require the compact package, or `OFF` to use the original files. Without the encoders a fresh configuration defaults to the original files. `TETRIS_OPTIMIZE_SIZE=ON` enables size optimization and dead code removal in Release and MinSizeRel. Use a fresh install directory when comparing packages.
+
 ### macOS
 
 ```sh
-brew install cmake ninja sdl3 freetype
+brew install cmake ninja sdl3 freetype ffmpeg
 CC=/usr/bin/clang CXX=/usr/bin/clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 open /Applications/Tetris.app
 ```
 
-macOS builds bundle assets inside `Tetris.app` and automatically remove older copies in `/Applications` / `~/Applications` before installing `/Applications/Tetris.app` (pass `-DTETRIS_INSTALL_MACOS_APP=OFF` to disable auto-install). Preview winter mode anytime with:
+macOS builds bundle assets inside `Tetris.app` and verify the replacement before updating `/Applications/Tetris.app` and removing older copies in `/Applications`, `~/Applications` and the project’s `dist` directory (pass `-DTETRIS_INSTALL_MACOS_APP=OFF` to disable auto-install). The installer removes the obsolete staging app and preserves both save directories. Run this command to preview winter mode.
 
 ```sh
 TETRIS_SEASONAL_DATE=2025-12-25 /Applications/Tetris.app/Contents/MacOS/Tetris
 ```
+
+To build a self-contained app for the local Mac architecture, use Apple Clang, the system libcurl and the pinned static SDL3 and FreeType builds. A successful rebuild replaces the installed app.
+
+```sh
+env -u CFLAGS -u CPPFLAGS -u CXXFLAGS -u LDFLAGS CC=/usr/bin/clang CXX=/usr/bin/clang++ \
+  cmake -S . -B build-ship -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+  -DTETRIS_INSTALL_MACOS_APP=ON -DTETRIS_COMPACT_AUDIO=ON -DBUILD_TESTING=OFF \
+  -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON -DCMAKE_DISABLE_FIND_PACKAGE_Freetype=ON
+cmake --build build-ship --target TetrisApp --parallel
+open /Applications/Tetris.app
+```
+
+For stable Keychain access, configure [desktop signing](#desktop-signing) before building. Check linked libraries with `otool -L` and include relevant third-party notices before distributing a build.
 
 ### Linux (Ubuntu / Debian)
 
@@ -124,7 +191,7 @@ sudo apt update
 sudo apt install build-essential cmake ninja-build pkg-config libfreetype-dev \
   libvulkan-dev mesa-vulkan-drivers libwayland-dev libxkbcommon-dev libx11-dev \
   libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
-  libxtst-dev libasound2-dev libudev-dev
+  libxtst-dev libasound2-dev libudev-dev libssl-dev libsecret-1-dev ffmpeg
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ./build/bin/Tetris
@@ -138,6 +205,27 @@ cmake --build build --config Release --parallel
 .\build\bin\Release\Tetris.exe
 ```
 
+## Desktop signing
+
+Set `TETRIS_SIGNING_IDENTITY` to a public fingerprint at configure time. Keep all private keys in the platform signing tool. For example, run the following with your own fingerprint.
+
+```sh
+cmake -S . -B build -DTETRIS_SIGNING_IDENTITY=YOUR_FULL_FINGERPRINT
+cmake --build build --config Release --parallel
+```
+
+CMake caches the choice per build directory. New directories take their default from the environment variable of the same name or a local file in the repository root listed below. The file contains only the fingerprint on one line and Git ignores it. To switch an existing build to the current default, configure with `-U TETRIS_SIGNING_IDENTITY`. If a configured signer fails, the build stops before installing the replacement.
+
+| Platform | Local file | Signing and verification |
+| --- | --- | --- |
+| macOS | `.tetris-Darwin-identity` | Select the 40-digit fingerprint from `security find-identity -v -p codesigning`. The CLI and Finder app share a signing identity and identifier. Both pass `codesign --verify --strict` before use. |
+| Windows | `.tetris-Windows-identity` | Select the 40-digit certificate thumbprint from the current user's personal certificate store. Put Windows SDK SignTool on PATH or set `TETRIS_SIGNTOOL`. The build signs with SHA-256 and verifies with `/pa`. Set `TETRIS_TIMESTAMP_URL` for an RFC 3161 timestamp. |
+| Linux | `.tetris-Linux-identity` | Select a full signing key fingerprint from `gpg --list-secret-keys --fingerprint`. The build verifies and installs `Tetris.sig` beside the executable. Check the installed pair with `gpg --verify bin/Tetris.sig bin/Tetris` against your trusted key. Avoid stripping the binary after signing. |
+
+Without a fingerprint, macOS uses ad hoc signing. Windows and Linux skip signing. Apple Development signatures are for local development. Public macOS distribution requires a separate release process.
+
+The three clients keep the service name `com.redshiftedlabs.Tetris.online` stable across upgrades. macOS uses Keychain, Windows uses Credential Manager and Linux uses Secret Service when available. The app indicates when it uses its local file fallback. macOS may ask once when switching from an ad hoc build. Only grant persistent access if you trust the installed build. Signing does not transfer device-bound accounts between computers.
+
 ## Tests & Tooling
 
 ```sh
@@ -145,7 +233,7 @@ ctest --test-dir build --output-on-failure
 cmake --install build --config Release --prefix out
 ```
 
-CTest runs 13 automated test suites covering scoring & records persistence (`high_scores`), core mechanics / T-Spins / 20G / achievements (`gameplay`), offline audio mixing (`audio_mix`), `.tsav` checkpoint recovery (`saved_runs`), dual gamepads (`gamepads`), loopback Versus networking (`versus_loopback`), seasonal calendar & config (`seasonal_foundation`), snowball physics / drifts / UI ledge shedding / intensity glides (`winter_world`), autonomous snowplow & pendulum ropes (`winter_plow`), calendar easter eggs (`easter_eggs`), contrast / DPI / aspect matrix (`seasonal_qa`), and live SDL_GPU Metal/Vulkan/D3D12 startup (`startup`, `bundle_startup`). Pass `-LE display` on headless environments.
+CTest includes the online client suites (crypto, credentials, authentication, sync, leaderboards, multiplayer and social features) alongside tests covering scoring & records persistence (`high_scores`), core mechanics / T-Spins / 20G / achievements (`gameplay`), offline audio mixing (`audio_mix`), `.tsav` checkpoint recovery (`saved_runs`), dual gamepads (`gamepads`), loopback Versus networking (`versus_loopback`), seasonal calendar & config (`seasonal_foundation`), snowball physics / drifts / UI ledge shedding / intensity glides (`winter_world`), autonomous snowplow & pendulum ropes (`winter_plow`), calendar easter eggs (`easter_eggs`), contrast / DPI / aspect matrix (`seasonal_qa`), and live SDL_GPU Metal/Vulkan/D3D12 startup (`startup`, `bundle_startup`). Pass `-LE display` on headless environments.
 
 Optional artwork export (`render_icon`) renders multi-resolution app (`Tetris.*`) and `.tsav` save file (`TetrisSave.*`) icons directly through the game's SDL_GPU shaders:
 

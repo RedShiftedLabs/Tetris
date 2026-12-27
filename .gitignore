@@ -17,6 +17,7 @@ compile_commands.json
 build.ninja
 rules.ninja
 /.install-macos-app
+/.tetris-*-identity
 
 # Compiled binaries, libraries, debug symbols, and bundles
 *.o

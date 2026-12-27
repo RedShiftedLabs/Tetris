@@ -98,7 +98,10 @@ OnlineClient::OnlineClient(
     }
   });
 
-  (void)m_authService->LoadSavedSession();
+  // Offline launches must not request access to the OS keychain.
+  if (IsConfigured()) {
+    (void)m_authService->LoadSavedSession();
+  }
 }
 
 OnlineClient::~OnlineClient() { Shutdown(); }

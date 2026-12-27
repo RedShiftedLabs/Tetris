@@ -1,4 +1,5 @@
 #include "SettingsState.h"
+#include "UI/Avatar.h"
 #include "Application.h"
 #include "GameStateManager.h"
 #include "HighScoreManager.h"
@@ -11,6 +12,7 @@
 #include "Seasonal/SeasonalClock.h"
 #include "Seasonal/WinterWorld.h"
 #include "TetrisCell.h"
+#include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_misc.h>
 #include <algorithm>
 #include <array>
@@ -25,10 +27,10 @@ using SettingsUI::ItemKind;
 namespace {
 constexpr std::array kCategoryNames{
     "Gameplay", "Appearance", "Winter",  "Audio",
-    "Controls", "Performance", "Account", "Saves & Reset"};
+    "Controls", "Performance", "Profile", "Account", "Saves & Reset"};
 constexpr std::array kCategoryIcons{
     ICON_FA_GAMEPAD, ICON_FA_EYE,   ICON_FA_STAR, ICON_FA_VOLUME_UP,
-    ICON_FA_COG,     ICON_FA_CLOCK, ICON_FA_USER, ICON_FA_SAVE};
+    ICON_FA_COG,     ICON_FA_CLOCK, ICON_FA_USER, ICON_FA_LOCK, ICON_FA_SAVE};
 
 constexpr std::array kBloomModes{"Full", "Subtle", "Off"};
 constexpr std::array kPalettes{"Classic", "Ice", "Colorblind"};
@@ -58,32 +60,44 @@ std::string FormatSyncTimestamp(int64_t unixMs) {
   if (unixMs <= 0) {
     return "Never";
   }
+  const int64_t ageSec =
+      std::max<int64_t>(0, (Online::CurrentUnixMs() - unixMs) / 1000);
+  if (ageSec < 15) {
+    return "just now";
+  }
+  if (ageSec < 60) {
+    return std::to_string(ageSec) + "s ago";
+  }
+  if (ageSec < 3600) {
+    return std::to_string(ageSec / 60) + "m ago";
+  }
+  if (ageSec < 86400) {
+    return std::to_string(ageSec / 3600) + "h ago";
+  }
   const std::time_t secs = static_cast<std::time_t>(unixMs / 1000);
   std::tm tm{};
 #ifdef _WIN32
-  localtime_s(&tm, &secs);
+  const bool valid = localtime_s(&tm, &secs) == 0;
 #else
-  localtime_r(&secs, &tm);
+  const bool valid = localtime_r(&secs, &tm) != nullptr;
 #endif
   char buf[32]{};
-  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
-                tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
-                tm.tm_min);
-  const int64_t ageSec =
-      std::max<int64_t>(0, (Online::CurrentUnixMs() - unixMs) / 1000);
-  std::string rel;
-  if (ageSec < 15) {
-    rel = "just now";
-  } else if (ageSec < 60) {
-    rel = std::to_string(ageSec) + "s ago";
-  } else if (ageSec < 3600) {
-    rel = std::to_string(ageSec / 60) + "m ago";
-  } else if (ageSec < 86400) {
-    rel = std::to_string(ageSec / 3600) + "h ago";
-  } else {
-    rel = std::to_string(ageSec / 86400) + "d ago";
+  if (valid && std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm)) {
+    return buf;
   }
-  return std::string(buf) + " (" + rel + ")";
+  return std::to_string(ageSec / 86400) + "d ago";
+}
+
+std::string
+FormatLinkedProviders(const std::vector<Online::OAuthProvider> &providers) {
+  std::string out;
+  for (const auto p : providers) {
+    if (!out.empty()) {
+      out += ", ";
+    }
+    out += Online::ProviderDisplayName(p);
+  }
+  return out;
 }
 
 std::string FriendlyCheckpointSlotName(std::string_view slotKey) {
@@ -137,12 +151,27 @@ void SettingsState::OnEnter(Application *app) {
     *m_alive = true;
   }
   SyncObservedOnlineState();
+  if (m_category == Category::Account && m_app->Online()) {
+    m_app->Online()->Auth().RefreshProviders();
+    if (m_app->Online()->IsAuthenticated()) {
+      m_app->Online()->Auth().RefreshCurrentUser();
+    }
+  }
+  m_openFriends = m_openFriends && m_observedAuth;
+  if (m_openFriends) {
+    m_accountGroup = AccountGroup::Friends;
+    RefreshFriends();
+  }
   RebuildChrome();
   RebuildItems();
-  if (m_category == Category::Account && m_app && m_app->Online() &&
-      m_app->Online()->IsConfigured() && m_app->Online()->IsAuthenticated()) {
-    RefreshAccountDevices();
-    RefreshFriends();
+  if (m_accountGroup == AccountGroup::Friends) {
+    for (int i = 0; i < static_cast<int>(m_items.size()); ++i) {
+      if (m_items[i].label == "Add friend") {
+        m_rowIndex[static_cast<int>(m_category)] = i;
+        EnsureRowVisible(i);
+        break;
+      }
+    }
   }
 }
 
@@ -155,10 +184,11 @@ void SettingsState::OnExit() {
     SDL_StopTextInput(m_app->GetWindow());
   }
   if (m_editingTag) {
-    m_app->profile.settings.playerName =
-        HighScoreManager::SanitizeTag(m_tagDraft);
+    if (Profile::ValidNickname(m_tagDraft)) {
+      m_app->profile.settings.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
+      m_settingsDirty = true;
+    }
     m_editingTag = false;
-    m_settingsDirty = true;
     SDL_StopTextInput(m_app->GetWindow());
   }
   m_app->profile.Save();
@@ -196,7 +226,34 @@ bool SettingsState::Back() {
     m_armedConfirmKey.clear();
     return true;
   }
+  if (m_category == Category::Account && m_observedPendingOAuth && m_app->Online()) {
+    m_app->Online()->Auth().CancelPendingAuth();
+    m_accountNeedsRebuild = true;
+    return true;
+  }
+  if (m_category == Category::Account && m_accountGroup != AccountGroup::None && !m_openFriends) {
+    OpenGroup(AccountGroup::None);
+    return true;
+  }
   return false;
+}
+
+void SettingsState::OpenGroup(AccountGroup group) {
+  m_armedConfirmKey.clear();
+  m_accountGroup = group;
+  m_zone = FocusZone::Content;
+  const int cat = static_cast<int>(Category::Account);
+  m_rowIndex[cat] = 0;
+  m_scrollY[cat] = m_targetScrollY[cat] = 0;
+  m_accountNeedsRebuild = true;
+  if (group == AccountGroup::Friends) RefreshFriends();
+  if (group == AccountGroup::Devices) RefreshAccountDevices();
+  if (group == AccountGroup::SignIn) {
+    m_app->Online()->Auth().RefreshProviders();
+    if (m_app->Online()->IsAuthenticated()) {
+      m_app->Online()->Auth().RefreshCurrentUser();
+    }
+  }
 }
 
 void SettingsState::SwitchCategory(SettingsUI::Category next) {
@@ -208,24 +265,30 @@ void SettingsState::SwitchCategory(SettingsUI::Category next) {
     SDL_StopTextInput(m_app->GetWindow());
   }
   if (m_editingTag) {
-    m_app->profile.settings.playerName =
-        HighScoreManager::SanitizeTag(m_tagDraft);
+    if (Profile::ValidNickname(m_tagDraft)) {
+      m_app->profile.settings.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
+      m_settingsDirty = true;
+    }
     m_editingTag = false;
     SDL_StopTextInput(m_app->GetWindow());
   }
   m_capture = false;
   m_armedConfirmKey.clear();
+  m_openFriends = false;
+  m_accountGroup = AccountGroup::None;
   m_category = next;
+  if (next == Category::Account && m_app->Online()) {
+    m_app->Online()->Auth().RefreshProviders();
+    if (m_app->Online()->IsAuthenticated()) {
+      m_app->Online()->Auth().RefreshCurrentUser();
+    }
+  }
+  RebuildChrome();
   m_app->GetAudioManager()->Play(SFX_ID::MenuTab);
   SyncObservedOnlineState();
   RebuildItems();
-  if (m_category == Category::Account && m_app && m_app->Online() &&
-      m_app->Online()->IsConfigured() && m_app->Online()->IsAuthenticated() &&
-      m_devices.empty() && !m_devicesLoading) {
-    RefreshAccountDevices();
-    if (!m_friendsLoading) {
-      RefreshFriends();
-    }
+  if (m_category == Category::Account && m_observedAuth) {
+    RefreshFriends();
   }
   const int cat = static_cast<int>(m_category);
   if (!m_items.empty()) {
@@ -264,9 +327,9 @@ void SettingsState::RebuildChrome() {
   if (m_wide) {
     m_tabPanelCenter = at(-372.f, 6.f);
     m_tabPanelSize = glm::vec2(236.f, 504.f) * s;
-    const glm::vec2 tabSize = glm::vec2(212.f, 46.f) * s;
+    const glm::vec2 tabSize = glm::vec2(212.f, 43.f) * s;
     for (int i = 0; i < kCatCount; ++i) {
-      const float y = 202.f - static_cast<float>(i) * 56.f;
+      const float y = 210.f - static_cast<float>(i) * 51.f;
       m_tabButtons.emplace_back(
           kCategoryNames[static_cast<size_t>(i)], at(-372.f, y), tabSize,
           [this, i] {
@@ -281,17 +344,17 @@ void SettingsState::RebuildChrome() {
     m_viewOrigin = panelCenter - m_viewSize * 0.5f;
   } else {
     for (int i = 0; i < kCatCount; ++i) {
-      const int row = i / 4;
-      const int col = i % 4;
-      constexpr int countInRow = 4;
-      constexpr float bw = 132.f;
+      const int row = i / 3;
+      const int col = i % 3;
+      constexpr int countInRow = 3;
+      constexpr float bw = 180.f;
       constexpr float gap = 10.f;
       const float totalW =
           static_cast<float>(countInRow) * bw +
           static_cast<float>(countInRow - 1) * gap;
       const float x =
           -totalW * 0.5f + bw * 0.5f + static_cast<float>(col) * (bw + gap);
-      const float y = 266.f - static_cast<float>(row) * 44.f;
+      const float y = 313.f - static_cast<float>(row) * 43.f;
       m_tabButtons.emplace_back(
           kCategoryNames[static_cast<size_t>(i)], at(x, y),
           glm::vec2(bw, 36.f) * s,
@@ -306,29 +369,33 @@ void SettingsState::RebuildChrome() {
     m_viewOrigin = panelCenter - m_viewSize * 0.5f;
   }
 
-  m_rowHeight = 47.f * s;
+  m_rowHeight = (m_category == Category::Profile ? 80.f : 47.f) * s;
   m_rowGap = 9.f * s;
 
   m_footerButtons.clear();
   const float footY = m_wide ? -316.f : -336.f;
-  const bool resetArmed = (m_armedConfirmKey == "footer_reset");
-  m_footerButtons.emplace_back(
-      resetArmed ? "Confirm reset tab?" : "Reset category",
-      at(m_wide ? -136.f : -124.f, footY), glm::vec2(244.f, 48.f) * s,
-      [this] {
-        if (m_armedConfirmKey != "footer_reset") {
-          m_armedConfirmKey = "footer_reset";
-          m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+  const bool account = m_category == Category::Account || m_category == Category::Profile;
+  if (!account) {
+    const bool resetArmed = (m_armedConfirmKey == "footer_reset");
+    m_footerButtons.emplace_back(
+        resetArmed ? "Confirm reset tab?" : "Reset category",
+        at(m_wide ? -136.f : -124.f, footY), glm::vec2(244.f, 48.f) * s,
+        [this] {
+          if (m_armedConfirmKey != "footer_reset") {
+            m_armedConfirmKey = "footer_reset";
+            m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+            RebuildChrome();
+            return;
+          }
+          m_armedConfirmKey.clear();
+          ResetCurrentCategory();
           RebuildChrome();
-          return;
-        }
-        m_armedConfirmKey.clear();
-        ResetCurrentCategory();
-        RebuildChrome();
-      },
-      Cherry, ICON_FA_REDO);
+        },
+        Cherry, ICON_FA_REDO);
+  }
+  m_footerIndex = static_cast<int>(m_footerButtons.size());
   m_footerButtons.emplace_back(
-      "Back", at(m_wide ? 136.f : 124.f, footY), glm::vec2(244.f, 48.f) * s,
+      "Back", at(account ? 0.f : (m_wide ? 136.f : 124.f), footY), glm::vec2(244.f, 48.f) * s,
       [this] {
         if (!Back()) {
           m_app->GetStateManager()->PopState();
@@ -352,31 +419,38 @@ void SettingsState::RebuildItems() {
     return cfg.seasonalMode != SeasonalMode::Off;
   };
 
-  switch (m_category) {
-  case Category::Gameplay: {
+  auto addNickname = [this] {
     m_items.push_back(
-        {"Player name",
-         "Displayed on high score boards and saved replays (Enter to edit).",
-         ItemKind::TagEdit, -1, false, [] { return true; }, nullptr, nullptr,
-         nullptr,
-         [this, &cfg] {
-           if (m_editingTag) {
-             cfg.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
-             m_editingTag = false;
-             m_settingsDirty = true;
-             SDL_StopTextInput(m_app->GetWindow());
-             m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-             m_app->profile.Save();
-             if (auto *online = m_app->Online()) {
-               online->Sync().NotifySettingsSaved(cfg, false);
-             }
-           } else {
-             m_editingTag = true;
-             m_tagDraft = cfg.playerName;
-             SDL_StartTextInput(m_app->GetWindow());
-             m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
-           }
-         }});
+        {"Nickname",
+         "Used on new scores and replays. Your friend ID stays the same.",
+         ItemKind::TagEdit, -1, false, nullptr, nullptr, nullptr, nullptr,
+         [this] {
+           m_editingTag = true;
+           const auto &name = m_app->profile.settings.playerName;
+           m_tagDraft = name == "YOU" ? "" : name;
+           SDL_StartTextInput(m_app->GetWindow());
+           m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+         },
+         nullptr, ""});
+  };
+
+  switch (m_category) {
+  case Category::Profile: {
+    addNickname();
+    auto choose = [this](uint8_t &value, int count, int delta) {
+      value = static_cast<uint8_t>((value + count + delta) % count);
+      m_settingsDirty = true;
+      m_app->profile.Save();
+    };
+    m_items.push_back({"Portrait", "Choose a portrait with the arrows or click a character.",
+        ItemKind::Portrait, -1, false, nullptr, nullptr, nullptr,
+        [choose, &cfg](int d) { choose(cfg.avatar, Settings::kAvatarCount, d); }, nullptr});
+    m_items.push_back({"Frame color", "Choose a frame color. Your profile saves automatically.",
+        ItemKind::FrameColor, -1, false, nullptr, nullptr, nullptr,
+        [choose, &cfg](int d) { choose(cfg.avatarFrame, Settings::kFrameCount, d); }, nullptr});
+    break;
+  }
+  case Category::Gameplay: {
     m_items.push_back(
         {"Ghost piece", "Show landing silhouette under the active piece.",
          ItemKind::Toggle, -1, false, [] { return true; }, nullptr,
@@ -799,22 +873,29 @@ void SettingsState::RebuildItems() {
 
   case Category::Performance: {
     m_items.push_back(
-        {"Display telemetry",
-         "Detected active display refresh rate and smoothed GPU frame time.",
-         ItemKind::InfoReadout, -1, false, [] { return true; },
+        {"Game frame rate",
+         "Measured frames per second and average time per frame, including waits.",
+         ItemKind::InfoReadout, -1, false, nullptr,
          [this] {
-           const auto &snap = m_app->SeasonalPerf();
-           constexpr std::array tierNames{"Ultra", "High", "Medium", "Low"};
-           char buf[64]{};
-           std::snprintf(buf, sizeof(buf), "%.0f Hz  |  %.2f ms EMA  |  %s",
-                         m_app->DetectedDisplayHz(), snap.emaFrameMs,
-                         tierNames[std::clamp(int(snap.tier), 0, 3)]);
+           if (m_measuredFrameMs <= 0.f)
+             return std::string("Measuring...");
+           const float ms = m_measuredFrameMs;
+           char buf[48]{};
+           std::snprintf(buf, sizeof(buf), "%.0f FPS  |  %.2f ms", 1000.f / ms, ms);
            return std::string(buf);
          },
          nullptr, nullptr, nullptr});
     m_items.push_back(
+        {"Display refresh",
+         "How often this screen refreshes. Changing the FPS limit leaves it unchanged.",
+         ItemKind::InfoReadout, -1, false, nullptr,
+         [this] {
+           return std::to_string(std::lround(m_app->DetectedDisplayHz())) + " Hz";
+         },
+         nullptr, nullptr, nullptr});
+    m_items.push_back(
         {"VSync",
-         "Synchronize swaps with display refresh to eliminate screen tearing (Recommended On).",
+         "Match the display to reduce tearing. Lower FPS limits still apply.",
          ItemKind::Toggle, -1, false, [] { return true; }, nullptr,
          [&cfg] { return cfg.vsync ? 1.f : 0.f; },
          [&cfg, applyAndSave](int) {
@@ -827,10 +908,17 @@ void SettingsState::RebuildItems() {
          }});
     m_items.push_back(
         {"Frame rate limit",
-         "Target display refresh automatically, choose a manual cap, or Unlimited (VSync Off).",
+         "Sets a maximum. Your display and hardware can keep the actual FPS lower.",
          ItemKind::Stepper, -1, false, [] { return true; },
-         [&cfg] {
-           return std::string(kFpsCaps[std::clamp(int(cfg.fpsCap), 0, 8)]);
+         [this, &cfg] {
+           const auto hz = std::to_string(std::lround(m_app->DetectedDisplayHz()));
+           if (cfg.fpsCap == FpsCapMode::Auto)
+             return "Auto (" + hz + " FPS)";
+           std::string choice = kFpsCaps[std::clamp(int(cfg.fpsCap), 0, 8)];
+           if (m_app->IsVSyncEnabled() &&
+               m_app->TargetFrameHz() == m_app->DetectedDisplayHz())
+             return choice + "  |  Sync " + hz + " FPS";
+           return choice;
          },
          nullptr,
          [&cfg, applyAndSave](int d) {
@@ -845,8 +933,14 @@ void SettingsState::RebuildItems() {
          }});
     m_items.push_back(
         {"Adaptive quality",
-         "Automatically scale decorative snow/shadows smoothly before dropping target FPS.",
-         ItemKind::Toggle, -1, false, [] { return true; }, nullptr,
+         "Adjust snow and shadows to keep frames smooth at the display rate or a lower cap.",
+         ItemKind::Toggle, -1, false, [] { return true; },
+         [this, &cfg] {
+           constexpr std::array tiers{"Ultra", "High", "Medium", "Low"};
+           return cfg.adaptiveQuality && m_app->IsWinterActive()
+                      ? std::string(tiers[static_cast<size_t>(m_app->SeasonalPerf().tier)])
+                      : std::string{};
+         },
          [&cfg] { return cfg.adaptiveQuality ? 1.f : 0.f; },
          [&cfg, applyAndSave](int) {
            cfg.adaptiveQuality = !cfg.adaptiveQuality;
@@ -890,287 +984,72 @@ void SettingsState::RebuildItems() {
     const bool authed = online && online->IsAuthenticated();
     const auto user = online ? online->CurrentUser() : std::nullopt;
     const auto pending = online ? online->PendingOAuth() : std::nullopt;
-    const auto lastErr = online ? online->LastError() : std::nullopt;
-    const auto status =
-        online ? online->Status() : Online::OnlineStatus::Offline;
+    const bool hub = m_accountGroup == AccountGroup::None && !pending;
+    auto group = [this, hub, &pending](AccountGroup id, const char *label, const char *hint,
+                             const char *icon, std::string summary) {
+      if (hub) {
+        m_items.push_back({label, hint, ItemKind::Disclosure, -1, false, nullptr,
+            [summary] { return summary; }, nullptr, nullptr,
+            [this, id] { OpenGroup(id); }, nullptr, icon});
+      }
+      return !pending && m_accountGroup == id;
+    };
 
-    m_items.push_back(
-        {"Status",
-         !configured
-             ? "TETRIS_ONLINE_URL is not configured; local gameplay and saves stay fully offline."
-             : (authed && user
-                    ? ("Signed in as " + user->displayName + " (@" +
-                       user->handle + ").")
-                    : "Sign in as Guest or link Google, GitHub, or Discord."),
-         ItemKind::InfoReadout,
-         -1,
-         false,
-         [] { return true; },
-         [configured, status, authed, user, lastErr, online] {
-           if (!configured) {
-             return std::string("Offline (Not configured)");
-           }
-           if (status == Online::OnlineStatus::QuotaShed) {
-             const int retry =
-                 online ? std::max(1, online->QuotaRetryAfterSec()) : 60;
-             return "Quota limit reached (retry in " + std::to_string(retry) +
-                    "s)";
-           }
-           if (status == Online::OnlineStatus::Error) {
-             if (lastErr && !lastErr->message.empty()) {
-               return "Error: " + lastErr->message;
-             }
-             return std::string("Error");
-           }
-           if (status == Online::OnlineStatus::Connecting) {
-             return std::string("Connecting...");
-           }
-           if (status == Online::OnlineStatus::Syncing) {
-             return std::string("Syncing...");
-           }
-           if (authed && user) {
-             return "@" + user->handle + " (" +
-                    (user->isGuest ? "Guest" : "Linked") + ")";
-           }
-           return std::string("Offline (Signed out)");
-         },
-         nullptr,
-         nullptr,
-         nullptr,
-         [configured, status, authed] {
-           if (!configured) {
-             return Theme::Muted;
-           }
-           if (status == Online::OnlineStatus::Error) {
-             return Theme::Cherry;
-           }
-           if (status == Online::OnlineStatus::QuotaShed) {
-             return Theme::HolidayGold;
-           }
-           if (status == Online::OnlineStatus::Connecting ||
-               status == Online::OnlineStatus::Syncing) {
-             return Theme::Blue;
-           }
-           if (authed) {
-             return Theme::Lime;
-           }
-           return Theme::Muted;
-         }});
-
-    if (!configured) {
-      m_items.push_back(
-          {"Online server",
-           "Set the TETRIS_ONLINE_URL environment variable to point to your Cloudflare Worker.",
-           ItemKind::InfoReadout,
-           -1,
-           false,
-           [] { return true; },
-           [] { return std::string("TETRIS_ONLINE_URL not set"); },
-           nullptr,
-           nullptr,
-           nullptr,
-           [] { return Theme::Muted; }});
-    } else if (lastErr && !lastErr->message.empty()) {
-      m_items.push_back(
-          {"Last notice",
-           "Most recent online status notice from the server or auth client.",
-           ItemKind::InfoReadout,
-           -1,
-           false,
-           [] { return true; },
-           [lastErr] { return lastErr->message; },
-           nullptr,
-           nullptr,
-           nullptr,
-           [status] {
-             return status == Online::OnlineStatus::QuotaShed
-                        ? Theme::HolidayGold
-                        : Theme::Cherry;
-           }});
-    } else if (!m_accountFeedback.empty()) {
-      m_items.push_back(
-          {"Activity",
-           "Result of the most recent account action.",
-           ItemKind::InfoReadout,
-           -1,
-           false,
-           [] { return true; },
-           [this] { return m_accountFeedback; },
-           nullptr,
-           nullptr,
-           nullptr,
-           [] { return Theme::Blue; }});
-    }
-
-    if (online) {
-      const bool reducedSec = online->IsReducedSecurityCredentialStore();
-      m_items.push_back(
-          {"Credential store",
-           reducedSec
-               ? "OS Secret Service unavailable; tokens are stored in a user-only (0600) local file."
-               : "Refresh and access tokens are stored in your OS Keychain / Credential Store.",
-           ItemKind::InfoReadout,
-           -1,
-           false,
-           [] { return true; },
-           [reducedSec] {
-             return reducedSec ? std::string("Reduced security (0600 file)")
-                               : std::string("OS Secure Store");
-           },
-           nullptr,
-           nullptr,
-           nullptr,
-           [reducedSec] {
-             return reducedSec ? Theme::HolidayGold : Theme::Muted;
-           }});
-
+    if (configured && authed && hub) {
+      const std::string linkedSummary =
+          user ? FormatLinkedProviders(user->linkedProviders) : std::string{};
+      group(AccountGroup::SignIn, "Sign-in options",
+            user && user->isGuest
+                ? "Guest cloud saves expire after 90 days offline. Link an account to keep them."
+                : "Manage sign-in options and reconnect Google Drive.",
+            ICON_FA_LOCK, linkedSummary.empty() ? "Connect" : linkedSummary);
       const auto sync = online->SyncStatus();
       const auto conflicts = online->PendingConflicts();
-      const size_t conflictCount =
-          std::max(sync.conflictCount, conflicts.size());
-      const size_t pendingTotal =
-          sync.pendingOutboxCount + sync.pendingUploadCount;
-
       m_items.push_back(
-          {"Cloud sync",
-           "Synchronization state for profile, high scores, winter world, and solo checkpoints.",
-           ItemKind::InfoReadout,
-           -1,
-           false,
-           [] { return true; },
-           [configured, authed, sync, conflictCount, pendingTotal] {
-             if (!configured || !authed) {
-               return std::string("Offline");
-             }
-             if (sync.phase == Online::SyncPhase::QuotaShed) {
-               return std::string("Quota shed");
-             }
-             if (sync.syncing || sync.phase == Online::SyncPhase::Syncing) {
-               return std::string("Syncing...");
-             }
-             if (conflictCount > 0 ||
-                 sync.phase == Online::SyncPhase::Conflict) {
-               return "Conflict (" + std::to_string(conflictCount) + ")";
-             }
-             if (pendingTotal > 0) {
-               return "Pending changes (" + std::to_string(pendingTotal) + ")";
-             }
-             if (sync.phase == Online::SyncPhase::Error) {
-               return std::string("Sync error");
-             }
-             if (sync.phase == Online::SyncPhase::Offline) {
-               return std::string("Offline");
-             }
-             if (sync.phase == Online::SyncPhase::Synced) {
-               return std::string("Synced");
-             }
-             return std::string("Idle");
+          {"Sync Now",
+           "Update your cloud saves with the latest progress from this device.",
+           ItemKind::PrimaryAction, -1, false,
+           [this, sync, pending] {
+             return !m_accountBusy && !sync.syncing && !pending.has_value();
            },
-           nullptr,
-           nullptr,
-           nullptr,
-           [configured, authed, sync, conflictCount, pendingTotal] {
-             if (!configured || !authed ||
-                 sync.phase == Online::SyncPhase::Offline) {
-               return Theme::Muted;
-             }
-             if (sync.phase == Online::SyncPhase::QuotaShed ||
-                 conflictCount > 0 ||
-                 sync.phase == Online::SyncPhase::Conflict) {
-               return Theme::HolidayGold;
-             }
-             if (sync.syncing || sync.phase == Online::SyncPhase::Syncing) {
-               return Theme::Blue;
-             }
-             if (sync.phase == Online::SyncPhase::Error) {
-               return Theme::Cherry;
-             }
-             if (pendingTotal > 0) {
-               return Theme::Pink;
-             }
-             if (sync.phase == Online::SyncPhase::Synced) {
-               return Theme::Lime;
-             }
-             return Theme::Muted;
-           }});
-
-      m_items.push_back(
-          {"Last sync",
-           "Timestamp and pending queue summary for the most recent completed cloud sync.",
-           ItemKind::InfoReadout,
-           -1,
-           false,
-           [] { return true; },
-           [sync, pendingTotal, conflictCount] {
-             std::string text = FormatSyncTimestamp(sync.lastSyncUnixMs);
-             if (conflictCount > 0) {
-               text += " · " + std::to_string(conflictCount) + " conflict(s)";
-             } else if (pendingTotal > 0) {
-               text += " · " + std::to_string(pendingTotal) + " pending";
-             }
-             return text;
+           [sync] {
+             return sync.syncing ? std::string("Syncing...")
+                                 : std::string("Sync Now");
            },
-           nullptr,
-           nullptr,
-           nullptr,
-           [sync, conflictCount] {
-             if (conflictCount > 0) {
-               return Theme::HolidayGold;
+           nullptr, nullptr,
+           [this, online] {
+             if (!online || m_accountBusy || online->SyncStatus().syncing) {
+               return;
              }
-             return sync.lastSyncUnixMs > 0 ? Theme::Paper : Theme::Muted;
-           }});
-
-      if (configured && authed) {
-        m_items.push_back(
-            {"Sync Now",
-             "Upload local changes and merge cloud saves without interrupting gameplay.",
-             ItemKind::Action,
-             -1,
-             false,
-             [this, sync, pending] {
-               return !m_accountBusy && !sync.syncing && !pending.has_value();
-             },
-             [sync] {
-               return sync.syncing ? std::string("Syncing...")
-                                   : std::string("Sync Now");
-             },
-             nullptr,
-             nullptr,
-             [this, online] {
-               if (!online || m_accountBusy || online->SyncStatus().syncing) {
-                 return;
-               }
-               m_accountFeedback = "Syncing cloud saves...";
-               m_accountNeedsRebuild = true;
-               online->RequestSyncNow(
-                   [this, alive = m_alive](bool ok,
-                                           Online::OnlineNotice notice) {
-                     if (!*alive) {
-                       return;
-                     }
-                     if (ok) {
-                       const auto conflicts =
-                           m_app && m_app->Online()
-                               ? m_app->Online()->PendingConflicts()
-                               : std::vector<Online::SyncConflict>{};
-                       if (!conflicts.empty()) {
-                         m_accountFeedback =
-                             "Checkpoint conflict needs resolution (" +
-                             std::to_string(conflicts.size()) + ")";
-                       } else {
-                         m_accountFeedback = "Cloud saves synced";
-                       }
-                       m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+             m_accountFeedback = "Syncing cloud saves...";
+             m_accountNeedsRebuild = true;
+             online->RequestSyncNow(
+                 [this, alive = m_alive](bool ok, Online::OnlineNotice notice) {
+                   if (!*alive) {
+                     return;
+                   }
+                   if (ok) {
+                     const auto conflicts =
+                         m_app && m_app->Online()
+                             ? m_app->Online()->PendingConflicts()
+                             : std::vector<Online::SyncConflict>{};
+                     if (!conflicts.empty()) {
+                       m_accountFeedback =
+                           "Checkpoint conflict needs resolution (" +
+                           std::to_string(conflicts.size()) + ")";
                      } else {
-                       m_accountFeedback = notice.message.empty()
-                                               ? "Cloud sync failed"
-                                               : notice.message;
-                       m_app->GetAudioManager()->Play(SFX_ID::Error);
+                       m_accountFeedback = "Cloud saves synced";
                      }
-                     m_accountNeedsRebuild = true;
-                   });
-             }});
-      }
+                     m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                   } else {
+                     m_accountFeedback = notice.message.empty()
+                                             ? "Cloud sync failed"
+                                             : notice.message;
+                     m_app->GetAudioManager()->Play(SFX_ID::Error);
+                   }
+                   m_accountNeedsRebuild = true;
+                 });
+           }});
 
       for (const auto &conflict : conflicts) {
         const std::string friendly =
@@ -1315,18 +1194,33 @@ void SettingsState::RebuildItems() {
         if (pending->isDeviceFlow) {
           m_items.push_back(
               {providerName + " device code",
-               "Open the verification URI in a browser and enter this user code.",
+               "Open the link below on a trusted device and enter this code.",
                ItemKind::InfoReadout,
                -1,
                false,
                [] { return true; },
-               [pending] {
-                 return pending->userCode + "  @  " + pending->verificationUri;
-               },
+               [pending] { return pending->userCode; },
                nullptr,
                nullptr,
                nullptr,
                [] { return Theme::HolidayGold; }});
+          m_items.push_back(
+              {"Copy sign-in link",
+               "Copy the verification URL to paste into your browser.",
+               ItemKind::Action,
+               -1,
+               false,
+               [] { return true; },
+               [pending] { return pending->verificationUri; },
+               nullptr,
+               nullptr,
+               [this, pending] {
+                 m_accountFeedback =
+                     SDL_SetClipboardText(pending->verificationUri.c_str())
+                         ? "Sign-in link copied"
+                         : "Could not copy sign-in link";
+                 m_accountNeedsRebuild = true;
+               }});
         } else {
           m_items.push_back(
               {providerName + " sign-in",
@@ -1363,332 +1257,149 @@ void SettingsState::RebuildItems() {
              }});
       }
 
-      if (!authed) {
+      if ((!authed || m_accountGroup == AccountGroup::SignIn) && !pending) {
         m_items.push_back(
-            {"Continue as Guest",
-             "Create an instant guest session using your player name (" +
-                 cfg.playerName + ").",
-             ItemKind::Action,
-             -1,
-             false,
-             [this, pending] { return !m_accountBusy && !pending.has_value(); },
-             [this] {
-               return m_accountBusy ? std::string("Signing in...")
-                                    : std::string("Guest sign-in");
-             },
-             nullptr,
-             nullptr,
-             [this, online, &cfg] {
-               if (!online || m_accountBusy) {
-                 return;
-               }
-               m_accountBusy = true;
-               m_accountFeedback = "Signing in as guest...";
-               m_accountNeedsRebuild = true;
-               online->Auth().SignInGuest(
-                   cfg.playerName, {},
-                   [this, alive = m_alive](bool ok,
-                                           std::optional<Online::AuthSession> sess,
-                                           Online::OnlineNotice notice) {
-                     if (!*alive) {
-                       return;
-                     }
-                     m_accountBusy = false;
-                     if (ok && sess) {
-                       m_accountFeedback =
-                           "Signed in as @" + sess->user.handle;
-                       RefreshAccountDevices();
-                       if (auto *cli = m_app ? m_app->Online() : nullptr) {
-                         cli->RequestSyncNow();
-                       }
-                     } else {
-                       m_accountFeedback =
-                           notice.message.empty() ? "Guest sign-in failed"
-                                                  : notice.message;
-                     }
-                     m_accountNeedsRebuild = true;
-                   });
-             }});
-      }
-
-      m_items.push_back(
-          {"Sign-in method",
-           "Choose Browser PKCE loopback or manual Device Code authorization.",
-           ItemKind::Stepper,
-           -1,
-           false,
-           [this, pending] { return !m_accountBusy && !pending.has_value(); },
-           [this] {
-             return m_useDeviceFlow ? std::string("Device Code")
-                                    : std::string("Browser (PKCE)");
-           },
-           nullptr,
-           [this](int) {
-             m_useDeviceFlow = !m_useDeviceFlow;
-             m_accountNeedsRebuild = true;
-           },
-           [this] {
-             m_useDeviceFlow = !m_useDeviceFlow;
-             m_accountNeedsRebuild = true;
-           }});
-
-      constexpr std::array kProviders{Online::OAuthProvider::Google,
-                                      Online::OAuthProvider::GitHub,
-                                      Online::OAuthProvider::Discord};
-      for (const auto provider : kProviders) {
-        const std::string pName(Online::ProviderDisplayName(provider));
-        const std::string label =
-            std::string(authed ? "Link " : "Sign in with ") + pName;
-        const std::string desc =
-            authed
-                ? ("Link your account to " + pName +
-                   " for cross-device sign-in.")
-                : ("Sign in or create a linked account with " + pName + ".");
-        m_items.push_back(
-            {label,
-             desc,
-             ItemKind::Action,
-             -1,
-             false,
-             [this, pending] { return !m_accountBusy && !pending.has_value(); },
-             [this] {
-               return m_useDeviceFlow ? std::string("Get device code")
-                                      : std::string("Open browser");
-             },
-             nullptr,
-             nullptr,
-             [this, online, provider, pName] {
-               if (!online || m_accountBusy) {
-                 return;
-               }
-               m_accountBusy = true;
-               m_accountFeedback = "Starting " + pName + " sign-in...";
-               m_accountNeedsRebuild = true;
-
-               auto pendingCb = [this, alive = m_alive, pName](
-                                    const Online::OAuthPendingInfo &info) {
-                 if (!*alive) {
-                   return;
-                 }
-                 m_accountBusy = false;
-                 m_accountFeedback =
-                     info.isDeviceFlow
-                         ? (pName + " code: " + info.userCode)
-                         : ("Waiting for " + pName + " in browser...");
-                 m_accountNeedsRebuild = true;
-               };
-               auto authCb = [this, alive = m_alive, pName](
-                                 bool ok,
-                                 std::optional<Online::AuthSession> sess,
-                                 Online::OnlineNotice notice) {
-                 if (!*alive) {
-                   return;
-                 }
-                 m_accountBusy = false;
-                 if (ok && sess) {
-                   m_accountFeedback =
-                       "Signed in as @" + sess->user.handle;
-                   RefreshAccountDevices();
-                   if (auto *cli = m_app ? m_app->Online() : nullptr) {
-                     cli->RequestSyncNow();
-                   }
-                 } else {
-                   m_accountFeedback =
-                       notice.message.empty() ? (pName + " sign-in failed")
-                                              : notice.message;
-                 }
-                 m_accountNeedsRebuild = true;
-               };
-
-               if (m_useDeviceFlow) {
-                 online->Auth().StartDeviceOAuth(provider, std::move(pendingCb),
-                                                 std::move(authCb));
-               } else {
-                 online->Auth().StartOAuth(provider, std::move(authCb),
-                                           std::move(pendingCb));
-               }
-             }});
-      }
-
-      if (authed) {
-        m_items.push_back(
-            {"Refresh linked devices",
-             "Fetch the list of devices linked to your account.",
-             ItemKind::Action,
-             -1,
-             false,
-             [this] { return !m_devicesLoading; },
-             [this] {
-               return m_devicesLoading
-                          ? std::string("Refreshing...")
-                          : (std::to_string(m_devices.size()) + " device(s)");
-             },
-             nullptr,
-             nullptr,
-             [this] { RefreshAccountDevices(); }});
-
-        m_items.push_back(
-            {"Linked device",
-             "Use Left / Right to choose a linked device before revoking.",
+            {"Sign-in method",
+             "Use your browser here or enter a code on another device.",
              ItemKind::Stepper,
              -1,
              false,
-             [this] { return !m_devices.empty(); },
+             [this, pending] { return !m_accountBusy && !pending.has_value(); },
              [this] {
-               if (m_devices.empty()) {
-                 return std::string("None loaded (refresh)");
-               }
-               const int idx = std::clamp(
-                   m_selectedDeviceIdx, 0,
-                   static_cast<int>(m_devices.size()) - 1);
-               const auto &d = m_devices[static_cast<size_t>(idx)];
-               std::string tag = d.deviceName;
-               if (!d.platform.empty()) {
-                 tag += " (" + d.platform + ")";
-               }
-               if (d.isCurrent) {
-                 tag += " [Current]";
-               } else if (d.revokedAtMs.has_value()) {
-                 tag += " [Revoked]";
-               }
-               return tag;
+               return m_useDeviceFlow ? std::string("Another device")
+                                      : std::string("This browser");
              },
              nullptr,
-             [this](int dir) {
-               if (m_devices.empty()) {
-                 return;
-               }
-               m_armedConfirmKey.clear();
-               m_selectedDeviceIdx = CycleEnum(
-                   m_selectedDeviceIdx, static_cast<int>(m_devices.size()), dir);
-             },
-             [this] {
-               if (m_devices.empty()) {
-                 return;
-               }
-               m_armedConfirmKey.clear();
-               m_selectedDeviceIdx = CycleEnum(
-                   m_selectedDeviceIdx, static_cast<int>(m_devices.size()), 1);
-             }});
-
-        m_items.push_back(
-            {"Revoke selected device",
-             "Immediately revoke sessions for the selected linked device.",
-             ItemKind::ActionConfirm,
-             -1,
-             false,
-             [this] {
-               if (m_devices.empty() || m_accountBusy) {
-                 return false;
-               }
-               const int idx = std::clamp(
-                   m_selectedDeviceIdx, 0,
-                   static_cast<int>(m_devices.size()) - 1);
-               return !m_devices[static_cast<size_t>(idx)].revokedAtMs.has_value();
-             },
-             [this] {
-               if (m_devices.empty()) {
-                 return std::string("No device selected");
-               }
-               const int idx = std::clamp(
-                   m_selectedDeviceIdx, 0,
-                   static_cast<int>(m_devices.size()) - 1);
-               const auto &d = m_devices[static_cast<size_t>(idx)];
-               if (d.revokedAtMs.has_value()) {
-                 return std::string("Already revoked");
-               }
-               return d.isCurrent ? std::string("Revoke this device")
-                                  : std::string("Revoke device");
-             },
-             nullptr,
-             nullptr,
-             [this, online] {
-               if (!online || m_devices.empty() || m_accountBusy) {
-                 return;
-               }
-               if (m_armedConfirmKey != "revoke_device") {
-                 m_armedConfirmKey = "revoke_device";
-                 m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
-                 return;
-               }
-               m_armedConfirmKey.clear();
-               const int idx = std::clamp(
-                   m_selectedDeviceIdx, 0,
-                   static_cast<int>(m_devices.size()) - 1);
-               const auto target = m_devices[static_cast<size_t>(idx)];
-               m_accountBusy = true;
-               m_accountFeedback = "Revoking " + target.deviceName + "...";
+             [this](int) {
+               m_useDeviceFlow = !m_useDeviceFlow;
                m_accountNeedsRebuild = true;
-               online->Auth().RevokeDevice(
-                   target.id,
-                   [this, alive = m_alive, target](bool ok,
-                                                   Online::OnlineNotice notice) {
-                     if (!*alive) {
-                       return;
-                     }
-                     m_accountBusy = false;
-                     if (ok) {
-                       m_accountFeedback = "Revoked " + target.deviceName;
-                       if (target.isCurrent) {
-                         m_devices.clear();
-                         m_selectedDeviceIdx = 0;
-                       } else {
-                         RefreshAccountDevices();
-                       }
-                       m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-                     } else {
-                       m_accountFeedback =
-                           notice.message.empty() ? "Failed to revoke device"
-                                                  : notice.message;
-                       m_app->GetAudioManager()->Play(SFX_ID::Error);
-                     }
-                     m_accountNeedsRebuild = true;
-                   });
+             },
+             [this] {
+               m_useDeviceFlow = !m_useDeviceFlow;
+               m_accountNeedsRebuild = true;
              }});
-      }
-    }
 
-    if (authed) {
-      m_items.push_back(
-          {"Sign out",
-           "Sign out of this device and clear saved online credentials.",
-           ItemKind::ActionConfirm,
-           -1,
-           false,
-           [this] { return !m_accountBusy; },
-           [] { return std::string("Sign out"); },
-           nullptr,
-           nullptr,
-           [this, online] {
-             if (!online || m_accountBusy) {
-               return;
-             }
-             if (m_armedConfirmKey != "sign_out") {
-               m_armedConfirmKey = "sign_out";
-               m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
-               return;
-             }
-             m_armedConfirmKey.clear();
-             m_accountBusy = true;
-             m_accountFeedback = "Signing out...";
-             m_accountNeedsRebuild = true;
-             online->Auth().SignOut(
-                 [this, alive = m_alive](bool, Online::OnlineNotice) {
+        constexpr std::array kProviders{Online::OAuthProvider::Google,
+                                        Online::OAuthProvider::GitHub,
+                                        Online::OAuthProvider::Discord};
+        for (const auto provider : kProviders) {
+          const std::string pName(Online::ProviderDisplayName(provider));
+          const bool linked = authed && online->Auth().IsProviderLinked(provider);
+          if (linked && provider != Online::OAuthProvider::Google) {
+            m_items.push_back(
+                {pName,
+                 "Your account is signed in with " + pName + ".",
+                 ItemKind::InfoReadout,
+                 -1,
+                 false,
+                 [] { return true; },
+                 [] { return std::string("Connected"); },
+                 nullptr,
+                 nullptr,
+                 nullptr,
+                 [] { return Theme::Lime; }});
+            continue;
+          }
+          const std::string label =
+              linked ? "Reconnect Google Drive" :
+              std::string(authed ? "Link " : "Sign in with ") + pName;
+          const std::string desc =
+              provider == Online::OAuthProvider::Google
+                  ? "Use the same Google account to store private saves in the game's Drive folder."
+                  : authed
+                  ? ("Link your account to " + pName +
+                     " for cross-device sign-in.")
+                  : ("Sign in or create a linked account with " + pName + ".");
+          m_items.push_back(
+              {label,
+               desc,
+               ItemKind::Action,
+               -1,
+               false,
+               [this, online, provider] {
+                 return !m_accountBusy && online->Auth().ProviderAvailable(provider);
+               },
+               [this, online, provider] {
+                 if (!online->Auth().ProviderAvailable(provider)) return std::string("Unavailable");
+                 return m_useDeviceFlow ? std::string("Get device code")
+                                        : std::string("Open browser");
+               },
+               nullptr,
+               nullptr,
+               [this, online, provider, pName] {
+                 if (!online || m_accountBusy) {
+                   return;
+                 }
+                 m_accountBusy = true;
+                 m_accountFeedback = "Starting " + pName + " sign-in...";
+                 m_accountNeedsRebuild = true;
+
+                 auto pendingCb = [this, alive = m_alive, pName](
+                                      const Online::OAuthPendingInfo &info) {
                    if (!*alive) {
                      return;
                    }
                    m_accountBusy = false;
-                   m_devices.clear();
-                   m_selectedDeviceIdx = 0;
-                   m_accountFeedback = "Signed out";
+                   m_accountFeedback =
+                       info.isDeviceFlow
+                           ? (pName + " code: " + info.userCode)
+                           : ("Waiting for " + pName + " in browser...");
                    m_accountNeedsRebuild = true;
-                   m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
-                 });
-           }});
+                 };
+                 auto authCb = [this, alive = m_alive, pName](
+                                   bool ok,
+                                   std::optional<Online::AuthSession> sess,
+                                   Online::OnlineNotice notice) {
+                   if (!*alive) {
+                     return;
+                   }
+                   m_accountBusy = false;
+                   if (ok && sess) {
+                     m_accountFeedback =
+                         "Signed in as " + m_app->PlayerNickname();
+                     OpenGroup(AccountGroup::None);
+                     if (auto *cli = m_app ? m_app->Online() : nullptr) {
+                       cli->RequestSyncNow();
+                     }
+                   } else {
+                     m_accountFeedback =
+                         notice.message.empty() ? (pName + " sign-in failed")
+                                                : notice.message;
+                   }
+                   m_accountNeedsRebuild = true;
+                 };
 
-      if (configured) {
+                 if (m_useDeviceFlow) {
+                   online->Auth().StartDeviceOAuth(provider, std::move(pendingCb),
+                                                   std::move(authCb));
+                 } else {
+                   online->Auth().StartOAuth(provider, std::move(authCb),
+                                             std::move(pendingCb));
+                 }
+               }});
+        }
+
+      }
+
+      if (authed && group(AccountGroup::Friends, "Friends",
+                          "Add players and respond to friend requests.", ICON_FA_HEART,
+                          m_friendsSnap.incoming.empty() ? "View" :
+                          std::to_string(m_friendsSnap.incoming.size()) + " new")) {
+        if (user && !user->handle.empty()) {
+          const std::string id = "@" + user->handle;
+          m_items.push_back(
+              {"Copy friend ID", "Share this ID so friends can add you.",
+               ItemKind::Action, -1, false, nullptr, [id] { return id; },
+               nullptr, nullptr,
+               [this, id] {
+                 m_accountFeedback = SDL_SetClipboardText(id.c_str())
+                                         ? "Friend ID copied"
+                                         : "Couldn't copy friend ID";
+                 m_accountNeedsRebuild = true;
+               }});
+        }
         m_items.push_back(
-            {"Friends",
+            {"Refresh friends",
              "Friends appear on Records > Friends leaderboards.",
              ItemKind::InfoReadout,
              -1,
@@ -1700,15 +1411,15 @@ void SettingsState::RebuildItems() {
                }
                return std::to_string(m_friendsSnap.friends.size()) +
                       " friends · " +
-                      std::to_string(m_friendsSnap.incoming.size()) + " req";
+                      std::to_string(m_friendsSnap.incoming.size()) + " requests";
              },
              nullptr,
              nullptr,
              [this] { RefreshFriends(); }});
 
         m_items.push_back(
-            {"Add friend (@handle)",
-             "Type a player handle and press Enter to send a friend request.",
+            {"Add friend",
+             "Type or paste a friend ID and press Enter to send a request.",
              ItemKind::Action,
              -1,
              false,
@@ -1716,11 +1427,11 @@ void SettingsState::RebuildItems() {
              [this] {
                if (m_editingFriendHandle) {
                  return m_friendHandleDraft.empty()
-                            ? std::string("Type handle...")
+                            ? std::string("Type friend ID...")
                             : ("@" + m_friendHandleDraft + "_");
                }
                return m_friendHandleDraft.empty()
-                          ? std::string("Enter handle")
+                          ? std::string("Enter friend ID")
                           : ("@" + m_friendHandleDraft);
              },
              nullptr,
@@ -1736,7 +1447,8 @@ void SettingsState::RebuildItems() {
                m_editingFriendHandle = false;
                SDL_StopTextInput(m_app->GetWindow());
                if (m_friendHandleDraft.size() < 2) {
-                 m_accountFeedback = "Enter at least 2 handle characters";
+                 m_accountFeedback = "Enter a friend ID";
+                 m_accountNeedsRebuild = true;
                  m_app->GetAudioManager()->Play(SFX_ID::Error);
                  return;
                }
@@ -1953,10 +1665,191 @@ void SettingsState::RebuildItems() {
         }
       }
 
+      if (authed && group(AccountGroup::Devices, "Devices",
+                          "Review where you are signed in and sign out a device.",
+                          ICON_FA_PHONE, "Manage")) {
+        m_items.push_back(
+            {"Refresh devices",
+             "Fetch the list of devices linked to your account.",
+             ItemKind::Action,
+             -1,
+             false,
+             [this] { return !m_devicesLoading; },
+             [this] {
+               return m_devicesLoading
+                          ? std::string("Refreshing...")
+                          : (std::to_string(m_devices.size()) + " linked");
+             },
+             nullptr,
+             nullptr,
+             [this] { RefreshAccountDevices(); }});
+
+        m_items.push_back(
+            {"Linked device",
+             "Choose which device to sign out.",
+             ItemKind::Stepper,
+             -1,
+             false,
+             [this] { return !m_devices.empty(); },
+             [this] {
+               if (m_devices.empty()) {
+                 return std::string("None loaded (refresh)");
+               }
+               const int idx = std::clamp(
+                   m_selectedDeviceIdx, 0,
+                   static_cast<int>(m_devices.size()) - 1);
+               const auto &d = m_devices[static_cast<size_t>(idx)];
+               std::string tag = d.deviceName;
+               if (!d.platform.empty()) {
+                 tag += " (" + d.platform + ")";
+               }
+               if (d.isCurrent) {
+                 tag += " [Current]";
+               } else if (d.revokedAtMs.has_value()) {
+                 tag += " [Revoked]";
+               }
+               return tag;
+             },
+             nullptr,
+             [this](int dir) {
+               if (m_devices.empty()) {
+                 return;
+               }
+               m_armedConfirmKey.clear();
+               m_selectedDeviceIdx = CycleEnum(
+                   m_selectedDeviceIdx, static_cast<int>(m_devices.size()), dir);
+             },
+             [this] {
+               if (m_devices.empty()) {
+                 return;
+               }
+               m_armedConfirmKey.clear();
+               m_selectedDeviceIdx = CycleEnum(
+                   m_selectedDeviceIdx, static_cast<int>(m_devices.size()), 1);
+             }});
+
+        m_items.push_back(
+            {"Sign out device",
+             "Revoke this device's online access. Local saves stay intact.",
+             ItemKind::ActionConfirm,
+             -1,
+             false,
+             [this] {
+               if (m_devices.empty() || m_accountBusy) {
+                 return false;
+               }
+               const int idx = std::clamp(
+                   m_selectedDeviceIdx, 0,
+                   static_cast<int>(m_devices.size()) - 1);
+               return !m_devices[static_cast<size_t>(idx)].revokedAtMs.has_value();
+             },
+             [this] {
+               if (m_devices.empty()) {
+                 return std::string("No device selected");
+               }
+               const int idx = std::clamp(
+                   m_selectedDeviceIdx, 0,
+                   static_cast<int>(m_devices.size()) - 1);
+               const auto &d = m_devices[static_cast<size_t>(idx)];
+               if (d.revokedAtMs.has_value()) {
+                 return std::string("Already revoked");
+               }
+               return d.isCurrent ? std::string("This device")
+                                  : std::string("Sign out");
+             },
+             nullptr,
+             nullptr,
+             [this, online] {
+               if (!online || m_devices.empty() || m_accountBusy) {
+                 return;
+               }
+               if (m_armedConfirmKey != "revoke_device") {
+                 m_armedConfirmKey = "revoke_device";
+                 m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+                 return;
+               }
+               m_armedConfirmKey.clear();
+               const int idx = std::clamp(
+                   m_selectedDeviceIdx, 0,
+                   static_cast<int>(m_devices.size()) - 1);
+               const auto target = m_devices[static_cast<size_t>(idx)];
+               m_accountBusy = true;
+               m_accountFeedback = "Revoking " + target.deviceName + "...";
+               m_accountNeedsRebuild = true;
+               online->Auth().RevokeDevice(
+                   target.id,
+                   [this, alive = m_alive, target](bool ok,
+                                                   Online::OnlineNotice notice) {
+                     if (!*alive) {
+                       return;
+                     }
+                     m_accountBusy = false;
+                     if (ok) {
+                       m_accountFeedback = "Revoked " + target.deviceName;
+                       if (target.isCurrent) {
+                         m_devices.clear();
+                         m_selectedDeviceIdx = 0;
+                       } else {
+                         RefreshAccountDevices();
+                       }
+                       m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                     } else {
+                       m_accountFeedback =
+                           notice.message.empty() ? "Failed to revoke device"
+                                                  : notice.message;
+                       m_app->GetAudioManager()->Play(SFX_ID::Error);
+                     }
+                     m_accountNeedsRebuild = true;
+                   });
+             }});
+      }
+    }
+
+    if (authed && group(AccountGroup::Manage, "Account settings",
+                        "Sign out or delete your online account.", ICON_FA_COG, "Manage")) {
+      m_items.push_back(
+          {"Sign out",
+           "Sign out on this device. Local saves stay here.",
+           ItemKind::ActionConfirm,
+           -1,
+           false,
+           [this] { return !m_accountBusy; },
+           [] { return std::string("Sign out"); },
+           nullptr,
+           nullptr,
+           [this, online] {
+             if (!online || m_accountBusy) {
+               return;
+             }
+             if (m_armedConfirmKey != "sign_out") {
+               m_armedConfirmKey = "sign_out";
+               m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
+               return;
+             }
+             m_armedConfirmKey.clear();
+             m_accountBusy = true;
+             m_accountFeedback = "Signing out...";
+             m_accountNeedsRebuild = true;
+             online->Auth().SignOut(
+                 [this, alive = m_alive](bool, Online::OnlineNotice) {
+                   if (!*alive) {
+                     return;
+                   }
+                   m_accountBusy = false;
+                   m_devices.clear();
+                   m_selectedDeviceIdx = 0;
+                   m_accountFeedback = "Signed out";
+                   m_accountNeedsRebuild = true;
+                   m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
+                 });
+           }});
+
       if (configured) {
         m_items.push_back(
             {"Delete account",
-             "Permanently delete your online account and cloud data (local saves stay intact).",
+             user && user->isGuest
+                 ? "Delete cloud saves and leaderboard scores now. Local saves stay."
+                 : "Permanently delete your online account and cloud data. Local saves stay.",
              ItemKind::ActionConfirm,
              -1,
              false,
@@ -2084,7 +1977,7 @@ void SettingsState::ResetCurrentCategory() {
   const Settings defaults;
   switch (m_category) {
   case Category::Gameplay:
-    s.playerName = defaults.playerName;
+    // Gameplay resets leave the shared account nickname intact.
     s.showGhost = defaults.showGhost;
     s.showDropTrail = defaults.showDropTrail;
     s.showGrid = defaults.showGrid;
@@ -2127,6 +2020,10 @@ void SettingsState::ResetCurrentCategory() {
     s.reducedMotion = defaults.reducedMotion;
     s.fullscreen = defaults.fullscreen;
     break;
+  case Category::Profile:
+    s.avatar = defaults.avatar;
+    s.avatarFrame = defaults.avatarFrame;
+    break;
   case Category::Account:
     m_useDeviceFlow = false;
     m_accountFeedback.clear();
@@ -2159,6 +2056,128 @@ void SettingsState::OpenSaveDirectory() {
   m_app->GetAudioManager()->Play(SFX_ID::MenuSelect);
 }
 
+float SettingsState::RowAreaHeight() const {
+  if (m_category == Category::Profile || m_category == Category::Account)
+    return m_viewSize.y - 149.f * m_scale;
+  return m_viewSize.y;
+}
+
+float SettingsState::RowWidth(int) const {
+  return m_viewSize.x - 16.f * m_scale;
+}
+
+void SettingsState::DrawProfileHeader(const Theme::Canvas &ui) const {
+  using namespace Theme;
+  const auto &cfg = m_app->profile.settings;
+  const float s = m_scale;
+  const auto color = Avatar::Color(cfg.avatarFrame);
+  const auto c = m_viewOrigin + glm::vec2(m_viewSize.x / 2, m_viewSize.y - 72*s);
+  const float left = m_viewOrigin.x;
+  ui.Panel(c, {m_viewSize.x - 16*s, 128*s}, s,
+           glm::mix(Surface, color, .11f), glm::mix(Edge, color, .68f));
+  Avatar::Draw(ui, {left + 79*s, c.y}, 98*s, cfg.avatar, cfg.avatarFrame);
+  const float width = m_viewSize.x - 182*s;
+  ui.Label("PLAYER PROFILE", {left + 154*s, c.y + 35*s}, 11*s, color, "Default", width, 0);
+  ui.Label(m_editingTag ? m_tagDraft : m_app->PlayerNickname(),
+           {left + 154*s, c.y}, 23*s, Paper, "Title", width, 0);
+  ui.Label(std::string(Avatar::Name(cfg.avatar)) + "   /   " +
+           std::string(Avatar::FrameName(cfg.avatarFrame)),
+           {left + 154*s, c.y - 34*s}, 13*s, Muted, "Default", width, 0);
+}
+
+void SettingsState::DrawAccountHeader(const Theme::Canvas &ui) const {
+  using namespace Theme;
+  const auto *online = m_app->Online();
+  const bool configured = online && online->IsConfigured();
+  const float s = m_scale;
+  const float w = m_viewSize.x / s;
+  const float h = m_viewSize.y / s;
+  auto at = [&](float x, float down) {
+    return m_viewOrigin + glm::vec2(x, h - down) * s;
+  };
+  const float mid = w * 0.5f;
+  const auto sky = Tint(Blue, 0.5f);
+  const auto pending = m_observedPendingOutbox + m_observedPendingUploads;
+  const bool paused =
+      m_observedOnlineStatus == Online::OnlineStatus::QuotaShed ||
+      m_observedSyncPhase == Online::SyncPhase::QuotaShed;
+  const bool failed = m_observedOnlineStatus == Online::OnlineStatus::Error ||
+                      m_observedSyncPhase == Online::SyncPhase::Error;
+  const auto user = online ? online->CurrentUser() : std::nullopt;
+  const float left = 142.f;
+  ui.Panel(at(mid, 72), {(w - 16) * s, 128 * s}, s,
+           glm::mix(Surface, Blue, .09f), glm::mix(Edge, Blue, .38f));
+  const auto &cfg = m_app->profile.settings;
+  Avatar::Draw(ui, at(76, 72), 92*s, cfg.avatar, cfg.avatarFrame);
+  const auto nickname = m_app->PlayerNickname();
+  ui.Label(user ? nickname : "Cloud saves", at(left, user ? 30.f : 38.f), 19 * s,
+           Paper, "Default", (w - left - 146) * s, 0);
+  if (user) {
+    const std::string linkedNames = FormatLinkedProviders(user->linkedProviders);
+    const std::string sub =
+        linkedNames.empty()
+            ? ("Friend ID  @" + user->handle)
+            : ("Signed in with " + linkedNames + "  ·  @" + user->handle);
+    ui.Label(sub, at(left, 57), 11 * s,
+             linkedNames.empty() ? Muted : Tint(Lime, 0.72f),
+             "Default", (w - left - 146) * s, 0);
+    std::string badge = "Linked";
+    glm::vec4 badgeColor = sky;
+    if (user->linkedProviders.size() == 1) {
+      badge = std::string(Online::ProviderDisplayName(user->linkedProviders[0]));
+      badgeColor = Lime;
+    } else if (!user->linkedProviders.empty()) {
+      badge = "Linked";
+      badgeColor = Lime;
+    } else if (user->isGuest) {
+      badge = "Offline";
+    }
+    ui.Pill(at(w - 78, 38), {102 * s, 24 * s}, badge, s, badgeColor);
+  }
+  std::string status = "Ready to sync";
+  glm::vec4 color = sky;
+  if (!configured) {
+    status = "Playing offline";
+  } else if (m_observedPendingOAuth) {
+    status = "Finish signing in";
+  } else if (paused) {
+    status = "Sync paused. Try again later.";
+    color = HolidayGold;
+  } else if (m_observedConflictCount ||
+             m_observedSyncPhase == Online::SyncPhase::Conflict) {
+    status = "Choose which save to keep below";
+    color = HolidayGold;
+  } else if (m_observedSyncing ||
+             m_observedSyncPhase == Online::SyncPhase::Syncing) {
+    status = "Saving to the cloud...";
+  } else if (failed) {
+    status = "Couldn't connect. Try again.";
+    color = HolidayGold;
+  } else if (!m_observedAuth) {
+    status = "Sign in to sync your progress";
+  } else if (m_observedSyncPhase == Online::SyncPhase::Offline) {
+    status = "Offline. Saving on this device.";
+    color = HolidayGold;
+  } else if (pending) {
+    status =
+        std::to_string(pending) +
+        (pending == 1 ? " change waiting to sync" : " changes waiting to sync");
+  } else if (m_observedSyncPhase == Online::SyncPhase::Synced) {
+    status = "Cloud saves up to date";
+    color = Lime;
+  }
+  ui.Label(status, at(left, user ? 87.f : 73.f), 14 * s, color, "Default", (w - left - 28) * s,
+           0);
+  std::string detail = "Your progress is saved on this device.";
+  if (m_observedAuth && m_observedLastSyncMs > 0) {
+    detail = "Last synced " + FormatSyncTimestamp(m_observedLastSyncMs);
+  }
+  if (!m_accountFeedback.empty() && m_feedbackTime > 0)
+    detail = m_accountFeedback;
+  ui.Label(detail, at(left, user ? 113.f : 103.f), 12 * s, Muted, "Default", (w - left - 28) * s,
+           0);
+}
+
 float SettingsState::MaxScroll() const {
   if (m_items.empty()) {
     return 0.0f;
@@ -2168,12 +2187,12 @@ float SettingsState::MaxScroll() const {
       static_cast<float>(std::max(0, static_cast<int>(m_items.size()) - 1)) *
           m_rowGap +
       16.0f * m_scale;
-  return std::max(0.0f, totalH - m_viewSize.y);
+  return std::max(0.0f, totalH - RowAreaHeight());
 }
 
 glm::vec2 SettingsState::RowCenter(int idx) const {
   const int cat = static_cast<int>(m_category);
-  const float topY = m_viewOrigin.y + m_viewSize.y - 8.0f * m_scale + m_scrollY[cat];
+  const float topY = m_viewOrigin.y + RowAreaHeight() - 8.0f * m_scale + m_scrollY[cat];
   const float y =
       topY - m_rowHeight * 0.5f - static_cast<float>(idx) * (m_rowHeight + m_rowGap);
   return {m_viewOrigin.x + m_viewSize.x * 0.5f, y};
@@ -2189,9 +2208,9 @@ void SettingsState::EnsureRowVisible(int idx) {
   const float rowBottom = rowTop + m_rowHeight + 12.0f * m_scale;
   if (rowTop < m_targetScrollY[cat]) {
     m_targetScrollY[cat] = std::max(0.0f, rowTop);
-  } else if (rowBottom > m_targetScrollY[cat] + m_viewSize.y) {
+  } else if (rowBottom > m_targetScrollY[cat] + RowAreaHeight()) {
     m_targetScrollY[cat] =
-        std::min(MaxScroll(), rowBottom - m_viewSize.y);
+        std::min(MaxScroll(), rowBottom - RowAreaHeight());
   }
 }
 
@@ -2217,12 +2236,15 @@ void SettingsState::ActivateCurrentRow() {
     return;
   }
   const int idx = std::clamp(m_rowIndex[cat], 0, static_cast<int>(m_items.size()) - 1);
-  const auto &item = m_items[static_cast<size_t>(idx)];
+  // An action may replace the current page and its items.
+  const auto item = m_items[static_cast<size_t>(idx)];
   if (item.isEnabled && !item.isEnabled()) {
     m_app->GetAudioManager()->Play(SFX_ID::HoldFail);
     return;
   }
   if (item.activate) {
+    if (m_category == Category::Account && item.kind != ItemKind::ActionConfirm &&
+        item.kind != ItemKind::PrimaryAction) m_armedConfirmKey.clear();
     item.activate();
     if (item.kind != ItemKind::ActionConfirm && item.kind != ItemKind::KeyBind &&
         item.kind != ItemKind::TagEdit) {
@@ -2248,18 +2270,21 @@ void SettingsState::TextInput(const char *text) {
   if (!m_editingTag) {
     return;
   }
-  for (; *text && m_tagDraft.size() < 20; ++text) {
-    char c = static_cast<char>(std::toupper(static_cast<unsigned char>(*text)));
-    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-        (c == ' ' && !m_tagDraft.empty() && m_tagDraft.back() != ' ')) {
-      m_tagDraft += c;
-    }
-  }
+  HighScoreManager::AppendTagInput(m_tagDraft, text);
 }
 
 void SettingsState::HandleInput(Application *app) {
   auto *input = app->GetInputManager();
   const int cat = static_cast<int>(m_category);
+
+  if ((m_editingTag || m_editingFriendHandle) &&
+      input->IsKeyJustPressed(SDL_SCANCODE_V) &&
+      (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+    if (auto *clipboard = SDL_GetClipboardText()) {
+      TextInput(clipboard);
+      SDL_free(clipboard);
+    }
+  }
 
   if (m_editingFriendHandle) {
     if (input->IsKeyJustPressed(SDL_SCANCODE_BACKSPACE) &&
@@ -2277,7 +2302,29 @@ void SettingsState::HandleInput(Application *app) {
         !m_tagDraft.empty()) {
       m_tagDraft.pop_back();
     }
-    if (input->IsKeyJustPressed(SDL_SCANCODE_RETURN)) {
+    if (input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_EAST)) {
+      Back();
+      return;
+    }
+    const bool clicked = input->IsMouseButtonJustPressed(MouseButtons::LEFT);
+    if (clicked) {
+      const auto mouse = input->GetMousePositionInFramebuffer(
+          app->GetWindowDimensions(), app->GetFramebufferDimensions());
+      if (m_footerButtons.back().IsHovered(mouse)) {
+        Back();
+        return;
+      }
+      const int idx = m_rowIndex[cat];
+      const auto delta = glm::abs(mouse - RowCenter(idx));
+      if (delta.x > RowWidth(idx) * .5f || delta.y > m_rowHeight * .5f)
+        return;
+    }
+    if (clicked || input->IsKeyJustPressed(SDL_SCANCODE_RETURN) ||
+        input->IsGamepadButtonJustPressed(SDL_GAMEPAD_BUTTON_SOUTH)) {
+      if (!Profile::ValidNickname(m_tagDraft)) {
+        app->GetAudioManager()->Play(SFX_ID::Error);
+        return;
+      }
       app->profile.settings.playerName =
           HighScoreManager::SanitizeTag(m_tagDraft);
       m_editingTag = false;
@@ -2359,7 +2406,7 @@ void SettingsState::HandleInput(Application *app) {
   const glm::vec2 mouse = input->GetMousePositionInFramebuffer(win, fb);
   if (std::abs(input->WheelDeltaY()) > 0.01f &&
       mouse.x >= m_viewOrigin.x && mouse.x <= m_viewOrigin.x + m_viewSize.x &&
-      mouse.y >= m_viewOrigin.y && mouse.y <= m_viewOrigin.y + m_viewSize.y) {
+      mouse.y >= m_viewOrigin.y && mouse.y <= m_viewOrigin.y + RowAreaHeight()) {
     m_targetScrollY[cat] =
         std::clamp(m_targetScrollY[cat] - input->WheelDeltaY() * 38.f * m_scale,
                    0.0f, MaxScroll());
@@ -2387,16 +2434,27 @@ void SettingsState::HandleInput(Application *app) {
       }
     }
     if (mouse.x >= m_viewOrigin.x && mouse.x <= m_viewOrigin.x + m_viewSize.x &&
-        mouse.y >= m_viewOrigin.y && mouse.y <= m_viewOrigin.y + m_viewSize.y) {
+        mouse.y >= m_viewOrigin.y && mouse.y <= m_viewOrigin.y + RowAreaHeight()) {
       for (int i = 0; i < static_cast<int>(m_items.size()); ++i) {
         const glm::vec2 rc = RowCenter(i);
-        const glm::vec2 rs{m_viewSize.x - 16.f * m_scale, m_rowHeight};
+        const glm::vec2 rs{RowWidth(i), m_rowHeight};
         if (std::abs(mouse.x - rc.x) <= rs.x * 0.5f &&
             std::abs(mouse.y - rc.y) <= rs.y * 0.5f) {
           m_zone = FocusZone::Content;
+          if (m_category == Category::Account && m_rowIndex[cat] != i) m_armedConfirmKey.clear();
           m_rowIndex[cat] = i;
           if (input->IsMouseButtonJustPressed(MouseButtons::LEFT)) {
             const auto &it = m_items[static_cast<size_t>(i)];
+            if (it.kind == ItemKind::Portrait || it.kind == ItemKind::FrameColor) {
+              const auto &cfg = app->profile.settings;
+              const bool portrait = it.kind == ItemKind::Portrait;
+              const int count = portrait ? Settings::kAvatarCount : Settings::kFrameCount;
+              const int current = portrait ? cfg.avatar : cfg.avatarFrame;
+              const int choice = std::clamp(static_cast<int>(
+                  ((mouse.x - rc.x) / rs.x + .5f) * float(count)), 0, count - 1);
+              AdjustCurrentRow(choice - current);
+              return;
+            }
             if (it.kind == SettingsUI::ItemKind::Meter &&
                 mouse.x > rc.x) {
               // Allow direct click-set on meter bar.
@@ -2457,7 +2515,7 @@ void SettingsState::HandleInput(Application *app) {
   }
 
   if (m_zone == FocusZone::Footer) {
-    if (left || right) {
+    if ((left || right) && m_footerButtons.size() > 1) {
       m_footerIndex = 1 - m_footerIndex;
       app->GetAudioManager()->Play(SFX_ID::MenuMove);
     } else if (up) {
@@ -2487,27 +2545,48 @@ void SettingsState::HandleInput(Application *app) {
       app->GetAudioManager()->Play(SFX_ID::MenuMove);
     } else {
       m_zone = FocusZone::Footer;
-      m_footerIndex = 1;
+      m_footerIndex = static_cast<int>(m_footerButtons.size()) - 1;
       app->GetAudioManager()->Play(SFX_ID::MenuMove);
     }
     m_armedConfirmKey.clear();
-  } else if (left || right) {
+  } else if (left && m_items.empty()) {
+    m_zone = FocusZone::Tabs;
+  } else if ((left || right) && !m_items.empty()) {
     const auto &curItem =
         m_items[static_cast<size_t>(std::clamp(m_rowIndex[cat], 0,
                                                static_cast<int>(m_items.size()) - 1))];
     if (curItem.adjust) {
       AdjustCurrentRow(right ? 1 : -1);
     } else if (m_wide && left) {
+      m_armedConfirmKey.clear();
       m_zone = FocusZone::Tabs;
       app->GetAudioManager()->Play(SFX_ID::MenuMove);
     }
+  } else if (submit && m_items.empty()) {
+    m_zone = FocusZone::Footer;
   } else if (submit) {
     ActivateCurrentRow();
   }
 }
 
 void SettingsState::Update(Application *app, float dt) {
-  (void)app;
+  if (m_category == Category::Performance && dt > 0.f &&
+      !(SDL_GetWindowFlags(app->GetWindow()) &
+        (SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED))) {
+    m_sampleSeconds += dt;
+    ++m_sampleFrames;
+    if (m_sampleSeconds >= .5f) {
+      m_measuredFrameMs = m_sampleSeconds * 1000.f / static_cast<float>(m_sampleFrames);
+      m_sampleSeconds = 0.f;
+      m_sampleFrames = 0;
+    }
+  } else {
+    m_sampleSeconds = m_measuredFrameMs = 0.f;
+    m_sampleFrames = 0;
+  }
+  m_feedbackTime = std::max(0.f, m_feedbackTime - dt);
+  if (m_accountNeedsRebuild && !m_accountFeedback.empty()) m_feedbackTime = 4.f;
+  if (m_feedbackTime == 0.f && !m_accountBusy) m_accountFeedback.clear();
   if (SyncObservedOnlineState() || m_accountNeedsRebuild) {
     m_accountNeedsRebuild = false;
     if (m_category == Category::Account) {
@@ -2546,7 +2625,10 @@ bool SettingsState::SyncObservedOnlineState() {
   const std::string nextPendingCode = pending ? pending->userCode : std::string{};
   const auto user = online ? online->CurrentUser() : std::nullopt;
   const std::string nextUserId = user ? user->id : std::string{};
+  const std::string nextUserHandle = user ? user->handle : std::string{};
   const bool nextIsGuest = user ? user->isGuest : true;
+  const std::vector<Online::OAuthProvider> nextLinkedProviders =
+      user ? user->linkedProviders : std::vector<Online::OAuthProvider>{};
   const auto err = online ? online->LastError() : std::nullopt;
   const std::string nextErrMsg = err ? err->message : std::string{};
   const auto sync =
@@ -2560,7 +2642,10 @@ bool SettingsState::SyncObservedOnlineState() {
       nextPending != m_observedPendingOAuth ||
       nextPendingDevice != m_observedPendingDeviceFlow ||
       nextPendingCode != m_observedPendingCode ||
-      nextUserId != m_observedUserId || nextIsGuest != m_observedIsGuest ||
+      nextUserId != m_observedUserId ||
+      nextUserHandle != m_observedUserHandle ||
+      nextIsGuest != m_observedIsGuest ||
+      nextLinkedProviders != m_observedLinkedProviders ||
       nextErrMsg != m_observedErrorMsg ||
       sync.phase != m_observedSyncPhase || sync.syncing != m_observedSyncing ||
       sync.lastSyncUnixMs != m_observedLastSyncMs ||
@@ -2581,7 +2666,9 @@ bool SettingsState::SyncObservedOnlineState() {
   m_observedPendingDeviceFlow = nextPendingDevice;
   m_observedPendingCode = nextPendingCode;
   m_observedUserId = nextUserId;
+  m_observedUserHandle = nextUserHandle;
   m_observedIsGuest = nextIsGuest;
+  m_observedLinkedProviders = nextLinkedProviders;
   m_observedErrorMsg = nextErrMsg;
   m_observedSyncPhase = sync.phase;
   m_observedSyncing = sync.syncing;
@@ -2590,12 +2677,27 @@ bool SettingsState::SyncObservedOnlineState() {
   m_observedPendingUploads = sync.pendingUploadCount;
   m_observedConflictCount = nextConflicts;
 
+  if (signedOut && m_category == Category::Account && m_editingTag) {
+    m_editingTag = false;
+    SDL_StopTextInput(m_app->GetWindow());
+  }
+  if (signedOut || becameAuthed) {
+    if (m_editingFriendHandle) {
+      m_editingFriendHandle = false;
+      SDL_StopTextInput(m_app->GetWindow());
+    }
+    m_friendHandleDraft.clear();
+    m_accountGroup = AccountGroup::None;
+    if (m_category == Category::Account) m_armedConfirmKey.clear();
+    m_friendsSnap = {};
+    m_selectedFriendIdx = m_selectedIncomingIdx = 0;
+  }
   if (signedOut) {
     m_devices.clear();
     m_selectedDeviceIdx = 0;
   } else if (becameAuthed && m_category == Category::Account && online &&
-             online->IsConfigured() && !m_devicesLoading) {
-    RefreshAccountDevices();
+             online->IsConfigured()) {
+    RefreshFriends();
   }
   return true;
 }
@@ -2629,6 +2731,7 @@ void SettingsState::RebuildAccountPreservingSelection() {
     }
   }
   m_rowIndex[cat] = nextIdx;
+  EnsureRowVisible(nextIdx);
   const float maxS = MaxScroll();
   m_scrollY[cat] = std::clamp(m_scrollY[cat], 0.0f, maxS);
   m_targetScrollY[cat] = std::clamp(m_targetScrollY[cat], 0.0f, maxS);
@@ -2715,13 +2818,32 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
   renderer->BeginFrame(ui.projection);
   ui.Background(screen);
   app->RenderWinterBackdrop(screen);
+  app->RenderWinterForeground(ui);
 
-  ui.Label("Settings", at(0.f, m_wide ? 326.f : 374.f), 34.f * s);
+  std::string title = "Settings";
+  if (m_category == Category::Account) {
+    switch (m_accountGroup) {
+    case AccountGroup::SignIn: title = "Sign-in options"; break;
+    case AccountGroup::Friends: title = "Friends"; break;
+    case AccountGroup::Devices: title = "Devices"; break;
+    case AccountGroup::Manage: title = "Manage account"; break;
+    case AccountGroup::None: break;
+    }
+  }
+  ui.Label(title, at(0.f, m_wide ? 326.f : 374.f), 34.f * s, Paper, "Title", 560*s);
   std::string hint;
-  if (m_editingTag) {
-    hint = "Type name (A-Z / 0-9 / Space)   /   Enter saves";
+  if (m_editingFriendHandle) {
+    hint = "Paste a friend ID or type it here. Enter sends a request. Esc cancels.";
+  } else if (m_editingTag) {
+    hint = Profile::ValidNickname(m_tagDraft)
+               ? "Nickname  " + std::to_string(m_tagDraft.size()) +
+                     "/20    Enter saves    Esc cancels"
+               : "Use a letter or number. YOU is reserved. Esc cancels.";
   } else if (m_capture) {
     hint = "Press any keyboard key or gamepad button   /   Esc cancels";
+  } else if (m_category == Category::Account && app->Online() &&
+             !m_observedAuth && app->Online()->IsReducedSecurityCredentialStore()) {
+    hint = "This device stores your sign-in in a local file because secure storage is unavailable.";
   } else if (!m_items.empty()) {
     const int idx = std::clamp(m_rowIndex[cat], 0,
                                static_cast<int>(m_items.size()) - 1);
@@ -2743,11 +2865,13 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
   ui.Panel(panelCenter, panelSize, s);
 
   // Scissored scrollable settings rows inside viewport
-  renderer->PushScissor(m_viewOrigin, m_viewSize, screen.y);
+  if (m_category == Category::Account) DrawAccountHeader(ui);
+  if (m_category == Category::Profile) DrawProfileHeader(ui);
+  renderer->PushScissor(m_viewOrigin, {m_viewSize.x, RowAreaHeight()}, screen.y);
   for (int i = 0; i < static_cast<int>(m_items.size()); ++i) {
     const glm::vec2 rc = RowCenter(i);
     if (rc.y + m_rowHeight * 0.5f < m_viewOrigin.y - 4.f ||
-        rc.y - m_rowHeight * 0.5f > m_viewOrigin.y + m_viewSize.y + 4.f) {
+        rc.y - m_rowHeight * 0.5f > m_viewOrigin.y + RowAreaHeight() + 4.f) {
       continue;
     }
     const auto &item = m_items[static_cast<size_t>(i)];
@@ -2764,15 +2888,37 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
           (item.label == "Clear accumulated snow" && m_armedConfirmKey == "reset_snow") ||
           (item.label == "Remove all snowmen" && m_armedConfirmKey == "reset_snowmen") ||
           (item.label == "Reset winter world" && m_armedConfirmKey == "reset_winter") ||
-          (item.label == "Revoke selected device" && m_armedConfirmKey == "revoke_device") ||
+          (item.label == "Sign out device" && m_armedConfirmKey == "revoke_device") ||
+          (item.label == "Remove friend" && m_armedConfirmKey == "remove_friend") ||
+          (item.label == "Block player" && m_armedConfirmKey == "block_friend") ||
           (item.label == "Sign out" && m_armedConfirmKey == "sign_out") ||
           (item.label == "Delete account" && m_armedConfirmKey == "delete_account")) {
         armed = true;
       }
     }
 
+    if (item.kind == ItemKind::Portrait || item.kind == ItemKind::FrameColor) {
+      const bool portrait = item.kind == ItemKind::Portrait;
+      const auto &cfg = app->profile.settings;
+      const int count = portrait ? Settings::kAvatarCount : Settings::kFrameCount;
+      const float width = RowWidth(i);
+      const float step = width / float(count);
+      ui.Label(item.label, {rc.x - width / 2 + 10*s, rc.y + 30*s}, 12*s,
+               selected ? Lime : Muted, "Default", width, 0);
+      for (int j = 0; j < count; ++j) {
+        const auto pos = rc + glm::vec2((float(j) + .5f) * step - width/2, -12*s);
+        if (portrait) {
+          Avatar::Draw(ui, pos, 52*s, j, cfg.avatarFrame, cfg.avatar == j);
+        } else {
+          ui.Panel(pos, {step - 12*s, 38*s}, s, Avatar::Color(j),
+                   cfg.avatarFrame == j ? Paper : Edge);
+          if (cfg.avatarFrame == j) ui.Icon(ICON_FA_CHECK, pos, 17*s, Ink);
+        }
+      }
+      continue;
+    }
     SettingsUI::DrawSettingRow(
-        ui, item, rc, {m_viewSize.x - 16.f * s, m_rowHeight}, s, selected,
+        ui, item, rc, {RowWidth(i), m_rowHeight}, s, selected,
         enabled, m_editingTag, m_tagDraft, m_capture, armed, m_controlsPlayer,
         *app, accent);
 
@@ -2794,14 +2940,14 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
   const float maxS = MaxScroll();
   if (maxS > 1.0f) {
     const float trackX = m_viewOrigin.x + m_viewSize.x - 3.f * s;
-    const float trackH = m_viewSize.y - 16.f * s;
+    const float trackH = RowAreaHeight() - 16.f * s;
     const float thumbH = std::max(
-        26.f * s, trackH * (m_viewSize.y / (m_viewSize.y + maxS)));
+        26.f * s, trackH * (RowAreaHeight() / (RowAreaHeight() + maxS)));
     const float frac = std::clamp(m_scrollY[cat] / maxS, 0.f, 1.f);
     const float thumbY =
-        m_viewOrigin.y + m_viewSize.y - 8.f * s - thumbH * 0.5f -
+        m_viewOrigin.y + RowAreaHeight() - 8.f * s - thumbH * 0.5f -
         frac * (trackH - thumbH);
-    ui.Rect({trackX, m_viewOrigin.y + m_viewSize.y * 0.5f},
+    ui.Rect({trackX, m_viewOrigin.y + RowAreaHeight() * 0.5f},
             {3.f * s, trackH}, Alpha(Edge, 0.45f));
     ui.Rect({trackX, thumbY}, {4.f * s, thumbH}, Lime);
   }
@@ -2811,7 +2957,6 @@ void SettingsState::Render(Application *app, Renderer *renderer) {
         (m_zone == FocusZone::Footer && static_cast<int>(i) == m_footerIndex);
     m_footerButtons[i].Render(ui, sel);
   }
-  app->RenderWinterForeground(ui);
   renderer->EndFrame();
 }
 

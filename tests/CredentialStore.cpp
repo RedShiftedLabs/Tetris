@@ -123,6 +123,19 @@ int main() {
       std::filesystem::remove_all(fallbackDir, ec);
       return 1;
     }
+    // Simulate restarting after an update without touching the player's key.
+    const auto session = testPrefix + "session.v1";
+    if (!platformStore->SaveSecret(session, "test-session")) {
+      std::cerr << "Failed to store temporary session\n";
+      return 1;
+    }
+    platformStore.reset();
+    platformStore = Platform::CreatePlatformCredentialStore(fallbackDir);
+    const auto restored = platformStore->LoadSecret(session);
+    if (!platformStore->DeleteSecret(session) || restored != "test-session") {
+      std::cerr << "Could not recover the session across store instances\n";
+      return 1;
+    }
     std::cout << "PlatformCredentialStore passed (reducedSecurityFallback="
               << (platformStore->IsReducedSecurityFallback() ? "true" : "false")
               << ")\n";

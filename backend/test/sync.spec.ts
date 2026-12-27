@@ -6,11 +6,13 @@ import {
   resetIsolateRateLimitAndQuotaCache,
 } from "../src/rateLimit";
 import {
+  handleSyncRoute,
   computeFrameCrc32,
   crc32,
   MAX_USER_STORAGE_BYTES,
   SaveKind,
 } from "../src/sync/routes";
+import { sha256Hex } from "../src/crypto";
 import { Env } from "../src/types";
 
 declare module "cloudflare:test" {
@@ -75,7 +77,7 @@ async function createGuestUser(
   return res.json();
 }
 
-describe("Phase 2 Backend Sync & R2 Storage", () => {
+describe("Phase 2 Backend Sync & D1 Storage", () => {
   beforeEach(async () => {
     resetIsolateRateLimitAndQuotaCache();
     await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
@@ -112,7 +114,7 @@ describe("Phase 2 Backend Sync & R2 Storage", () => {
       expect(getEventsRes.status).toBe(401);
     });
 
-    it("isolates manifests, R2 saves, and sync events strictly by JWT sub", async () => {
+    it("isolates manifests, D1 chunks, and sync events strictly by JWT sub", async () => {
       const alice = await createGuestUser("AliceSync", "198.51.100.81");
       const bob = await createGuestUser("BobSync", "198.51.100.82");
 
@@ -474,7 +476,227 @@ describe("Phase 2 Backend Sync & R2 Storage", () => {
     });
   });
 
-  describe("25 MB storage quota & R2 retention pruning", () => {
+  describe("Compressed D1 object storage", () => {
+    async function uploader() {
+      const user = await createGuestUser("BlobTester");
+      const headers = { Authorization: `Bearer ${user.access_token}` };
+      const origin = "https://example.com/sync/";
+      const slot = "replay-best-marathon";
+      return {
+        upload: (body: Uint8Array, revision = 0, config: Env = env) => {
+          const url = new URL(origin + "upload/" + slot);
+          const request = new Request(url, {
+            method: "PUT", headers: { ...headers, "If-Match": String(revision) }, body,
+          });
+          return handleSyncRoute(request, config, url) as Promise<Response>;
+        },
+        download: (config: Env = env) => {
+          const url = new URL(origin + "download/" + slot);
+          return handleSyncRoute(new Request(url, { headers }), config, url) as Promise<Response>;
+        },
+        chunks: () => env.DB.prepare(
+          "SELECT part, codec, length(payload) AS bytes FROM object_chunks WHERE user_id = ? ORDER BY part"
+        ).bind(user.user.id).all<{ part: number; codec: string; bytes: number }>(),
+      };
+    }
+
+    it("packs press, hold and release spans and detects corruption before serving them", async () => {
+      const client = await uploader();
+      const count = 900;
+      const payload = new Uint8Array(32 + count * 5);
+      const view = new DataView(payload.buffer);
+      view.setUint32(28, count, true);
+      let state = 73;
+      for (let i = 0; i < count; i++) {
+        const off = 32 + 5 * i;
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        payload[off] = i % 3 === 0 ? 1 : 2 + (state >>> 28);
+        if (i % 3 === 0) {
+          const mask = 1 << ((state >>> 24) % 10);
+          view.setUint16(off + 1, mask, true);
+          view.setUint16(off + 3, mask, true);
+          view.setUint16(off + 8, mask, true);
+        }
+      }
+      const original = buildTsav({ kind: SaveKind.Replay, payload });
+      const baseline = await new Response(
+        new Response(original).body!.pipeThrough(new CompressionStream("deflate"))
+      ).arrayBuffer();
+      expect((await client.upload(original)).status).toBe(200);
+      const chunk = await env.DB.prepare("SELECT object_key, payload FROM object_chunks")
+        .first<{ object_key: string; payload: number[] }>();
+      expect(chunk!.object_key).toMatch(/^d1:r2:/);
+      expect(chunk!.payload.length).toBeLessThan(baseline.byteLength);
+      expect(new Uint8Array(await (await client.download()).arrayBuffer())).toEqual(original);
+      const broken = new Uint8Array(chunk!.payload.slice(0, -1));
+      await env.DB.prepare("UPDATE object_chunks SET payload = ?").bind(broken).run();
+      await expect(client.download()).rejects.toMatchObject({ code: "storage_corrupt" });
+    });
+
+    it("reads wide timestamps in t1 and r1 files alongside newer compact saves", async () => {
+      const user = await createGuestUser("WideTime");
+      const headers = { Authorization: `Bearer ${user.access_token}` };
+      const profile = new Uint8Array(281);
+      for (let i = 0; i < profile.length; i += 4) profile[i] = i % 251;
+      const replay = new Uint8Array(32 + 600 * 5);
+      const view = new DataView(replay.buffer);
+      view.setUint32(28, 600, true);
+      for (let i = 0; i < 600; i++) {
+        const off = 32 + i * 5;
+        replay[off] = i % 2 ? i % 53 + 1 : 1;
+        if (!(i % 2)) replay[off + 1] = replay[off + 3] = 1 << (i % 7);
+      }
+      for (const [slot, kind, payload, prefix] of [
+        ["profile", SaveKind.Profile, profile, "d1:t1:"],
+        ["replay-best-marathon", SaveKind.Replay, replay, "d1:r1:"],
+        ["records", SaveKind.Records, profile, "d1:t2:"],
+      ] as const) {
+        const file = buildTsav({
+          kind, payload, usePayloadOnlyCrc: true,
+          savedUnixMs: kind === SaveKind.Records ? 0xffffffffffffn : 0xffffffffffffffffn,
+        });
+        const upload = await SELF.fetch("https://example.com/sync/upload/" + slot, {
+          method: "PUT", headers: { ...headers, "If-Match": "0" }, body: file,
+        });
+        expect(upload.status).toBe(200);
+        const key = await env.DB.prepare("SELECT r2_key FROM sync_manifests WHERE slot_key = ?")
+          .bind(slot).first<string>("r2_key");
+        expect(key?.slice(0, 6)).toBe(prefix);
+        const result = await SELF.fetch("https://example.com/sync/download/" + slot, { headers });
+        expect(result.status).toBe(200);
+        expect(new Uint8Array(await result.arrayBuffer())).toEqual(file);
+      }
+    });
+
+    it("reads legacy raw and DEFLATE objects alongside byte-shuffled profiles", async () => {
+      const user = await createGuestUser("ProfileTest");
+      const headers = { Authorization: `Bearer ${user.access_token}` };
+      const payload = new Uint8Array(281);
+      for (let i = 0; i < payload.length; i += 4) payload[i] = i % 251;
+      const original = buildTsav({ kind: SaveKind.Profile, payload, savedUnixMs: 1712345678901n });
+      const res = await SELF.fetch("https://example.com/sync/upload/profile", {
+        method: "PUT", headers: { ...headers, "If-Match": "0" }, body: original,
+      });
+      expect(res.status).toBe(200);
+      const download = async () => {
+        const file = await SELF.fetch("https://example.com/sync/download/profile", { headers });
+        expect(file.status).toBe(200);
+        return new Uint8Array(await file.arrayBuffer());
+      };
+      const key = await env.DB.prepare("SELECT r2_key FROM sync_manifests").first<string>("r2_key");
+      expect(key).toMatch(/^d1:t2:/);
+      expect(await download()).toEqual(original);
+      const legacy = "d1:" + crypto.randomUUID();
+      await env.DB.prepare("UPDATE sync_manifests SET r2_key = ?").bind(legacy).run();
+      for (const codec of ["raw", "deflate"]) {
+        const data = codec === "raw" ? original : new Uint8Array(await new Response(
+          new Response(original).body!.pipeThrough(new CompressionStream("deflate"))
+        ).arrayBuffer());
+        await env.DB.prepare("UPDATE object_chunks SET object_key = ?, codec = ?, payload = ?")
+          .bind(legacy, codec, data).run();
+        expect(await download()).toEqual(original);
+      }
+    });
+
+    it("compresses repetitive data, preserves SHA and rejects corrupt chunks without an R2 binding", async () => {
+      const client = await uploader();
+      const config: Env = { ...env, SAVES_BUCKET: undefined };
+      const data = buildTsav({ kind: SaveKind.Replay, payload: new Uint8Array(65536).fill(9) });
+      const response = await client.upload(data, 0, config);
+      expect(response.status).toBe(200);
+      const stored = (await client.chunks()).results;
+      expect(stored).toHaveLength(1);
+      expect(stored[0]!.codec).toBe("deflate");
+      expect(stored[0]!.bytes).toBeLessThan(200);
+      const download = await client.download(config);
+      expect(download.headers.get("X-Sync-Sha256")).toBe(await sha256Hex(data));
+      expect(await sha256Hex(new Uint8Array(await download.arrayBuffer()))).toBe(await sha256Hex(data));
+      await env.DB.prepare("UPDATE object_chunks SET payload = x'1234'").run();
+      await expect(client.download(config)).rejects.toMatchObject({ code: "storage_corrupt" });
+    });
+
+    it("round-trips a full incompressible 2 MiB save plus header as bounded raw chunks", async () => {
+      const client = await uploader();
+      const payload = new Uint8Array(2 * 1024 * 1024);
+      for (let offset = 0; offset < payload.length; offset += 65536) {
+        crypto.getRandomValues(payload.subarray(offset, offset + 65536));
+      }
+      const data = buildTsav({ kind: SaveKind.Replay, payload });
+      expect((await client.upload(data)).status).toBe(200);
+      const stored = (await client.chunks()).results;
+      expect(stored).toHaveLength(17);
+      expect(stored.every(c => c.codec === "raw" && c.bytes <= 131072)).toBe(true);
+      const download = await client.download();
+      expect(await sha256Hex(new Uint8Array(await download.arrayBuffer()))).toBe(await sha256Hex(data));
+    }, 15000);
+
+    it("rolls back the manifest and keeps the previous save if a chunk insert fails", async () => {
+      const client = await uploader();
+      const data = buildTsav({ kind: SaveKind.Replay, payload: new Uint8Array([1]) });
+      await client.upload(data);
+      await env.DB.prepare(`CREATE TRIGGER fail_chunk BEFORE INSERT ON object_chunks
+        BEGIN SELECT RAISE(ABORT, 'simulated full database'); END`).run();
+      await expect(client.upload(data, 1)).rejects.toThrow();
+      const download = await client.download();
+      expect(download.headers.get("X-Sync-Revision")).toBe("1");
+      expect(new Uint8Array(await download.arrayBuffer())).toEqual(data);
+    });
+
+    it("keeps one complete object for identical concurrent writes", async () => {
+      const client = await uploader();
+      const data = buildTsav({ kind: SaveKind.Replay, payload: new Uint8Array([1, 2, 3]) });
+      const results = await Promise.all([client.upload(data), client.upload(data)]);
+      expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+      expect((await client.chunks()).results).toHaveLength(1);
+      expect(new Uint8Array(await (await client.download()).arrayBuffer())).toEqual(data);
+    });
+
+    it("reads earlier objects across D1 and R2 switches and prunes revisions in both stores", async () => {
+      const client = await uploader();
+      const r2: Env = { ...env, SAVE_STORAGE: "r2" };
+      const data = buildTsav({ kind: SaveKind.Replay, payload: new Uint8Array([4]) });
+      await client.upload(data);
+      expect(new Uint8Array(await (await client.download(r2)).arrayBuffer())).toEqual(data);
+      await client.upload(data, 1, r2);
+      expect((await env.SAVES_BUCKET!.list()).objects).toHaveLength(1);
+      expect(new Uint8Array(await (await client.download()).arrayBuffer())).toEqual(data);
+      await client.upload(data, 2, r2);
+      expect((await client.chunks()).results).toHaveLength(0);
+      await client.upload(data, 3);
+      expect((await env.SAVES_BUCKET!.list()).objects).toHaveLength(1);
+      expect((await client.chunks()).results).toHaveLength(1);
+    });
+  });
+
+  describe("25 MB storage quota & D1 retention pruning", () => {
+    it("serializes competing slot uploads at the limit and rolls back rejected growth", async () => {
+      const user = await createGuestUser("QuotaRace");
+      const file = buildTsav({ kind: SaveKind.Replay, payload: new Uint8Array(150) });
+      await env.DB.prepare(
+        `INSERT INTO sync_manifests (user_id, slot_key, revision, sha256, size_bytes, r2_key, updated_at)
+         VALUES (?, 'records', 1, 'fixture', ?, 'saves/fixture', ?)`
+      ).bind(user.user.id, MAX_USER_STORAGE_BYTES - file.length, Date.now()).run();
+      const upload = (slot: string, body: Uint8Array, revision: number) =>
+        SELF.fetch("https://example.com/sync/upload/" + slot, {
+          method: "PUT", body,
+          headers: { Authorization: `Bearer ${user.access_token}`, "If-Match": String(revision) },
+        });
+      const slots = ["replay-best-sprint", "replay-best-zen"];
+      const attempts = await Promise.all(slots.map(slot => upload(slot, file, 0)));
+      expect(attempts.map(res => res.status).sort()).toEqual([200, 413]);
+      const winner = slots[attempts.findIndex(res => res.ok)]!;
+      const larger = buildTsav({ kind: SaveKind.Replay, payload: new Uint8Array(151) });
+      const rejected = await upload(winner, larger, 1);
+      expect(rejected.status).toBe(413);
+      expect(await rejected.json()).toMatchObject({ error: "storage_quota_exceeded" });
+      const chunks = await env.DB.prepare(
+        "SELECT slot_key, revision FROM object_chunks WHERE user_id = ?"
+      ).bind(user.user.id).all();
+      expect(chunks.results).toEqual([{ slot_key: winner, revision: 1 }]);
+      const smaller = buildTsav({ kind: SaveKind.Replay, payload: new Uint8Array(149) });
+      expect((await upload(winner, smaller, 1)).status).toBe(200);
+    });
+
     it("enforces 25 MB/user storage quota across slots (413 storage_quota_exceeded)", async () => {
       const user = await createGuestUser("QuotaUser", "198.51.100.86");
       const twoMbPayload = new Uint8Array(2 * 1024 * 1024);
@@ -513,9 +735,8 @@ describe("Phase 2 Backend Sync & R2 Storage", () => {
       expect(replaceRes.status).toBe(200);
     });
 
-    it("prunes R2 objects per slot to keep only latest 2 revisions (numeric revision order)", async () => {
+    it("prunes D1 objects per slot to keep only latest 2 revisions (numeric revision order)", async () => {
       const user = await createGuestUser("RetentionUser", "198.51.100.87");
-      const prefix = `saves/${user.user.id}/profile/`;
 
       // Upload 11 revisions (tests r9 vs r10/r11 numeric sorting!)
       for (let rev = 1; rev <= 11; rev++) {
@@ -534,11 +755,10 @@ describe("Phase 2 Backend Sync & R2 Storage", () => {
         expect(res.status).toBe(200);
       }
 
-      const listed = await env.SAVES_BUCKET!.list({ prefix });
-      expect(listed.objects).toHaveLength(2);
-      const keys = listed.objects.map((o) => o.key.slice(prefix.length)).sort();
-      expect(keys.some((k) => k.startsWith("r10-"))).toBe(true);
-      expect(keys.some((k) => k.startsWith("r11-"))).toBe(true);
+      const listed = await env.DB.prepare(
+        "SELECT DISTINCT revision FROM object_chunks WHERE user_id = ? AND slot_key = 'profile' ORDER BY revision"
+      ).bind(user.user.id).all<{ revision: number }>();
+      expect(listed.results.map(r => r.revision)).toEqual([10, 11]);
 
       // Latest download serves revision 11
       const dlRes = await SELF.fetch("https://example.com/sync/download/profile", {
@@ -826,7 +1046,7 @@ describe("Phase 2 Backend Sync & R2 Storage", () => {
       });
       expect(manifestRes.status).toBe(200);
 
-      // Account deletion purges sync_manifests, sync_events, and R2 saves
+      // Account deletion purges sync_manifests, sync_events, and D1 chunks
       const delRes = await SELF.fetch("https://example.com/auth/account", {
         method: "DELETE",
         headers: { Authorization: `Bearer ${user.access_token}` },
@@ -843,10 +1063,11 @@ describe("Phase 2 Backend Sync & R2 Storage", () => {
       )
         .bind(user.user.id)
         .first<{ c: number }>();
-      const r2Objs = await env.SAVES_BUCKET!.list({ prefix: `saves/${user.user.id}/` });
+      const chunks = await env.DB.prepare("SELECT COUNT(*) AS c FROM object_chunks WHERE user_id = ?")
+        .bind(user.user.id).first<number>("c");
       expect(manCount?.c).toBe(0);
       expect(evCount?.c).toBe(0);
-      expect(r2Objs.objects).toHaveLength(0);
+      expect(chunks).toBe(0);
     });
   });
 });

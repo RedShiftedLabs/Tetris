@@ -10,6 +10,10 @@
 
 namespace Platform {
 
+// Keep this namespace stable across releases. Changing it hides existing
+// device-bound guest sessions in all three desktop credential stores.
+inline constexpr char kCredentialService[] = "com.redshiftedlabs.Tetris.online";
+
 class ICredentialStore {
 public:
   virtual ~ICredentialStore() = default;

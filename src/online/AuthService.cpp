@@ -1,6 +1,7 @@
 #include "AuthService.h"
 #include "BrowserOpen.h"
 #include "LoopbackHttpServer.h"
+#include "Paths.h"
 #include "PlatformCrypto.h"
 
 #include <nlohmann/json.hpp>
@@ -53,6 +54,46 @@ OnlineNotice NoticeFromResponse(const HttpResponse &resp,
   return n;
 }
 
+bool ParseUserJson(const nlohmann::json &ju, UserInfo &out) {
+  if (!ju.is_object() || !ju.contains("id") || !ju["id"].is_string() ||
+      !ju.contains("handle") || !ju["handle"].is_string() ||
+      !ju.contains("display_name") || !ju["display_name"].is_string() ||
+      !ju.contains("is_guest") || !ju["is_guest"].is_boolean()) {
+    return false;
+  }
+  UserInfo user;
+  user.id = ju["id"].get<std::string>();
+  user.handle = ju["handle"].get<std::string>();
+  user.displayName = ju["display_name"].get<std::string>();
+  user.isGuest = ju["is_guest"].get<bool>();
+  if (ju.contains("linked_providers") && ju["linked_providers"].is_array()) {
+    for (const auto &item : ju["linked_providers"]) {
+      if (!item.is_string()) {
+        continue;
+      }
+      if (auto p = ParseProvider(item.get<std::string>())) {
+        if (std::ranges::find(user.linkedProviders, *p) ==
+            user.linkedProviders.end()) {
+          user.linkedProviders.push_back(*p);
+        }
+      }
+    }
+  }
+  if (user.id.empty()) {
+    return false;
+  }
+  out = std::move(user);
+  return true;
+}
+
+nlohmann::json SerializeLinkedProvidersJson(const UserInfo &u) {
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto p : u.linkedProviders) {
+    arr.push_back(std::string(ProviderSlug(p)));
+  }
+  return arr;
+}
+
 std::optional<AuthSession> ParseSessionJson(const nlohmann::json &j,
                                             int64_t nowMs) {
   if (!j.is_object()) {
@@ -67,12 +108,6 @@ std::optional<AuthSession> ParseSessionJson(const nlohmann::json &j,
 
   const auto &ju = j["user"];
   const auto &jd = j["device"];
-  if (!ju.contains("id") || !ju["id"].is_string() ||
-      !ju.contains("handle") || !ju["handle"].is_string() ||
-      !ju.contains("display_name") || !ju["display_name"].is_string() ||
-      !ju.contains("is_guest") || !ju["is_guest"].is_boolean()) {
-    return std::nullopt;
-  }
   if (!jd.contains("id") || !jd["id"].is_string() ||
       !jd.contains("device_name") || !jd["device_name"].is_string() ||
       !jd.contains("platform") || !jd["platform"].is_string()) {
@@ -80,6 +115,9 @@ std::optional<AuthSession> ParseSessionJson(const nlohmann::json &j,
   }
 
   AuthSession s;
+  if (!ParseUserJson(ju, s.user)) {
+    return std::nullopt;
+  }
   s.accessToken = j["access_token"].get<std::string>();
   s.refreshToken = j["refresh_token"].get<std::string>();
   if (j.contains("access_expires_at_ms") &&
@@ -90,11 +128,6 @@ std::optional<AuthSession> ParseSessionJson(const nlohmann::json &j,
   } else {
     s.accessExpiresAtMs = nowMs + 900'000LL;
   }
-
-  s.user.id = ju["id"].get<std::string>();
-  s.user.handle = ju["handle"].get<std::string>();
-  s.user.displayName = ju["display_name"].get<std::string>();
-  s.user.isGuest = ju["is_guest"].get<bool>();
 
   s.device.id = jd["id"].get<std::string>();
   s.device.deviceName = jd["device_name"].get<std::string>();
@@ -122,7 +155,8 @@ std::string SerializeSessionJson(const AuthSession &s) {
        {{"id", s.user.id},
         {"handle", s.user.handle},
         {"display_name", s.user.displayName},
-        {"is_guest", s.user.isGuest}}},
+        {"is_guest", s.user.isGuest},
+        {"linked_providers", SerializeLinkedProvidersJson(s.user)}}},
       {"device",
        {{"id", s.device.id},
         {"device_name", s.device.deviceName},
@@ -137,6 +171,9 @@ std::string SerializeSessionJson(const AuthSession &s) {
 struct AuthService::Impl {
   HttpClient &http;
   Platform::ICredentialStore &credentials;
+  // The staging launcher must never load or overwrite the regular session.
+  const std::string_view sessionKey =
+      Paths::IsStaging() ? "session.staging.v1" : kSessionCredentialKey;
   OnlineConfig config;
   Options options;
 
@@ -152,6 +189,7 @@ struct AuthService::Impl {
   uint64_t nextFlowId = 1;
   uint64_t activeFlowId = 0;
   std::optional<OAuthPendingInfo> pendingOAuth;
+  std::optional<std::vector<OAuthProvider>> providers;
   AuthCallback pendingAuthCallback;
   std::string pendingCodeVerifier;
   std::string pendingDeviceCode;
@@ -217,7 +255,7 @@ struct AuthService::Impl {
   void SaveSession(AuthSession nextSession) {
     ++sessionEpoch;
     session = std::move(nextSession);
-    (void)credentials.SaveSecret(kSessionCredentialKey,
+    (void)credentials.SaveSecret(sessionKey,
                                  SerializeSessionJson(*session));
     NotifyStatus(OnlineStatus::Authenticated);
     if (refreshInFlight || !refreshWaiters.empty()) {
@@ -230,7 +268,7 @@ struct AuthService::Impl {
                          std::optional<OnlineNotice> notice = std::nullopt) {
     ++sessionEpoch;
     session.reset();
-    (void)credentials.DeleteSecret(kSessionCredentialKey);
+    (void)credentials.DeleteSecret(sessionKey);
     const OnlineNotice waiterNotice =
         notice ? *notice
                : OnlineNotice{401, "cancelled", "Session cleared", 0};
@@ -413,6 +451,13 @@ struct AuthService::Impl {
         return;
       }
 
+      if (resp.statusCode == 429) {
+        const int retryMs = std::clamp(resp.retryAfterSec, 0, 600) * 1000;
+        nextDevicePollAt = SteadyClock::now() +
+            std::chrono::milliseconds(std::max(devicePollIntervalMs, retryMs));
+        return;
+      }
+
       if (resp.statusCode == 400 && resp.errorCode == "authorization_pending") {
         nextDevicePollAt =
             SteadyClock::now() + std::chrono::milliseconds(devicePollIntervalMs);
@@ -584,7 +629,7 @@ bool AuthService::LoadSavedSession() {
     m->FailRefreshWaiters(
         OnlineNotice{0, "stale_session", "Session reloaded", 0});
   }
-  const auto raw = m->credentials.LoadSecret(kSessionCredentialKey);
+  const auto raw = m->credentials.LoadSecret(m->sessionKey);
   if (!raw || raw->empty()) {
     m->session.reset();
     m->NotifyStatus(OnlineStatus::Offline);
@@ -620,7 +665,8 @@ void AuthService::Tick() {
   }
 
   if (!m->pendingDeviceCode.empty() && !m->devicePollRequestInFlight &&
-      SteadyClock::now() >= m->nextDevicePollAt) {
+      (SteadyClock::now() >= m->nextDevicePollAt ||
+       (m->pendingOAuth && CurrentUnixMs() >= m->pendingOAuth->expiresAtMs))) {
     m->SendDevicePoll(m->activeFlowId);
   }
 }
@@ -694,6 +740,186 @@ void AuthService::SignInGuest(std::string displayName, std::string deviceName,
                          OnlineNotice{resp.statusCode, {}, {}, 0});
                     }
                   });
+}
+
+void AuthService::RefreshProviders() {
+  if (!m->config.IsConfigured()) return;
+  HttpRequest req;
+  req.method = HttpMethod::Get;
+  req.url = m->BuildUrl("/auth/providers");
+  m->http.Enqueue(std::move(req), [this](HttpResponse resp) {
+    if (!resp.Is2xx()) return;
+    const auto data = nlohmann::json::parse(resp.body, nullptr, false);
+    if (!data.is_object() || !data.contains("providers") ||
+        !data["providers"].is_array()) return;
+    std::vector<OAuthProvider> providers;
+    for (const auto &value : data["providers"]) {
+      if (!value.is_string()) continue;
+      if (auto p = ParseProvider(value.get<std::string>())) providers.push_back(*p);
+    }
+    m->providers = std::move(providers);
+  });
+}
+
+bool AuthService::ProviderAvailable(OAuthProvider provider) const {
+  return !m->providers || std::ranges::find(*m->providers, provider) != m->providers->end();
+}
+
+bool AuthService::IsProviderLinked(OAuthProvider provider) const {
+  if (!m->session) {
+    return false;
+  }
+  return std::ranges::find(m->session->user.linkedProviders, provider) !=
+         m->session->user.linkedProviders.end();
+}
+
+void AuthService::RefreshCurrentUser(VoidCallback callback) {
+  if (!m->config.IsConfigured() || !m->session) {
+    if (callback) {
+      callback(false, OnlineNotice{0, "not_authenticated",
+                                   "Not signed in", 0});
+    }
+    return;
+  }
+
+  const uint64_t capturedEpoch = m->sessionEpoch;
+  m->EnsureValidToken(
+      [this, capturedEpoch, cb = std::move(callback)](
+          bool ok, const std::string &token, OnlineNotice err) mutable {
+        if (!ok || capturedEpoch != m->sessionEpoch) {
+          if (cb) {
+            cb(false, std::move(err));
+          }
+          return;
+        }
+
+        auto runGet = [this, capturedEpoch, cb = std::move(cb)](
+                          const std::string &jwt, bool allowRetry401) mutable {
+          HttpRequest req;
+          req.method = HttpMethod::Get;
+          req.url = m->BuildUrl("/auth/me");
+          req.headers = {"Accept: application/json",
+                         "Authorization: Bearer " + jwt};
+
+          m->http.Enqueue(
+              std::move(req),
+              [this, capturedEpoch, cb = std::move(cb),
+               allowRetry401](HttpResponse resp) mutable {
+                if (capturedEpoch != m->sessionEpoch || !m->session) {
+                  if (cb) {
+                    cb(false, OnlineNotice{0, "cancelled",
+                                           "Session changed during refresh",
+                                           0});
+                  }
+                  return;
+                }
+                if (resp.statusCode == 401 && allowRetry401) {
+                  m->EnsureValidToken(
+                      [this, capturedEpoch, cb = std::move(cb)](
+                          bool refreshOk, const std::string &newToken,
+                          OnlineNotice refreshErr) mutable {
+                        if (!refreshOk || capturedEpoch != m->sessionEpoch ||
+                            !m->session) {
+                          if (cb) {
+                            cb(false, std::move(refreshErr));
+                          }
+                          return;
+                        }
+                        HttpRequest retryReq;
+                        retryReq.method = HttpMethod::Get;
+                        retryReq.url = m->BuildUrl("/auth/me");
+                        retryReq.headers = {"Accept: application/json",
+                                            "Authorization: Bearer " + newToken};
+                        m->http.Enqueue(
+                            std::move(retryReq),
+                            [this, capturedEpoch, cb = std::move(cb)](
+                                HttpResponse retryResp) {
+                              if (capturedEpoch != m->sessionEpoch ||
+                                  !m->session) {
+                                if (cb) {
+                                  cb(false,
+                                     OnlineNotice{0, "cancelled",
+                                                  "Session changed during refresh",
+                                                  0});
+                                }
+                                return;
+                              }
+                              if (!retryResp.Is2xx()) {
+                                if (cb) {
+                                  cb(false, NoticeFromResponse(
+                                                retryResp, "fetch_user_failed"));
+                                }
+                                return;
+                              }
+                              const auto json = nlohmann::json::parse(
+                                  retryResp.body, nullptr, false);
+                              UserInfo parsedUser;
+                              if (!json.is_object() || !json.contains("user") ||
+                                  !ParseUserJson(json["user"], parsedUser) ||
+                                  parsedUser.id != m->session->user.id) {
+                                if (cb) {
+                                  cb(false,
+                                     OnlineNotice{retryResp.statusCode,
+                                                  "invalid_json",
+                                                  "Malformed /auth/me payload",
+                                                  0});
+                                }
+                                return;
+                              }
+                              const auto &cur = m->session->user;
+                              if (cur.handle != parsedUser.handle ||
+                                  cur.displayName != parsedUser.displayName ||
+                                  cur.isGuest != parsedUser.isGuest ||
+                                  cur.linkedProviders !=
+                                      parsedUser.linkedProviders) {
+                                m->session->user = std::move(parsedUser);
+                                m->SaveSession(*m->session);
+                              }
+                              if (cb) {
+                                cb(true,
+                                   OnlineNotice{retryResp.statusCode, {}, {},
+                                                0});
+                              }
+                            });
+                      },
+                      true);
+                  return;
+                }
+                if (!resp.Is2xx()) {
+                  if (cb) {
+                    cb(false, NoticeFromResponse(resp, "fetch_user_failed"));
+                  }
+                  return;
+                }
+                const auto json =
+                    nlohmann::json::parse(resp.body, nullptr, false);
+                UserInfo parsedUser;
+                if (!json.is_object() || !json.contains("user") ||
+                    !ParseUserJson(json["user"], parsedUser) ||
+                    parsedUser.id != m->session->user.id) {
+                  if (cb) {
+                    cb(false, OnlineNotice{resp.statusCode, "invalid_json",
+                                           "Malformed /auth/me payload", 0});
+                  }
+                  return;
+                }
+                const auto &cur = m->session->user;
+                if (cur.handle != parsedUser.handle ||
+                    cur.displayName != parsedUser.displayName ||
+                    cur.isGuest != parsedUser.isGuest ||
+                    cur.linkedProviders != parsedUser.linkedProviders) {
+                  m->session->user = std::move(parsedUser);
+                  m->SaveSession(*m->session);
+                }
+                if (cb) {
+                  cb(true, OnlineNotice{resp.statusCode, {}, {}, 0});
+                }
+              });
+        };
+
+        runGet(token, true);
+      },
+      false);
 }
 
 void AuthService::StartOAuth(OAuthProvider provider, AuthCallback callback,
@@ -1008,7 +1234,10 @@ void AuthService::StartDeviceOAuth(OAuthProvider provider,
           !json["device_code"].is_string() || !json.contains("user_code") ||
           !json["user_code"].is_string() ||
           !json.contains("verification_uri") ||
-          !json["verification_uri"].is_string()) {
+          !json["verification_uri"].is_string() ||
+          json["verification_uri"] != m->BuildUrl("/auth/device/verify") ||
+          json["device_code"].get_ref<const std::string &>().empty() ||
+          json["user_code"].get_ref<const std::string &>().empty()) {
         auto cb = std::move(m->pendingAuthCallback);
         m->pendingAuthCallback = {};
         OnlineNotice notice{resp.statusCode, "invalid_json",
@@ -1023,7 +1252,7 @@ void AuthService::StartDeviceOAuth(OAuthProvider provider,
       m->pendingDeviceCode = json["device_code"].get<std::string>();
       const int serverIntervalSec =
           (json.contains("interval") && json["interval"].is_number_integer())
-              ? std::max(1, json["interval"].get<int>())
+              ? std::clamp(json["interval"].get<int>(), 1, 600)
               : 5;
       m->devicePollIntervalMs =
           m->options.devicePollIntervalOverrideMs > 0
@@ -1032,7 +1261,7 @@ void AuthService::StartDeviceOAuth(OAuthProvider provider,
 
       const int64_t expiresInSec =
           (json.contains("expires_in") && json["expires_in"].is_number_integer())
-              ? json["expires_in"].get<int64_t>()
+              ? std::clamp<int64_t>(json["expires_in"].get<int64_t>(), 0, 600)
               : 600LL;
 
       OAuthPendingInfo pending;

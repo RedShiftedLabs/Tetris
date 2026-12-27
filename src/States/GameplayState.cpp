@@ -131,8 +131,14 @@ void GameplayState::StopTagEdit() {
 }
 
 void GameplayState::CommitTagEdit() {
-  const std::string clean = HighScoreManager::SanitizeTag(m_tagDraft);
-  m_app->profile.settings.playerName = clean;
+  if (!Profile::ValidNickname(m_tagDraft)) {
+    StopTagEdit();
+    m_app->GetAudioManager()->Play(SFX_ID::Error);
+    SetupGameOverUI();
+    return;
+  }
+  m_app->profile.settings.playerName = HighScoreManager::SanitizeTag(m_tagDraft);
+  const std::string clean = m_app->PlayerNickname();
   m_app->profile.Save();
   if (auto *online = m_app->Online()) {
     online->Sync().NotifySettingsSaved(m_app->profile.settings, false);
@@ -656,7 +662,7 @@ void GameplayState::PrepareRun() {
     if (m_recordReplay) {
       const auto &cfg = m_app->profile.settings;
       m_recorder.Begin(*m_tetrisGame, cfg.delay, cfg.rate, cfg.sdf,
-                       cfg.playerName);
+                       m_app->PlayerNickname());
     }
     if (m_config.ghostReplay && !m_config.ghostReplay->Empty() &&
         m_mode != GameMode::Zen && !IsVersus(m_mode)) {
@@ -896,9 +902,9 @@ void GameplayState::SetupGameOverUI() {
   if (showTag) {
     const std::string tagBtn =
         m_editingTag
-            ? ("Name: " + (m_tagDraft.empty() ? "_" : m_tagDraft + "_") +
+            ? ("Nickname: " + (m_tagDraft.empty() ? "_" : m_tagDraft + "_") +
                "  [Enter]")
-            : ("Name: " + m_app->profile.settings.playerName + "  (Edit)");
+            : ("Nickname: " + m_app->PlayerNickname() + "  (Edit)");
     m_gameOverButtons.emplace_back(
         tagBtn.c_str(), layout.At(0, layout.tagY), glm::vec2(360, 34) * s,
         [this] {
@@ -906,7 +912,8 @@ void GameplayState::SetupGameOverUI() {
             CommitTagEdit();
           } else {
             m_editingTag = true;
-            m_tagDraft = m_app->profile.settings.playerName;
+            const auto &name = m_app->profile.settings.playerName;
+            m_tagDraft = name == "YOU" ? "" : name;
             SDL_StartTextInput(m_app->GetWindow());
             m_app->GetAudioManager()->Play(SFX_ID::MenuClick);
             SetupGameOverUI();
@@ -1161,6 +1168,8 @@ void GameplayState::FinishRun(Application *app) {
   const auto savesDir = Paths::HighScores().parent_path();
   if (m_recordReplay) {
     m_lastReplay = m_recorder.Finish(game);
+    // The nickname can change in Settings while a run is paused.
+    m_lastReplay.playerName = app->PlayerNickname();
     if (!savesDir.empty()) {
       (void)m_lastReplay.Save(ReplayData::LastPath(savesDir));
     }
@@ -1417,7 +1426,7 @@ void GameplayState::CheckAndHandleHighScore(int finalScore) {
                    : m_mode == GameMode::Sprint
                        ? finalScore < entries.front().score
                        : finalScore > entries.front().score;
-  scores->AddScore(finalScore, m_app->profile.settings.playerName,
+  scores->AddScore(finalScore, m_app->PlayerNickname(),
                    m_tetrisGame->GetLinesCleared(), m_tetrisGame->GetLevel(),
                    m_tetrisGame->ElapsedMs());
   m_isNewHighScore = true;

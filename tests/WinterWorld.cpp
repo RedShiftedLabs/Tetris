@@ -407,6 +407,18 @@ void TestWinterSaveRoundTripAndCrossYearArchive() {
   // Offline bounded accumulation converges cleanly and caps at reasonable depth
   SnowSimulation offline;
   offline.Resize({1280.0f, 800.0f});
+  auto checkRate = [&](SnowIntensity intensity, float previousRate) {
+    offline.ClearSnow();
+    offline.ApplyOfflineAccumulation(3600.0, intensity);
+    const float firstBin = 0.75f + 0.35f * std::sin(0.9f);
+    const float previousDepth = (1.f - std::exp(-0.45f)) * previousRate * firstBin;
+    Check(std::abs(offline.FloorHeights().front() - 2.5f * previousDepth) < 0.001f,
+          "Fresh snow accumulates at 2.5 times the original rate");
+  };
+  checkRate(SnowIntensity::Low, 6.3f);
+  checkRate(SnowIntensity::Medium, 11.7f);
+  checkRate(SnowIntensity::High, 18.0f);
+  checkRate(SnowIntensity::Blizzard, 25.2f);
   offline.ClearSnow();
   offline.ApplyOfflineAccumulation(72.0 * 3600.0, SnowIntensity::Blizzard);
   Check(offline.PeakFloorHeight() > 10.0f &&
@@ -484,6 +496,29 @@ void TestProceduralPixelArtPropsAndAtlas() {
         "Props, plow, accessories, snowballs, and emotes all packed into atlas");
 }
 
+void TestSnowDensity() {
+  using namespace Seasonal;
+  auto count = [](SnowIntensity intensity, glm::vec2 size, float density) {
+    SnowSimulation snow;
+    snow.Resize(size);
+    snow.SnapRampToTarget();
+    PerfSnapshot perf{};
+    perf.densityScale = density;
+    snow.Update(1.f / 60.f, {}, {}, false, intensity, false, false, false, perf);
+    return snow.ActiveFlakeCount();
+  };
+  const glm::vec2 base{960, 800};
+  Check(count(SnowIntensity::Low, base, 1.f) == 206 &&
+            count(SnowIntensity::Medium, base, 1.f) == 526 &&
+            count(SnowIntensity::High, base, 1.f) == 1097 &&
+            count(SnowIntensity::Blizzard, base, 1.f) == 1920,
+        "Snowfall matches the four base-resolution density targets");
+  Check(count(SnowIntensity::Low, base, .25f) == 64 &&
+            count(SnowIntensity::High, base, .25f) == 274 &&
+            count(SnowIntensity::Blizzard, {3840, 2160}, 1.f) == 4114,
+        "Reduced density also applies at the adaptive floor and Retina ceiling");
+}
+
 void TestStartupClearAndSlowSnowRamp() {
   using namespace Seasonal;
   const auto dir =
@@ -523,14 +558,15 @@ void TestStartupClearAndSlowSnowRamp() {
     world.Update(1.0f / 60.0f, cfg, perf, {640.0f, 400.0f}, false);
   }
   const size_t midFlakes = world.Snow().ActiveFlakeCount();
-  Check(midFlakes > initialFlakes && midFlakes < 1200,
+  Check(midFlakes > initialFlakes && midFlakes < 480,
         "Snowflake count ramps up gradually over the first several seconds");
 
   for (int step = 0; step < 2100; ++step) { // +35s reaches configured intensity
     world.BeginFrameLayout();
     world.Update(1.0f / 60.0f, cfg, perf, {640.0f, 400.0f}, false);
   }
-  Check(world.Snow().ActiveFlakeCount() >= 2400,
+  Check(world.Snow().ActiveFlakeCount() >= 1443 &&
+            world.Snow().ActiveFlakeCount() <= 1463,
         "Snowflake count reaches full target intensity after ramp completes");
 
   std::filesystem::remove_all(dir);
@@ -668,14 +704,15 @@ void TestSeamlessIntensityTransitions() {
   snow.Update(1.0f / 60.0f, {}, {}, false, SnowIntensity::Blizzard, true, false,
               false, perf);
   const size_t oneFrameUp = snow.ActiveFlakeCount();
-  Check(oneFrameUp > lowCount && oneFrameUp < lowCount + 400,
+  Check(oneFrameUp > lowCount && oneFrameUp < lowCount + 160,
         "Intensity increase starts adding snowflakes gradually");
   for (int i = 0; i < 600; ++i) {
     snow.Update(1.0f / 60.0f, {}, {}, false, SnowIntensity::Blizzard, true, false,
                 false, perf);
   }
   const size_t blizzardCount = snow.ActiveFlakeCount();
-  Check(blizzardCount >= 4500,
+  // At 1280x800 the Blizzard target scales from 1920 to 2560 flakes.
+  Check(blizzardCount >= 2554 && blizzardCount <= 2560,
         "Blizzard intensity reaches full storm count smoothly");
 
   // Switch Blizzard -> Low: active snowflakes must fade out gently, never vanish in 1 frame
@@ -688,7 +725,7 @@ void TestSeamlessIntensityTransitions() {
     snow.Update(1.0f / 60.0f, {}, {}, false, SnowIntensity::Low, true, false,
                 false, perf);
   }
-  Check(snow.ActiveFlakeCount() <= lowCount + 250,
+  Check(snow.ActiveFlakeCount() <= lowCount + 100,
         "Surplus flakes fade down cleanly to target Low intensity");
 }
 } // namespace
@@ -701,6 +738,7 @@ int main() {
     TestWinterSaveRoundTripAndCrossYearArchive();
     TestWinterWorldClearScopes();
     TestProceduralPixelArtPropsAndAtlas();
+    TestSnowDensity();
     TestStartupClearAndSlowSnowRamp();
     TestUiLedgeSheddingOnLayoutChange();
     TestGroundedDecorRidesSnowSurface();

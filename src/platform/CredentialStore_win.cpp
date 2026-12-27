@@ -21,8 +21,6 @@ namespace Platform {
 
 namespace {
 
-constexpr std::wstring_view kTargetPrefix = L"com.redshiftedlabs.Tetris.online/";
-
 std::wstring Utf8ToWide(std::string_view text) {
   if (text.empty() ||
       text.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
@@ -41,9 +39,12 @@ std::wstring Utf8ToWide(std::string_view text) {
 }
 
 std::wstring MakeTargetName(std::string_view key) {
-  std::wstring target(kTargetPrefix);
-  target += Utf8ToWide(key);
-  return target;
+  static const std::wstring prefix = Utf8ToWide(kCredentialService) + L"/";
+  const auto suffix = Utf8ToWide(key);
+  if (!key.empty() && suffix.empty()) {
+    return {};
+  }
+  return prefix + suffix;
 }
 
 class WinCredentialStore final : public ICredentialStore {
@@ -58,7 +59,7 @@ public:
     std::scoped_lock lock(m_mutex);
 
     std::wstring target = MakeTargetName(key);
-    if (target.size() <= kTargetPrefix.size()) {
+    if (target.empty()) {
       return false;
     }
     std::wstring user = L"TetrisOnline";
@@ -144,6 +145,9 @@ public:
     std::scoped_lock lock(m_mutex);
 
     std::wstring filter = MakeTargetName(prefix);
+    if (filter.empty()) {
+      return false;
+    }
     filter.push_back(L'*');
 
     DWORD count = 0;

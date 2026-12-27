@@ -7,7 +7,8 @@
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && vitest run --config vitest.mp.config.ts",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "check:d1": "node scripts/check-d1.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.8.19",

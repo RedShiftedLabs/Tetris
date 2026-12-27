@@ -1,14 +1,18 @@
+import { readDrive } from "../drive";
+import { computeFrameCrc32, crc32 } from "../tsavCrc";
+import { commitObject, prepareObject, readObject } from "../storage";
 import { authenticateRequest, readJsonBody } from "../auth/routes";
 import { sha256Hex } from "../crypto";
 import { checkSlidingRateLimit, recordQuotaUsage } from "../rateLimit";
 import { Env, HttpError } from "../types";
+
+export { computeFrameCrc32, crc32 };
 
 export const MAX_USER_STORAGE_BYTES = 26_214_400; // 25 MB
 const TSAV_HEADER_SIZE = 24;
 const TSAV_VERSION = 1;
 const MAX_EVENTS_BATCH = 50;
 const MAX_EVENT_PAYLOAD_BYTES = 4096;
-const RETENTION_REVISIONS_PER_SLOT = 2;
 
 export const enum SaveKind {
   Profile = 1,
@@ -117,43 +121,6 @@ interface ManifestDto {
   updated_device_id: string | null;
 }
 
-// IEEE-802.3 CRC32 lookup table (polynomial 0xEDB88320)
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let bit = 0; bit < 8; bit++) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function updateCrc32(crc: number, bytes: Uint8Array): number {
-  let c = crc >>> 0;
-  for (let i = 0; i < bytes.length; i++) {
-    c = (CRC32_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8)) >>> 0;
-  }
-  return c;
-}
-
-export function crc32(bytes: Uint8Array): number {
-  return (updateCrc32(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
-}
-
-/**
- * Matches C++ BinarySave::ComputeFrameCrc:
- * covers kind (4..5), version (6..7), payloadSize (8..11), savedUnixMs (16..23), and payload (24..).
- */
-export function computeFrameCrc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  c = updateCrc32(c, bytes.subarray(4, 12));
-  c = updateCrc32(c, bytes.subarray(16, 24));
-  c = updateCrc32(c, bytes.subarray(24));
-  return (c ^ 0xffffffff) >>> 0;
-}
-
 function syncJson(
   data: unknown,
   status = 200,
@@ -179,13 +146,6 @@ function enforceRateLimit(key: string, limit: number, windowMs: number): void {
       { "Retry-After": String(res.retryAfterSec) }
     );
   }
-}
-
-function requireSavesBucket(env: Env): R2Bucket {
-  if (!env.SAVES_BUCKET) {
-    throw new HttpError(500, "server_misconfigured", "SAVES_BUCKET is not configured");
-  }
-  return env.SAVES_BUCKET;
 }
 
 function resolveSlotSpec(rawSlotSegment: string): SlotSpec {
@@ -310,92 +270,6 @@ function toManifestDto(row: ManifestRow): ManifestDto {
     updated_at: row.updated_at,
     updated_device_id: row.updated_device_id,
   };
-}
-
-function isNoSuchTableError(err: unknown): boolean {
-  return err instanceof Error && /no such table:\s*replays/i.test(err.message);
-}
-
-async function getReplaysUsedBytes(env: Env, userId: string): Promise<number> {
-  try {
-    const row = await env.DB.prepare(
-      `SELECT COALESCE(SUM(size_bytes), 0) AS total FROM replays WHERE user_id = ?`
-    )
-      .bind(userId)
-      .first<{ total: number }>();
-    recordQuotaUsage({ d1_reads_est: 1 });
-    return Number(row?.total ?? 0);
-  } catch (err) {
-    if (isNoSuchTableError(err)) {
-      return 0;
-    }
-    throw err;
-  }
-}
-
-async function getTotalStorageBytes(env: Env, userId: string): Promise<number> {
-  const manifestRow = await env.DB.prepare(
-    `SELECT COALESCE(SUM(size_bytes), 0) AS total FROM sync_manifests WHERE user_id = ?`
-  )
-    .bind(userId)
-    .first<{ total: number }>();
-  recordQuotaUsage({ d1_reads_est: 1 });
-  const manifestsBytes = Number(manifestRow?.total ?? 0);
-  const replaysBytes = await getReplaysUsedBytes(env, userId);
-  return manifestsBytes + replaysBytes;
-}
-
-async function pruneOldSlotRevisions(
-  bucket: R2Bucket,
-  prefix: string,
-  keepLatestKey: string,
-  keepCount = RETENTION_REVISIONS_PER_SLOT
-): Promise<void> {
-  const allObjects: Array<{ key: string; rev: number; uploadedMs: number }> = [];
-  let cursor: string | undefined;
-  do {
-    const listed = await bucket.list({ prefix, cursor });
-    recordQuotaUsage({ r2_class_b: 1 });
-    for (const obj of listed.objects) {
-      const name = obj.key.slice(prefix.length);
-      const m = /^r(\d+)-/.exec(name);
-      const rev = m ? Number(m[1]) : -1;
-      allObjects.push({
-        key: obj.key,
-        rev,
-        uploadedMs: obj.uploaded ? obj.uploaded.getTime() : 0,
-      });
-    }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
-
-  if (allObjects.length <= keepCount) {
-    return;
-  }
-
-  allObjects.sort((a, b) => {
-    if (b.rev !== a.rev) {
-      return b.rev - a.rev;
-    }
-    return b.uploadedMs - a.uploadedMs;
-  });
-
-  const keepSet = new Set<string>([keepLatestKey]);
-  for (const item of allObjects) {
-    if (keepSet.size >= keepCount) {
-      break;
-    }
-    keepSet.add(item.key);
-  }
-
-  const toDelete = allObjects
-    .filter((item) => !keepSet.has(item.key))
-    .map((item) => item.key);
-
-  if (toDelete.length > 0) {
-    await bucket.delete(toDelete);
-    recordQuotaUsage({ r2_class_a: toDelete.length });
-  }
 }
 
 function matchesIfNoneMatch(
@@ -656,37 +530,28 @@ export async function handleSyncRoute(
     const auth = await authenticateRequest(request, env);
     enforceRateLimit(`sync:read:user:${auth.userId}`, 60, 60_000);
 
-    const rows = await env.DB.prepare(
-      `SELECT slot_key, revision, sha256, size_bytes, r2_key, updated_at, updated_device_id
-       FROM sync_manifests
-       WHERE user_id = ?
-       ORDER BY slot_key ASC`
-    )
-      .bind(auth.userId)
-      .all<ManifestRow>();
-    recordQuotaUsage({ d1_reads_est: Math.max(1, rows.results.length) });
-
-    let manifestBytes = 0;
-    const slots: ManifestDto[] = rows.results.map((r) => {
-      manifestBytes += Number(r.size_bytes ?? 0);
-      return toManifestDto(r);
-    });
-
-    const replaysBytes = await getReplaysUsedBytes(env, auth.userId);
-    const cursorRow = await env.DB.prepare(
-      `SELECT COALESCE(MAX(created_at), 0) AS cursor_ms
-       FROM sync_events
-       WHERE user_id = ?`
-    )
-      .bind(auth.userId)
-      .first<{ cursor_ms: number }>();
-    recordQuotaUsage({ d1_reads_est: 1 });
-
+    // One snapshot keeps slot revisions, logical usage and the event cursor
+    // consistent even if another device uploads during this request.
+    const [slots, totals] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT slot_key, revision, sha256, size_bytes, r2_key, updated_at, updated_device_id
+         FROM sync_manifests WHERE user_id = ? ORDER BY slot_key ASC`
+      ).bind(auth.userId),
+      env.DB.prepare(
+        `SELECT replay_bytes, max_bytes,
+                (SELECT coalesce(MAX(created_at), 0) FROM sync_events WHERE user_id = ?) AS cursor_ms
+         FROM user_storage WHERE user_id = ?`
+      ).bind(auth.userId, auth.userId),
+    ]);
+    const usage = totals?.results[0] as { replay_bytes: number; max_bytes: number; cursor_ms: number } | undefined;
+    if (!slots || !totals || !usage) throw new HttpError(404, "user_not_found", "Account not found");
+    recordQuotaUsage({ d1_reads_est: slots.meta.rows_read + totals.meta.rows_read });
+    const manifests = (slots.results as ManifestRow[]).map(toManifestDto);
     return syncJson({
-      slots,
-      used_bytes: manifestBytes + replaysBytes,
-      max_bytes: MAX_USER_STORAGE_BYTES,
-      events_cursor: Number(cursorRow?.cursor_ms ?? 0),
+      slots: manifests,
+      used_bytes: manifests.reduce((total, slot) => total + slot.size_bytes, usage.replay_bytes),
+      max_bytes: usage.max_bytes,
+      events_cursor: usage.cursor_ms,
       server_time_ms: Date.now(),
     });
   }
@@ -696,7 +561,6 @@ export async function handleSyncRoute(
     const auth = await authenticateRequest(request, env);
     enforceRateLimit(`sync:upload:user:${auth.userId}`, 30, 60_000);
 
-    const bucket = requireSavesBucket(env);
     const rawSlot = path.slice("/sync/upload/".length);
     const slotSpec = resolveSlotSpec(rawSlot);
 
@@ -783,40 +647,14 @@ export async function handleSyncRoute(
       );
     }
 
-    // Check 25 MB/user total storage quota across sync_manifests + replays
-    const existingTotalBytes = await getTotalStorageBytes(env, auth.userId);
-    const oldSlotBytes = current ? Number(current.size_bytes) : 0;
-    const projectedBytes = existingTotalBytes - oldSlotBytes + buf.byteLength;
-    if (projectedBytes > MAX_USER_STORAGE_BYTES) {
-      throw new HttpError(
-        413,
-        "storage_quota_exceeded",
-        `Storage quota exceeded (${projectedBytes} > ${MAX_USER_STORAGE_BYTES} bytes)`
-      );
-    }
-
     const sha256 = await sha256Hex(new Uint8Array(buf));
     const nextRevision = expectedRevision + 1;
     const nowMs = Date.now();
-    const slotPrefix = `saves/${auth.userId}/${slotSpec.slotKey}/`;
-    const r2Key = `${slotPrefix}r${nextRevision}-${sha256.slice(0, 12)}.tsav`;
-
-    await bucket.put(r2Key, buf, {
-      httpMetadata: {
-        contentType: "application/octet-stream",
-      },
-      customMetadata: {
-        userId: auth.userId,
-        slotKey: slotSpec.slotKey,
-        revision: String(nextRevision),
-        sha256,
-      },
-    });
-    recordQuotaUsage({ r2_class_a: 1 });
-
-    let writeChanges = 0;
+    const ref = { userId: auth.userId, slot: slotSpec.slotKey, revision: nextRevision };
+    const object = await prepareObject(env, ref, new Uint8Array(buf));
+    let manifest: D1PreparedStatement;
     if (expectedRevision === 0) {
-      const insertRes = await env.DB.prepare(
+      manifest = env.DB.prepare(
         `INSERT INTO sync_manifests (
           user_id, slot_key, revision, sha256, size_bytes, r2_key, updated_at, updated_device_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -828,15 +666,12 @@ export async function handleSyncRoute(
           nextRevision,
           sha256,
           buf.byteLength,
-          r2Key,
+          object.key,
           nowMs,
           auth.deviceId
-        )
-        .run();
-      recordQuotaUsage({ d1_writes_est: 1 });
-      writeChanges = insertRes.meta.changes ?? 0;
+        );
     } else {
-      const updateRes = await env.DB.prepare(
+      manifest = env.DB.prepare(
         `UPDATE sync_manifests
          SET revision = ?, sha256 = ?, size_bytes = ?, r2_key = ?, updated_at = ?, updated_device_id = ?
          WHERE user_id = ? AND slot_key = ? AND revision = ?`
@@ -845,23 +680,17 @@ export async function handleSyncRoute(
           nextRevision,
           sha256,
           buf.byteLength,
-          r2Key,
+          object.key,
           nowMs,
           auth.deviceId,
           auth.userId,
           slotSpec.slotKey,
           expectedRevision
-        )
-        .run();
-      recordQuotaUsage({ d1_writes_est: 1 });
-      writeChanges = updateRes.meta.changes ?? 0;
+        );
     }
 
-    if (writeChanges !== 1) {
-      // Clean up orphaned object from lost concurrent write race
-      await bucket.delete(r2Key);
-      recordQuotaUsage({ r2_class_a: 1 });
-
+    const published = await commitObject(env, ref, object, [manifest]);
+    if (!published) {
       const latest = await env.DB.prepare(
         `SELECT slot_key, revision, sha256, size_bytes, r2_key, updated_at, updated_device_id
          FROM sync_manifests
@@ -880,8 +709,6 @@ export async function handleSyncRoute(
         409
       );
     }
-
-    await pruneOldSlotRevisions(bucket, slotPrefix, r2Key, RETENTION_REVISIONS_PER_SLOT);
 
     const etag = `"${nextRevision}-${sha256}"`;
     return syncJson(
@@ -907,7 +734,6 @@ export async function handleSyncRoute(
     const auth = await authenticateRequest(request, env);
     enforceRateLimit(`sync:read:user:${auth.userId}`, 60, 60_000);
 
-    const bucket = requireSavesBucket(env);
     const rawSlot = path.slice("/sync/download/".length);
     const slotSpec = resolveSlotSpec(rawSlot);
 
@@ -938,8 +764,9 @@ export async function handleSyncRoute(
       });
     }
 
-    const obj = await bucket.get(row.r2_key);
-    recordQuotaUsage({ r2_class_b: 1 });
+    const obj = row.r2_key.startsWith("drive:")
+      ? await readDrive(env, auth.userId, row)
+      : await readObject(env, row);
     if (!obj) {
       throw new HttpError(404, "slot_object_missing", "Cloud save object missing from storage");
     }

@@ -1,3 +1,5 @@
+import { publicPage } from "./publicPage";
+import { maintainAccounts } from "./maintenance";
 import { handleAuthRoute } from "./auth/routes";
 import { timingSafeEqual } from "./crypto";
 import {
@@ -120,9 +122,15 @@ function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string,
 }
 
 export default {
+  async scheduled(event: ScheduledController, env: Env) {
+    await maintainAccounts(env, event.scheduledTime);
+  },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
+    if ((method === "GET" || method === "HEAD") && (url.pathname === "/" || url.pathname === "/privacy")) {
+      return publicPage(url.pathname, method, env.PUBLIC_CONTACT);
+    }
 
     // Handle CORS preflight strictly
     if (method === "OPTIONS") {

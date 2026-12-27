@@ -107,6 +107,7 @@ public:
   [[nodiscard]] uint64_t SyncApplyEpoch() const noexcept {
     return m_syncApplyEpoch;
   }
+  [[nodiscard]] std::string PlayerNickname() const;
   Profile profile;
   RunStore runs;
   void ApplySettings();

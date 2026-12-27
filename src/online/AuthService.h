@@ -63,6 +63,12 @@ public:
   void SignInGuest(std::string displayName, std::string deviceName,
                    AuthCallback callback);
 
+  // An unknown list keeps older servers compatible with direct sign-in.
+  void RefreshProviders();
+  [[nodiscard]] bool ProviderAvailable(OAuthProvider provider) const;
+  [[nodiscard]] bool IsProviderLinked(OAuthProvider provider) const;
+  void RefreshCurrentUser(VoidCallback callback = {});
+
   void StartOAuth(OAuthProvider provider, AuthCallback callback,
                   PendingOAuthCallback pendingCallback = {});
 

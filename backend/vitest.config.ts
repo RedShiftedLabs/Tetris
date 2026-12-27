@@ -16,6 +16,8 @@ export default defineWorkersConfig(async () => {
             configPath: "./wrangler.toml",
           },
           miniflare: {
+            // Optional legacy store only for migration and R2 adapter tests.
+            r2Buckets: ["SAVES_BUCKET"],
             bindings: {
               TEST_MIGRATIONS: migrations,
               JWT_SIGNING_KEY: "test-only-hmac-signing-key-32-bytes-minimum!",
