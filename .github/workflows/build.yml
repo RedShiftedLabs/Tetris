@@ -95,14 +95,14 @@ jobs:
               app=dist/Tetris.app
               exe="$app/Contents/MacOS/Tetris"
               codesign --verify --strict "$app"
-              lipo -verify_arch arm64 x86_64 "$exe"
+              lipo "$exe" -verify_arch arm64 x86_64
               otool -arch all -L "$exe"
               if otool -arch all -L "$exe" | grep -E '^[[:space:]]' | grep -Ev '(/usr/lib/|/System/Library/)'; then exit 1; fi
               test -f "$app/Contents/Resources/data/shaders/msl/sprite.vert.msl"
               mkdir mac
               mv "$app" mac/
               cp packaging/ThirdPartyNotices.txt mac/
-              ditto -c -k mac packages/Tetris-macOS-universal.zip
+              ditto -c -k --norsrc --noextattr mac packages/Tetris-macOS-universal.zip
               ;;
             Windows)
               test -s dist/bin/Tetris.exe

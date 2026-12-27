@@ -127,6 +127,10 @@ New scores and replays use your nickname. Previously submitted runs keep their r
 
 ## Online saves and replays
 
+Guest cloud data expires after 90 days of inactivity. To remove it immediately, delete the guest in Account settings. Your submitted nickname and ranked scores remain public. Uninstalling the game does not notify the server or reliably erase local saves.
+
+Google users can grant access to the game's hidden Drive folder. Private save files move from D1 only after the server verifies the copy in Drive. Existing Google users can choose **Reconnect Google Drive** under sign-in options. Ranked replays stay on the server while the account is active.
+
 If you already have a cloud guest, open **Settings → Account → Link account**. Choose **Link Google** or **Link GitHub** to keep the same player ID and saves. Choose **Another device** under **Sign-in method** to use a device code. Friends, devices and account management each have their own page.
 
 The default desktop [Worker](https://tetris-online-backend-staging.redshiftedlabs.workers.dev/health) runs in staging. Its [provider list](https://tetris-online-backend-staging.redshiftedlabs.workers.dev/auth/providers) controls which options are available. Google is configured for testing. Discord still needs a registration. The old test profile remains separate and accessible through [PlayStaging.command](scripts/PlayStaging.command).
