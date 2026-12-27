@@ -3,6 +3,7 @@ name: Desktop builds
 on:
   push:
     branches: ['**']
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -13,7 +14,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+            artifact: desktop-Linux-x86_64
+            package: Tetris-Linux-x86_64.tar.gz
+            expected_file_arch: x86-64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            artifact: desktop-Linux-arm64
+            package: Tetris-Linux-arm64.tar.gz
+            expected_file_arch: ARM aarch64
+          - os: macos-latest
+            arch: universal
+            artifact: desktop-macOS
+          - os: windows-latest
+            arch: x64
+            artifact: desktop-Windows
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -21,7 +38,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libfreetype-dev libgl1-mesa-dev \
+          sudo apt-get install -y file pkg-config libfreetype-dev libgl1-mesa-dev \
             libvulkan-dev mesa-vulkan-drivers \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
             libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
@@ -87,6 +104,9 @@ jobs:
 
       - name: Verify and package desktop app
         shell: bash
+        env:
+          PACKAGE_NAME: ${{ matrix.package }}
+          EXPECTED_FILE_ARCH: ${{ matrix.expected_file_arch }}
         run: |
           set -eu
           mkdir packages
@@ -112,18 +132,26 @@ jobs:
               7z a -tzip -mx=9 packages/Tetris-Windows-x64.zip Tetris
               ;;
             Linux)
+              arch_info="$(file dist/bin/Tetris)"
+              echo "$arch_info"
+              if ! grep -q "$EXPECTED_FILE_ARCH" <<<"$arch_info"; then
+                echo "::error::Expected binary architecture '$EXPECTED_FILE_ARCH', got: $arch_info"
+                exit 1
+              fi
               ldd dist/bin/Tetris | tee "$RUNNER_TEMP/libs"
               if grep -q 'not found' "$RUNNER_TEMP/libs"; then exit 1; fi
               SDL_AUDIO_DRIVER=dummy TETRIS_ONLINE_URL='' xvfb-run -a dist/bin/Tetris --smoke-test
               mkdir Tetris
               mv dist/bin dist/share Tetris/
               cp packaging/ThirdPartyNotices.txt Tetris/
-              tar czf packages/Tetris-Linux-x86_64.tar.gz Tetris
+              cp install-linux.sh uninstall-linux.sh Tetris/
+              chmod +x Tetris/install-linux.sh Tetris/uninstall-linux.sh
+              tar czf "packages/$PACKAGE_NAME" Tetris
               ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ runner.os }}
+          name: ${{ matrix.artifact }}
           path: packages/*
           if-no-files-found: error
           compression-level: 0
@@ -146,3 +174,41 @@ jobs:
         run: npm run typecheck
       - name: Run Worker, D1, R2, and Durable Object tests
         run: npm test
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, backend]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify packages and generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          set -eu
+          for pkg in \
+            Tetris-Windows-x64.zip \
+            Tetris-macOS-universal.zip \
+            Tetris-Linux-x86_64.tar.gz \
+            Tetris-Linux-arm64.tar.gz; do
+            test -s "$pkg"
+          done
+          sha256sum Tetris-* > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --generate-notes
+          fi

@@ -7,7 +7,18 @@ A cross-platform falling-block game written in C++20 and powered natively by **S
   <img src="docs/screenshots/game.png" alt="Marathon board with the score, hold slot, five upcoming pieces and current controls" width="48%">
 </p>
 
-[Download Tetris for Windows, macOS or Linux](https://github.com/RedShiftedLabs/Tetris/releases/latest)
+## Downloads
+
+Download the latest build from [GitHub Releases](https://github.com/RedShiftedLabs/Tetris/releases/latest):
+
+| System | Package | How to play / install |
+| --- | --- | --- |
+| **Windows x64** | `Tetris-Windows-x64.zip` | Extract the entire folder and run `Tetris.exe`. Keep `data` beside it. |
+| **macOS 14+** (Apple Silicon & Intel) | `Tetris-macOS-universal.zip` | Extract the ZIP and drag `Tetris.app` into Applications. |
+| **Linux x86-64** (Ubuntu 24.04 / compatible) | `Tetris-Linux-x86_64.tar.gz` | `tar -xzf Tetris-Linux-x86_64.tar.gz && ./Tetris/install-linux.sh` |
+| **Linux ARM64** (aarch64, e.g. Apple Silicon VMs) | `Tetris-Linux-arm64.tar.gz` | `tar -xzf Tetris-Linux-arm64.tar.gz && ./Tetris/install-linux.sh` |
+
+On Linux, `./Tetris/install-linux.sh` checks your architecture (`uname -m`), installs the app into `~/.local/share/Tetris`, adds a **Tetris** entry to your Application Menu (`~/.local/share/applications/tetris.desktop`), and checks for required runtime libraries (`libssl3`/`libssl3t64`, `libsecret-1-0`, `libvulkan1`, `mesa-vulkan-drivers`). Run `./Tetris/uninstall-linux.sh` (or `~/.local/share/Tetris/uninstall-linux.sh`) to remove the app and menu entry without deleting your saves.
 
 ## Game Modes
 
