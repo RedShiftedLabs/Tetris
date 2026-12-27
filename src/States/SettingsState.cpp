@@ -999,7 +999,9 @@ void SettingsState::RebuildItems() {
       const std::string linkedSummary =
           user ? FormatLinkedProviders(user->linkedProviders) : std::string{};
       group(AccountGroup::SignIn, "Sign-in options",
-            "Connect Google, GitHub or Discord to keep your saves on other devices.",
+            user && user->isGuest
+                ? "Guest cloud saves expire after 90 days offline. Link an account to keep them."
+                : "Manage sign-in options and reconnect Google Drive.",
             ICON_FA_LOCK, linkedSummary.empty() ? "Connect" : linkedSummary);
       const auto sync = online->SyncStatus();
       const auto conflicts = online->PendingConflicts();
@@ -1282,7 +1284,8 @@ void SettingsState::RebuildItems() {
                                         Online::OAuthProvider::Discord};
         for (const auto provider : kProviders) {
           const std::string pName(Online::ProviderDisplayName(provider));
-          if (authed && online->Auth().IsProviderLinked(provider)) {
+          const bool linked = authed && online->Auth().IsProviderLinked(provider);
+          if (linked && provider != Online::OAuthProvider::Google) {
             m_items.push_back(
                 {pName,
                  "Your account is signed in with " + pName + ".",
@@ -1298,9 +1301,12 @@ void SettingsState::RebuildItems() {
             continue;
           }
           const std::string label =
+              linked ? "Reconnect Google Drive" :
               std::string(authed ? "Link " : "Sign in with ") + pName;
           const std::string desc =
-              authed
+              provider == Online::OAuthProvider::Google
+                  ? "Use the same Google account to store private saves in the game's Drive folder."
+                  : authed
                   ? ("Link your account to " + pName +
                      " for cross-device sign-in.")
                   : ("Sign in or create a linked account with " + pName + ".");
@@ -1841,7 +1847,9 @@ void SettingsState::RebuildItems() {
       if (configured) {
         m_items.push_back(
             {"Delete account",
-             "Permanently delete your online account and cloud data (local saves stay intact).",
+             user && user->isGuest
+                 ? "Erase guest cloud saves. Local saves and ranked scores with your nickname stay."
+                 : "Permanently delete your online account and cloud data. Local saves stay.",
              ItemKind::ActionConfirm,
              -1,
              false,
