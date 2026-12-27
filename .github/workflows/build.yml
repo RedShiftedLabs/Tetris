@@ -30,7 +30,18 @@ jobs:
             artifact: desktop-macOS
           - os: windows-latest
             arch: x64
-            artifact: desktop-Windows
+            artifact: desktop-Windows-x64
+            package: Tetris-Windows-x64.zip
+            vs_arch: x64
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+            expected_pe_machine: "0x8664"
+          - os: windows-11-arm
+            arch: arm64
+            artifact: desktop-Windows-arm64
+            package: Tetris-Windows-arm64.zip
+            vs_arch: arm64
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.ARM64
+            expected_pe_machine: "0xAA64"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -47,13 +58,20 @@ jobs:
       - name: Prepare Direct3D shaders before CMake collects assets
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          VS_COMPONENT: ${{ matrix.vs_component }}
+          VS_ARCH: ${{ matrix.vs_arch }}
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw "MSVC toolchain missing" }
+          $vs = & $vswhere -latest -products * -requires $env:VS_COMPONENT -property installationPath
+          if (!$vs) { throw "MSVC toolchain missing ($env:VS_COMPONENT)" }
           "VSROOT=$vs" >> $env:GITHUB_ENV
-          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\dxc.exe" |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$($env:VS_ARCH)\dxc.exe" -ErrorAction SilentlyContinue |
             Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$dxc) {
+            $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\dxc.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+          }
           if (!$dxc) { throw "Windows SDK shader compiler missing" }
           $env:Path = "$($dxc.DirectoryName);$env:Path"
           python scripts/CompileShaders.py
@@ -62,21 +80,32 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: |
-          python3 -m pip install --target "$RUNNER_TEMP/encoder" imageio-ffmpeg==0.6.0
+          if [[ "$RUNNER_OS" == "Windows" && "${RUNNER_ARCH:-}" == "ARM64" ]]; then
+            # imageio-ffmpeg 0.6.0 publishes win_amd64 (runs via Windows ARM64 emulation) but no win_arm64 wheel.
+            python3 -m pip install --target "$RUNNER_TEMP/encoder" --no-deps --platform win_amd64 --only-binary=:all: imageio-ffmpeg==0.6.0
+          else
+            python3 -m pip install --target "$RUNNER_TEMP/encoder" imageio-ffmpeg==0.6.0
+          fi
           python3 - <<'PY'
           import os, pathlib, shutil, sys
           root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "encoder"
-          sys.path.insert(0, str(root))
-          import imageio_ffmpeg
-          shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), root / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
+          if os.environ.get("RUNNER_OS") == "Windows" and os.environ.get("RUNNER_ARCH") == "ARM64":
+              exe = next((root / "imageio_ffmpeg" / "binaries").glob("ffmpeg-*.exe"))
+          else:
+              sys.path.insert(0, str(root))
+              import imageio_ffmpeg
+              exe = imageio_ffmpeg.get_ffmpeg_exe()
+          shutil.copy(exe, root / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
           with open(os.environ["GITHUB_PATH"], "a") as path:
               print(root, file=path)
           PY
       - name: Configure and build with MSVC and Ninja
         if: runner.os == 'Windows'
         shell: cmd
+        env:
+          VS_ARCH: ${{ matrix.vs_arch }}
         run: |
-          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=%VS_ARCH% -host_arch=%VS_ARCH% || exit /b 1
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTETRIS_USE_SYSTEM_LIBS=OFF -DTETRIS_COMPACT_AUDIO=ON || exit /b 1
           cmake --build build --parallel 4
       - name: Configure portable build
@@ -107,6 +136,7 @@ jobs:
         env:
           PACKAGE_NAME: ${{ matrix.package }}
           EXPECTED_FILE_ARCH: ${{ matrix.expected_file_arch }}
+          EXPECTED_PE_MACHINE: ${{ matrix.expected_pe_machine }}
         run: |
           set -eu
           mkdir packages
@@ -126,10 +156,11 @@ jobs:
               ;;
             Windows)
               test -s dist/bin/Tetris.exe
+              python3 -c 'import os, struct, sys; data = open("dist/bin/Tetris.exe", "rb").read(4096); pe_off = struct.unpack_from("<I", data, 0x3C)[0]; machine = struct.unpack_from("<H", data, pe_off + 4)[0]; expected = int(os.environ["EXPECTED_PE_MACHINE"], 16); print(f"PE machine: 0x{machine:04X} (expected 0x{expected:04X})"); sys.exit(0 if machine == expected else 1)'
               test "$(find dist/bin/data/shaders/dxil -name '*.dxil' | wc -l)" -eq "$(find shaders -name '*.vert' -o -name '*.frag' | wc -l)"
               mv dist/bin Tetris
               cp packaging/ThirdPartyNotices.txt Tetris/
-              7z a -tzip -mx=9 packages/Tetris-Windows-x64.zip Tetris
+              7z a -tzip -mx=9 "packages/$PACKAGE_NAME" Tetris
               ;;
             Linux)
               arch_info="$(file dist/bin/Tetris)"
@@ -193,6 +224,7 @@ jobs:
           set -eu
           for pkg in \
             Tetris-Windows-x64.zip \
+            Tetris-Windows-arm64.zip \
             Tetris-macOS-universal.zip \
             Tetris-Linux-x86_64.tar.gz \
             Tetris-Linux-arm64.tar.gz; do

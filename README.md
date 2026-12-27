@@ -14,6 +14,7 @@ Download the latest build from [GitHub Releases](https://github.com/RedShiftedLa
 | System | Package | How to play / install |
 | --- | --- | --- |
 | **Windows x64** | `Tetris-Windows-x64.zip` | Extract the entire folder and run `Tetris.exe`. Keep `data` beside it. |
+| **Windows ARM64** | `Tetris-Windows-arm64.zip` | Extract the entire folder and run `Tetris.exe`. Keep `data` beside it. |
 | **macOS 14+** (Apple Silicon & Intel) | `Tetris-macOS-universal.zip` | Extract the ZIP and drag `Tetris.app` into Applications. |
 | **Linux x86-64** (Ubuntu 24.04 / compatible) | `Tetris-Linux-x86_64.tar.gz` | `tar -xzf Tetris-Linux-x86_64.tar.gz && ./Tetris/install-linux.sh` |
 | **Linux ARM64** (aarch64, e.g. Apple Silicon VMs) | `Tetris-Linux-arm64.tar.gz` | `tar -xzf Tetris-Linux-arm64.tar.gz && ./Tetris/install-linux.sh` |
@@ -211,7 +212,7 @@ cmake --build build --parallel
 ### Windows (PowerShell)
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64   # or -A ARM64
 cmake --build build --config Release --parallel
 .\build\bin\Release\Tetris.exe
 ```
