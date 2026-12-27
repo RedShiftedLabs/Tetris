@@ -184,7 +184,8 @@ elseif(WIN32)
         OBJECT_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Tetris.ico;${CMAKE_CURRENT_SOURCE_DIR}/packaging/TetrisSave.ico")
     target_link_libraries(tetris_core PUBLIC ws2_32)
-    target_compile_definitions(tetris_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+    # The client and test fixtures use the standard read-only std::getenv API.
+    target_compile_definitions(tetris_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES packaging/com.redshiftedlabs.Tetris.desktop DESTINATION share/applications)
     install(FILES packaging/com.redshiftedlabs.Tetris.xml DESTINATION share/mime/packages)

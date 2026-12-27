@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -31,6 +31,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC toolchain missing" }
+          "VSROOT=$vs" >> $env:GITHUB_ENV
           $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\dxc.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
           if (!$dxc) { throw "Windows SDK shader compiler missing" }
@@ -51,7 +55,15 @@ jobs:
           with open(os.environ["GITHUB_PATH"], "a") as path:
               print(root, file=path)
           PY
+      - name: Configure and build with MSVC and Ninja
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTETRIS_USE_SYSTEM_LIBS=OFF -DTETRIS_COMPACT_AUDIO=ON || exit /b 1
+          cmake --build build --parallel 4
       - name: Configure portable build
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           args=()
@@ -60,12 +72,13 @@ jobs:
           fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DTETRIS_USE_SYSTEM_LIBS=OFF -DTETRIS_COMPACT_AUDIO=ON "${args[@]}"
       - name: Build
+        if: runner.os != 'Windows'
         run: cmake --build build --config Release --parallel 4
       - name: Test gameplay, saves, controllers and networking
-        run: ctest --test-dir build -C Release -LE display --output-on-failure
+        run: ctest --test-dir build -C Release --no-tests=error -LE display --output-on-failure
       - name: Render the main menu with Mesa
         if: runner.os == 'Linux'
-        run: xvfb-run -a ctest --test-dir build -C Release -L display --output-on-failure
+        run: xvfb-run -a ctest --test-dir build -C Release --no-tests=error -L display --output-on-failure
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           SDL_VIDEO_DRIVER: x11
@@ -83,23 +96,28 @@ jobs:
               exe="$app/Contents/MacOS/Tetris"
               codesign --verify --strict "$app"
               lipo -verify_arch arm64 x86_64 "$exe"
-              otool -L "$exe"
-              if otool -L "$exe" | grep -E '^[[:space:]]' | grep -Ev '(/usr/lib/|/System/Library/)'; then exit 1; fi
+              otool -arch all -L "$exe"
+              if otool -arch all -L "$exe" | grep -E '^[[:space:]]' | grep -Ev '(/usr/lib/|/System/Library/)'; then exit 1; fi
               test -f "$app/Contents/Resources/data/shaders/msl/sprite.vert.msl"
-              ditto -c -k --keepParent "$app" packages/Tetris-macOS-universal.zip
+              mkdir mac
+              mv "$app" mac/
+              cp packaging/ThirdPartyNotices.txt mac/
+              ditto -c -k mac packages/Tetris-macOS-universal.zip
               ;;
             Windows)
               test -s dist/bin/Tetris.exe
               test "$(find dist/bin/data/shaders/dxil -name '*.dxil' | wc -l)" -eq "$(find shaders -name '*.vert' -o -name '*.frag' | wc -l)"
               mv dist/bin Tetris
+              cp packaging/ThirdPartyNotices.txt Tetris/
               7z a -tzip -mx=9 packages/Tetris-Windows-x64.zip Tetris
               ;;
             Linux)
               ldd dist/bin/Tetris | tee "$RUNNER_TEMP/libs"
-              ! grep -q 'not found' "$RUNNER_TEMP/libs" || exit 1
+              if grep -q 'not found' "$RUNNER_TEMP/libs"; then exit 1; fi
               SDL_AUDIO_DRIVER=dummy TETRIS_ONLINE_URL='' xvfb-run -a dist/bin/Tetris --smoke-test
               mkdir Tetris
               mv dist/bin dist/share Tetris/
+              cp packaging/ThirdPartyNotices.txt Tetris/
               tar czf packages/Tetris-Linux-x86_64.tar.gz Tetris
               ;;
           esac

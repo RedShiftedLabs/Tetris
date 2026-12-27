@@ -30,7 +30,12 @@ endif()
 message(STATUS "Compact game audio: ${TETRIS_COMPACT_AUDIO}")
 
 file(GLOB_RECURSE game_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/*")
-list(FILTER game_sources INCLUDE REGEX "[.](wav|mp3|ttf|bmp|png|spv|msl|dxil|dxbc)$")
+list(FILTER game_sources INCLUDE REGEX "[.](wav|mp3|bmp|png|spv|msl|dxil|dxbc)$")
+# Only ship the typefaces loaded by Application::LoadFonts.
+list(APPEND game_sources
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/Bungee-Regular.ttf"
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/RussoOne-Regular.ttf"
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/fontawesome/fa-solid-900.ttf")
 set(game_assets "")
 set(encoded_audio "")
 foreach(source IN LISTS game_sources)

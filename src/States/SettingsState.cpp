@@ -60,32 +60,32 @@ std::string FormatSyncTimestamp(int64_t unixMs) {
   if (unixMs <= 0) {
     return "Never";
   }
+  const int64_t ageSec =
+      std::max<int64_t>(0, (Online::CurrentUnixMs() - unixMs) / 1000);
+  if (ageSec < 15) {
+    return "just now";
+  }
+  if (ageSec < 60) {
+    return std::to_string(ageSec) + "s ago";
+  }
+  if (ageSec < 3600) {
+    return std::to_string(ageSec / 60) + "m ago";
+  }
+  if (ageSec < 86400) {
+    return std::to_string(ageSec / 3600) + "h ago";
+  }
   const std::time_t secs = static_cast<std::time_t>(unixMs / 1000);
   std::tm tm{};
 #ifdef _WIN32
-  localtime_s(&tm, &secs);
+  const bool valid = localtime_s(&tm, &secs) == 0;
 #else
-  localtime_r(&secs, &tm);
+  const bool valid = localtime_r(&secs, &tm) != nullptr;
 #endif
   char buf[32]{};
-  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
-                tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
-                tm.tm_min);
-  const int64_t ageSec =
-      std::max<int64_t>(0, (Online::CurrentUnixMs() - unixMs) / 1000);
-  std::string rel;
-  if (ageSec < 15) {
-    rel = "just now";
-  } else if (ageSec < 60) {
-    rel = std::to_string(ageSec) + "s ago";
-  } else if (ageSec < 3600) {
-    rel = std::to_string(ageSec / 60) + "m ago";
-  } else if (ageSec < 86400) {
-    rel = std::to_string(ageSec / 3600) + "h ago";
-  } else {
-    rel = std::to_string(ageSec / 86400) + "d ago";
+  if (valid && std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm)) {
+    return buf;
   }
-  return ageSec < 86400 ? rel : std::string(buf);
+  return std::to_string(ageSec / 86400) + "d ago";
 }
 
 std::string
